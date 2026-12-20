@@ -166,8 +166,8 @@ it("requires missing wrappers and gives one repair", async () => {
   const invalid = setup([
     discover,
     inspect(weather),
-    run(weather, { body: { days: 50 } }),
-    run(weather, { body: { days: 0 } }),
+    run(weather, {}),
+    run(weather, { body: { place: "New York", days: 0 } }),
     run(weather, paid),
   ]);
   expect(await collect(invalid.session, true)).toContainEqual(expect.objectContaining({ code: "INVALID_INPUT" }));

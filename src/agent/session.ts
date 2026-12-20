@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { classifyPrice, type ToolDescriptor, type QueryResult } from "../core/contracts";
+import { classifyPrice, type ActionIntent, type ToolDescriptor, type QueryResult } from "../core/contracts";
 import { maxCostFor, formatMicros } from "../core/ledger";
 import { MonidError } from "../core/monid";
 import { evaluate, parseProgram, queryKey, OpenUIError } from "../openui";
@@ -169,7 +169,13 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
           throw new AgentError("INVALID_INPUT", "Set maxResults before using a per-result tool.");
         const maxCostMicros = maxCostFor(tool.price, maxResults);
         const prepared = await prepareInput(tool, action.input, input.request, deps, signal);
-        const query = { tool: action.tool, args: prepared.input };
+        const intent: Extract<ActionIntent, { type: "run_tool" }> = {
+          type: "run_tool",
+          provider: tool.provider,
+          endpoint: tool.endpoint,
+          input: prepared.input,
+        };
+        const query = { tool: intent.provider + intent.endpoint, args: intent.input };
         const key = queryKey(query);
         if (executed.has(key)) throw new AgentError("INVALID_INPUT", "Already run. Render the existing result.");
         const idempotencyKey = randomUUID();
