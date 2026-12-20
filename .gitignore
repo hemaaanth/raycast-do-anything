@@ -1,0 +1,6 @@
+.scratch/
+node_modules/
+dist/
+raycast-env.d.ts
+.env*
+.DS_Store

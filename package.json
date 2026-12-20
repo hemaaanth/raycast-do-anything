@@ -1,0 +1,160 @@
+{
+  "name": "do-anything",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@openuidev/lang-core": "1.3.0",
+    "@raycast/api": "^2.18.1",
+    "react": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@raycast/eslint-config": "2.2.0",
+    "@types/node": "26.6.5",
+    "@types/react": "19.3.0",
+    "eslint": "^9",
+    "prettier": "^3",
+    "tsx": "^4",
+    "typescript": "~5.9.3",
+    "vitest": "^4"
+  },
+  "title": "Do Anything",
+  "description": "Turn a request into a native Raycast screen and pin the answer to Root Search.",
+  "icon": "icon.png",
+  "author": "hemaaanth",
+  "license": "MIT",
+  "categories": [
+    "Productivity",
+    "Developer Tools"
+  ],
+  "commands": [
+    {
+      "name": "do-anything",
+      "title": "Do Anything",
+      "description": "Ask a question or use selected text with Monid tools",
+      "mode": "view"
+    },
+    {
+      "name": "receipts",
+      "title": "Monid Receipts",
+      "description": "Review tool runs and reported charges",
+      "mode": "view"
+    }
+  ],
+  "widgets": [
+    {
+      "name": "pin-1",
+      "title": "Pinned Answer 1",
+      "description": "Show the answer saved to slot 1 in Do Anything",
+      "interval": "15m"
+    },
+    {
+      "name": "pin-2",
+      "title": "Pinned Answer 2",
+      "description": "Show the answer saved to slot 2 in Do Anything",
+      "interval": "15m"
+    },
+    {
+      "name": "pin-3",
+      "title": "Pinned Answer 3",
+      "description": "Show the answer saved to slot 3 in Do Anything",
+      "interval": "15m"
+    }
+  ],
+  "preferences": [
+    {
+      "name": "monidApiKey",
+      "title": "Monid API Key",
+      "description": "Connect a wallet for live tools. Replay works without a key.",
+      "type": "password",
+      "required": false
+    },
+    {
+      "name": "llmProvider",
+      "title": "AI Provider",
+      "description": "Choose how to plan requests. Replay uses recorded examples.",
+      "type": "dropdown",
+      "required": false,
+      "default": "auto",
+      "data": [
+        {
+          "title": "Auto",
+          "value": "auto"
+        },
+        {
+          "title": "Raycast AI",
+          "value": "raycast"
+        },
+        {
+          "title": "Anthropic",
+          "value": "anthropic"
+        },
+        {
+          "title": "OpenAI-compatible",
+          "value": "openai"
+        },
+        {
+          "title": "Replay",
+          "value": "replay"
+        }
+      ]
+    },
+    {
+      "name": "anthropicApiKey",
+      "title": "Anthropic API Key",
+      "description": "Used with Anthropic.",
+      "type": "password",
+      "required": false
+    },
+    {
+      "name": "openaiBaseUrl",
+      "title": "OpenAI Base URL",
+      "description": "API base URL for an OpenAI-compatible provider.",
+      "type": "textfield",
+      "required": false
+    },
+    {
+      "name": "openaiApiKey",
+      "title": "OpenAI API Key",
+      "description": "Used with the OpenAI-compatible provider.",
+      "type": "password",
+      "required": false
+    },
+    {
+      "name": "llmModel",
+      "title": "Model",
+      "description": "Optional model ID for the selected provider.",
+      "type": "textfield",
+      "required": false
+    },
+    {
+      "name": "ownerEmail",
+      "title": "Your Email",
+      "description": "Only this address can receive email from Do Anything.",
+      "type": "textfield",
+      "required": false
+    },
+    {
+      "name": "ownerPhone",
+      "title": "Your Phone",
+      "description": "Only this number can receive texts or calls. Include the country code.",
+      "type": "textfield",
+      "required": false
+    },
+    {
+      "name": "dailySpendCapUsd",
+      "title": "Daily Spend Limit (USD)",
+      "description": "Shared across commands and pins. Leave blank to disable paid runs.",
+      "type": "textfield",
+      "required": false
+    }
+  ],
+  "scripts": {
+    "dev": "ray develop",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src test",
+    "test": "vitest run",
+    "build": "ray build --exit-on-error -o dist",
+    "cli": "tsx src/cli/index.ts"
+  }
+}
