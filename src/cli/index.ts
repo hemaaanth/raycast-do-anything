@@ -64,10 +64,11 @@ async function main() {
   const [command, provider, endpoint] = positionals;
   const kv = new FileKV(join(homedir(), ".config/raycast-do-anything/cli"));
   if (command === "receipts") {
-    const ledger = new Ledger(kv);
-    const receipts = await ledger.list();
+    const apiKey = process.env.MONID_API_KEY?.trim();
+    const ledger = new Ledger(kv, apiKey ? new MonidClient({ apiKey }) : undefined);
+    const [receipts, total] = await Promise.all([ledger.list(), ledger.totalToday()]);
     return print({
-      todayReported: formatMicros(await ledger.totalToday()),
+      todayReported: formatMicros(total),
       receipts: receipts.map((row) => ({ ...row, charged: formatMicros(row.reportedCostMicros) })),
     });
   }

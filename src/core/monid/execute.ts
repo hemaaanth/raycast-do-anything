@@ -1,6 +1,6 @@
 import { usdMicros, type Receipt } from "../contracts";
 import type { SpendGuard } from "../ledger";
-import { MonidClient, MonidError, type MonidRun, type RunRequest } from "./client";
+import { isPending, MonidClient, MonidError, type MonidRun, type RunRequest } from "./client";
 
 export function receiptFor(run: MonidRun, maxCostMicros: number, startedAt: number): Receipt {
   const reported = run.billing?.reportedCost;
@@ -19,8 +19,8 @@ export function receiptFor(run: MonidRun, maxCostMicros: number, startedAt: numb
     provider: run.provider,
     endpoint: run.endpoint,
     status: run.status,
-    reportedCostMicros,
-    costSource: reportedCostMicros === null ? null : reported ? "billing.reportedCost" : "cost",
+    reportedCostMicros: isPending(run) ? null : reportedCostMicros,
+    costSource: isPending(run) || reportedCostMicros === null ? null : reported ? "billing.reportedCost" : "cost",
     maxCostMicros,
     startedAt,
     finishedAt: Date.now(),
@@ -38,12 +38,21 @@ export async function runReserved(
 ) {
   const { maxCostMicros } = request;
   let run: MonidRun;
+  let pending: Receipt | undefined;
   try {
-    run = await client.run(request, options);
+    run = await client.run(request, {
+      ...options,
+      onPending: async (accepted) => {
+        pending = receiptFor(accepted, maxCostMicros, reservation.startedAt);
+        await guard.recordPending(reservation, pending);
+      },
+    });
   } catch (error) {
     if (error instanceof MonidError && error.run) {
       error.receipt = receiptFor(error.run, maxCostMicros, reservation.startedAt);
       await guard.settle(reservation, error.receipt);
+    } else if (error instanceof MonidError && pending) {
+      error.receipt = pending;
     } else if (error instanceof MonidError && error.rejectedPost) {
       await guard.settle(reservation);
     }

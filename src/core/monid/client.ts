@@ -17,6 +17,7 @@ const messages = {
 };
 export class MonidError extends Error {
   receipt?: import("../contracts").Receipt;
+  runId?: string;
   constructor(
     readonly code: keyof typeof messages,
     readonly run?: MonidRun,
@@ -26,6 +27,7 @@ export class MonidError extends Error {
   ) {
     super(messages[code]);
     this.name = "MonidError";
+    this.runId = run?.runId;
   }
 }
 
@@ -97,12 +99,18 @@ export type RunRequest = {
   maxCostMicros: number;
   idempotencyKey: string;
 };
-const pending = (run: MonidRun) => ["READY", "RUNNING", "STOPPING"].includes(run.status);
-function readRun(data: unknown, status: number, retryAfterMs?: number): MonidRun {
-  const run = runSchema.parse(data);
+export const isPending = (run: MonidRun) => ["READY", "RUNNING", "STOPPING"].includes(run.status);
+type Identity = Pick<MonidRun, "provider" | "endpoint">;
+function readRun(data: unknown, status: number, retryAfterMs?: number, identity?: Identity, id?: string): MonidRun {
+  const run = runSchema.parse(identity && data && typeof data === "object" ? { ...identity, ...data } : data);
+  if (
+    (identity && (run.provider !== identity.provider || run.endpoint !== identity.endpoint)) ||
+    (id && id !== run.runId)
+  )
+    throw new MonidError("INVALID_RESPONSE");
   if (run.status === "BLOCKED") throw new MonidError("BLOCKED", run);
   if (run.status === "TIMED_OUT") throw new MonidError("TIMEOUT", run);
-  if (pending(run)) return run;
+  if (isPending(run)) return run;
   const { httpStatus, error } = run.providerResponse ?? {};
   if (
     run.status !== "COMPLETED" ||
@@ -206,23 +214,19 @@ export class MonidClient {
       await this.request("wallet/balance", (data) => z.looseObject({ balance: usd, held: usd }).parse(data), options)
     ).value;
   }
-  private poll(id: string, options: Options) {
+  private poll(id: string, options: Options & { identity?: Identity }) {
     return this.request(
       "runs/" + encodeURIComponent(id),
-      (data, status, retryAfterMs) => {
-        const run = readRun(data, status, retryAfterMs);
-        if (run.runId !== id) throw new MonidError("INVALID_RESPONSE");
-        return run;
-      },
+      (data, status, retryAfterMs) => readRun(data, status, retryAfterMs, options.identity, id),
       options,
     );
   }
-  async getRun(id: string, options: Options = {}) {
+  async getRun(id: string, options: Options & { identity?: Identity } = {}) {
     return (await this.poll(id, options)).value;
   }
 
   /** Low-level transport. Commands and widgets use createQueryRunner for policy and accounting. */
-  async run(req: RunRequest, options: Options = {}) {
+  async run(req: RunRequest, options: Options & { onPending?: (run: MonidRun) => Promise<void> } = {}) {
     const { provider, endpoint, input, maxCostMicros, idempotencyKey } = req;
     if (
       !Number.isSafeInteger(maxCostMicros) ||
@@ -234,7 +238,7 @@ export class MonidClient {
     const deadline = Date.now() + (options.timeoutMs ?? 25_000);
     const { value, retryAfterMs } = await this.request(
       "run",
-      readRun,
+      (data, status, retry) => readRun(data, status, retry, { provider, endpoint }),
       options,
       {
         provider,
@@ -245,12 +249,24 @@ export class MonidClient {
       },
       idempotencyKey,
     );
-    if (value.provider !== provider || value.endpoint !== endpoint) throw new MonidError("INVALID_RESPONSE");
-    return pending(value)
-      ? this.waitForRun(value.runId, { ...options, timeoutMs: Math.max(0, deadline - Date.now()), retryAfterMs })
-      : value;
+    if (!isPending(value)) return value;
+    await options.onPending?.(value);
+    return this.waitForRun(value.runId, {
+      signal: options.signal,
+      identity: { provider, endpoint },
+      timeoutMs: Math.max(0, deadline - Date.now()),
+      retryAfterMs,
+    });
   }
-  async waitForRun(id: string, options: Options & { retryAfterMs?: number } = {}) {
+  async waitForRun(id: string, options: Options & { retryAfterMs?: number; identity?: Identity } = {}) {
+    try {
+      return await this.wait(id, options);
+    } catch (error) {
+      if (error instanceof MonidError) error.runId = id;
+      throw error;
+    }
+  }
+  private async wait(id: string, options: Options & { retryAfterMs?: number; identity?: Identity }) {
     const deadline = Date.now() + (options.timeoutMs ?? 25_000);
     let delay = options.retryAfterMs ?? 300;
     let backoff = 300;
@@ -262,7 +278,7 @@ export class MonidClient {
         const timeoutMs = deadline - Date.now();
         if (timeoutMs <= 0) throw new MonidError("TIMEOUT");
         const { value, retryAfterMs } = await this.poll(id, { ...options, timeoutMs });
-        if (!pending(value)) return value;
+        if (!isPending(value)) return value;
         delay = retryAfterMs ?? backoff;
       } catch (err) {
         if (options.signal?.aborted) throw new MonidError("ABORTED");

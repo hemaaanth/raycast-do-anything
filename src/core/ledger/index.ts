@@ -1,4 +1,6 @@
 import type { KV, SharedKV, Receipt, QueryMode } from "../contracts";
+import { isPending, MonidError, type MonidClient } from "../monid/client";
+import { receiptFor } from "../monid/execute";
 import { assertMicros } from "./money";
 export * from "./money";
 
@@ -28,12 +30,55 @@ function sum(receipts: Receipt[]) {
 }
 
 export class Ledger {
-  constructor(private kv: KV) {}
+  private syncing?: Promise<void>;
+  constructor(
+    private kv: KV,
+    private client?: MonidClient,
+  ) {}
+
+  /** Recheck accepted runs outside the spending lock. A failed lookup never releases money. */
+  async reconcile(signal?: AbortSignal, timeoutMs = 2000) {
+    const client = this.client;
+    if (!client) return;
+    const open = (await rows<Hold>(this.kv, hold)).filter((row) => row.pending);
+    if (!open.length) return;
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const combined = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const guard = new SpendGuard(this.kv, 0);
+    const update = async (row: Hold) => {
+      const previous = row.pending!;
+      const { provider, endpoint, runId } = previous;
+      let run;
+      try {
+        run = await client.getRun(runId, { signal: combined, identity: { provider, endpoint } });
+      } catch (error) {
+        if (!(error instanceof MonidError) || !error.run) return;
+        run = error.run;
+      }
+      if (!isPending(run)) await guard.settle(row, receiptFor(run, row.maxCostMicros, row.startedAt));
+    };
+    for (let index = 0; index < open.length && !combined.aborted; index += 4)
+      await Promise.all(open.slice(index, index + 4).map(update));
+  }
+  async reservedToday(pinId: string, now = Date.now()) {
+    return (await rows<Hold>(this.kv, hold))
+      .filter((row) => row.pinId === pinId && day(row.startedAt) === day(now))
+      .reduce((total, row) => total + row.maxCostMicros, 0);
+  }
   async append(receipt: Receipt) {
     return exclusive(this.kv, () => append(this.kv, receipt));
   }
   async list() {
-    return (await rows<Receipt>(this.kv, prefix)).sort((a, b) => b.finishedAt - a.finishedAt);
+    if (this.client)
+      await (this.syncing ??= this.reconcile().finally(() => {
+        this.syncing = undefined;
+      }));
+    // Pending receipts live on the hold until a single immutable final receipt replaces it.
+    const holds = await rows<Hold>(this.kv, hold);
+    const receipts = await rows<Receipt>(this.kv, prefix);
+    const ids = new Set(receipts.filter((item) => item.source === "live").map((item) => item.runId));
+    for (const { pending } of holds) if (pending && !ids.has(pending.runId)) receipts.push(pending);
+    return receipts.sort((a, b) => b.finishedAt - a.finishedAt);
   }
   /** Totals include only reported live charges. Day boundaries use UTC run start times. */
   async totalToday(now = Date.now()) {
@@ -56,6 +101,7 @@ export interface Reservation {
   pinId?: string;
 }
 interface Hold extends Reservation {
+  pending?: Receipt;
   startedAt: number;
 }
 export class SpendGuard {
@@ -85,7 +131,8 @@ export class SpendGuard {
           day(existing.startedAt) !== day(now))
       )
         throw new Error("This approval has changed or expired. Confirm again.");
-      const receipts = await new Ledger(this.kv).list();
+      if (existing?.pending) throw new Error("This run is pending. Check Monid Receipts.");
+      const receipts = await rows<Receipt>(this.kv, prefix);
       let total = 0,
         pinTotal = 0;
       for (const row of receipts) {
@@ -111,6 +158,16 @@ export class SpendGuard {
       const reservation = existing ?? { ...request, startedAt: now };
       if (!existing) await this.kv.set(hold + id, reservation);
       return reservation;
+    });
+  }
+  async recordPending(reservation: Hold, receipt: Receipt) {
+    await exclusive(this.kv, async () => {
+      const key = hold + reservation.id;
+      if (await this.kv.get(key))
+        await this.kv.set(key, {
+          ...reservation,
+          pending: { ...receipt, approvalId: reservation.id, pinId: reservation.pinId },
+        });
     });
   }
   /** Release without a receipt only when Monid definitively rejected the POST. */

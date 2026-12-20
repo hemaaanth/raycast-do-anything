@@ -8,7 +8,7 @@ import {
   type ToolDescriptor,
   type ToolInput,
 } from "../contracts";
-import { SpendGuard, assertSendPolicy, ownerRouting, isAction, maxCostFor, type Owner } from "../ledger";
+import { Ledger, SpendGuard, assertSendPolicy, ownerRouting, isAction, maxCostFor, type Owner } from "../ledger";
 import { MonidClient, MonidError } from "./client";
 import { runReserved } from "./execute";
 import { ownerEmailInput } from "./agentmail";
@@ -107,6 +107,7 @@ export function createQueryRunner(options: RunnerOptions): QueryRunner {
       if (timeoutMs <= 0) throw new MonidError("TIMEOUT");
       return { signal, timeoutMs };
     };
+    await new Ledger(kv, client).reconcile(signal, Math.min(2000, requestOptions().timeoutMs));
     const tool = await client.inspect(provider, endpoint, requestOptions());
     let input = query.args;
     const price = classifyPrice(tool.price);
