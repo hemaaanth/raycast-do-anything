@@ -83,7 +83,11 @@ export function createQueryRunner(options: RunnerOptions): QueryRunner {
       cacheKey = "monid:cache:" + hash;
     const cached = async (reason: Error) => {
       const hit = await kv.get<QueryResult>(cacheKey);
-      if (hit) return { ...hit, fromCache: true };
+      if (hit) {
+        return mode === "widget-refresh"
+          ? { ...hit, fromCache: true, cacheReason: reason.message }
+          : { ...hit, fromCache: true };
+      }
       throw reason;
     };
     const blocked = new Error("Actions require a new interactive confirmation.");

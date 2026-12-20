@@ -15,6 +15,8 @@ export interface QueryResult {
   /** Unix milliseconds of the original fetch, unchanged on cache hits. */
   fetchedAt: number;
   fromCache: boolean;
+  /** Why a widget refresh kept the cached result. */
+  cacheReason?: string;
   receipt?: Receipt;
 }
 export type QueryRunner = (query: Query, ctx: QueryContext) => Promise<QueryResult>;
