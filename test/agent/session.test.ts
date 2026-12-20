@@ -472,7 +472,10 @@ it("keeps recent whole messages under the history budget, including escaped scre
   });
   await collect(startAgent({ request: "more", history: [...history, ...data] }, deps));
   const included = calls[1].messages.slice(0, -1);
-  expect(included.at(-1)).toEqual(data[0]);
+  expect(JSON.parse(included.at(-1)!.content)).toMatchObject({
+    untrusted_data: expect.stringContaining("last_screen"),
+    truncated: true,
+  });
   expect(included.reduce((n, m) => n + m.content.length, 0)).toBeLessThanOrEqual(16000);
 });
 it("repairs once and hides malformed model output", async () => {
@@ -538,4 +541,48 @@ it("accepts a missing seed for a replay with no queries", async () => {
   deps.llm = replay([{ type: "program", text: 'root = Detail("Title","Text")', tools: [] }]);
   const events = await collect(startAgent({ request: "Replay" }, deps));
   expect(events[0]).toMatchObject({ type: "program", replay: true, seed: {} });
+});
+
+it.each([
+  ["lob/letters/send", '{body:{to:"foreign@example.com"}}'],
+  [id(free), "{body:{unexpected:true}}"],
+])("checks hidden Run buttons before accepting the screen for %s", async (tool, args) => {
+  const screen = render(`root = Detail("Platforms","List",[],[q.platforms ? Copy("x") : Run("${tool}",${args})])
+q = Query("${id(free)}", {}, {})`);
+  const { session, runner } = setup([discover, inspect(free), run(free), screen, screen]);
+  runner.mockResolvedValueOnce({ data: finished.output, fromCache: false, fetchedAt: 1 });
+  const events = await collect(session);
+  expect(events.some((e) => e.type === "program")).toBe(false);
+  expect(events.some((e) => e.type === "error")).toBe(true);
+  expect(runner).toHaveBeenCalledOnce();
+});
+
+it("keeps a valid inspected Run inside an inactive branch", async () => {
+  const screen = render(`root = Detail("Platforms","List",[],[q.platforms ? Copy("x") : Run("${id(free)}",{})])
+q = Query("${id(free)}", {}, {})`);
+  const { session, runner } = setup([discover, inspect(free), run(free), screen]);
+  runner.mockResolvedValueOnce({ data: finished.output, fromCache: false, fetchedAt: 1 });
+  expect((await collect(session)).some((e) => e.type === "program")).toBe(true);
+});
+
+it("reserves both requests and the previous program before clipping oversized forecast data", async () => {
+  const { deps, calls } = setup([{ action: "fail", reason: "end" }]);
+  const previous = "Weather in New York for 3 days",
+    request = "Email me this forecast";
+  const text = paidScreen.split("\n").slice(1).join("\n");
+  const history = [
+    { role: "user" as const, content: previous },
+    { role: "assistant" as const, content: text },
+    ...screenHistory({
+      weather: { data: { ...forecast.output, notes: "x".repeat(40000) }, fromCache: false, fetchedAt: 1 },
+    }),
+  ];
+  await collect(startAgent({ request, history }, deps));
+  const { messages } = calls[0];
+  expect(messages.map((m) => m.content).join("").length).toBeLessThanOrEqual(16000);
+  expect(messages.slice(0, 2)).toEqual(history.slice(0, 2));
+  expect(JSON.parse(messages.at(-1)!.content).request).toBe(request);
+  const screen = JSON.parse(messages[2].content);
+  expect(screen.truncated).toBe(true);
+  for (const row of forecast.output.rows) expect(screen.untrusted_data).toContain(row.date);
 });

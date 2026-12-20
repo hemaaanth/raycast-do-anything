@@ -47,27 +47,60 @@ At most 8 turns and 3 runs. Only repair the requested action after an error.`;
 
 const historyLimit = 16000;
 
-export function recentHistory(history: Message[] = []): Message[] {
-  // Keep whole messages so an untrusted_data wrapper can never be cut in half.
+function wrapData(json: string, limit: number, truncated = false) {
+  let size = Math.min(json.length, limit);
+  // Account for the wrapper and escaping when the JSON becomes a string inside another JSON object.
+  while (size > 0) {
+    const wrapped = JSON.stringify({ untrusted_data: json.slice(0, size), truncated: truncated || json.length > size });
+    if (wrapped.length <= limit) return wrapped;
+    size = Math.floor((size * limit) / wrapped.length);
+  }
+  return "";
+}
+
+export function observation(data: unknown) {
+  return wrapData(JSON.stringify(data) ?? "null", historyLimit);
+}
+
+function lastScreen(message?: Message) {
+  if (message?.role !== "user" || !message.content.startsWith('{"untrusted_data":')) return;
+  try {
+    const data = JSON.parse(message.content);
+    if (typeof data.untrusted_data === "string" && data.untrusted_data.startsWith('{"last_screen":'))
+      return { json: data.untrusted_data, truncated: data.truncated === true };
+  } catch {
+    // A user request may start with the same text.
+  }
+}
+
+export function recentHistory(history: Message[] = [], currentLength = 0): Message[] {
+  const older = history.slice(-12);
   const recent: Message[] = [];
-  let remaining = historyLimit;
-  for (const item of history.slice(-12).reverse()) {
+  let remaining = Math.max(0, historyLimit - currentLength);
+  // The app appends the previous request, program and optional screen in that order.
+  const screen = lastScreen(older.at(-1));
+  if (screen) older.pop();
+  const request = older.at(-2),
+    program = older.at(-1);
+  if (request?.role === "user" && program?.role === "assistant" && !lastScreen(request)) {
+    older.splice(-2);
+    for (const item of [request, program]) {
+      const content = item.content.slice(0, remaining);
+      if (content) recent.push({ role: item.role, content });
+      remaining -= content.length;
+    }
+  }
+  if (screen) {
+    const content = wrapData(screen.json, remaining, screen.truncated);
+    if (content) recent.push({ role: "user", content });
+    remaining -= content.length;
+  }
+  for (const item of older.reverse()) {
     if (item.content.length > remaining) break;
     remaining -= item.content.length;
     recent.unshift(item);
   }
   return recent;
-}
-
-export function observation(data: unknown) {
-  const json = JSON.stringify(data) ?? "null";
-  let size = Math.min(json.length, historyLimit);
-  // Account for the wrapper and escaping when the JSON becomes a string inside another JSON object.
-  while (true) {
-    const wrapped = JSON.stringify({ untrusted_data: json.slice(0, size), truncated: json.length > size });
-    if (wrapped.length <= historyLimit) return wrapped;
-    size = Math.floor((size * historyLimit) / wrapped.length);
-  }
 }
 
 export async function* turn(

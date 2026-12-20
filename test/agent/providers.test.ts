@@ -111,3 +111,27 @@ it("exposes the synchronous provider setup error from the public API", async () 
   const api = await import("../../src/agent");
   expect(() => api.pickProvider({}, false)).toThrow(api.NoLLMError);
 });
+
+it.each([
+  [401, "AUTH"],
+  [403, "AUTH"],
+  [429, "RATE_LIMITED"],
+  [503, "PROVIDER_DOWN"],
+] as const)("redacts Raycast AI status %i", async (status, code) => {
+  ask.mockImplementationOnce(() =>
+    Object.assign(Promise.reject(Object.assign(new Error("private provider details"), { status })), { on: vi.fn() }),
+  );
+  await expect(collect(pickProvider({}, true).stream(request))).rejects.toMatchObject({
+    code,
+    message: expect.not.stringContaining("private"),
+  });
+});
+it("redacts synchronous errors from AI.ask", async () => {
+  ask.mockImplementationOnce(() => {
+    throw new Error("private provider details");
+  });
+  await expect(collect(pickProvider({}, true).stream(request))).rejects.toMatchObject({
+    code: "PROVIDER_DOWN",
+    message: "The AI provider has a problem. Try again.",
+  });
+});

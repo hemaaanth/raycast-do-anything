@@ -1,9 +1,10 @@
-import { isElementNode } from "@openuidev/lang-core";
+import { evaluate as expression, isElementNode, type ASTNode } from "@openuidev/lang-core";
 import { randomUUID } from "node:crypto";
 import { classifyPrice, type ActionIntent, type ToolDescriptor, type QueryResult } from "../core/contracts";
 import { maxCostFor, formatMicros } from "../core/ledger";
 import { MonidError } from "../core/monid";
 import { evaluate, parseProgram, queryKey, OpenUIError } from "../openui";
+import { bounded } from "../openui/parse";
 import { AgentError, prepareInput, modelTool, emailTool } from "./gates";
 import { instructions, observation, recentHistory, turn } from "./protocol";
 import type { AgentRequest, AgentDeps, AgentSession, AgentEvent, Message } from "./types";
@@ -15,12 +16,41 @@ function priceLabel(tool: ToolDescriptor) {
   return "Price: " + formatMicros(price.amountMicros) + " per call";
 }
 
-function* buttons(node: unknown): Generator<Record<string, unknown>> {
-  if (Array.isArray(node)) {
-    for (const child of node) yield* buttons(child);
-  } else if (isElementNode(node)) {
-    if (node.typeName === "RunTool") yield node.props;
-    for (const child of Object.values(node.props)) yield* buttons(child);
+// OpenUI stores actions in conditional expressions as Comp nodes until evaluation.
+// Check every visible instance, then validate the branches that had no instance.
+function* buttons(root: unknown, parsed: unknown): Generator<Record<string, unknown>> {
+  const visible = new Set<string>();
+  for (const tree of [root, parsed]) {
+    const stack = [tree];
+    const seen = new Set<object>();
+    while (stack.length) {
+      const node = stack.pop();
+      if (!node || typeof node !== "object" || seen.has(node)) continue;
+      seen.add(node);
+      if (isElementNode(node)) {
+        stack.push(...Object.values(node.props));
+        if (node.typeName !== "RunTool") continue;
+        if (tree === root && node.componentId) visible.add(node.componentId);
+        if (tree === root || !node.componentId || !visible.has(node.componentId)) yield node.props;
+        continue;
+      }
+      if (Array.isArray(node)) {
+        for (const child of node) stack.push(child);
+        continue;
+      }
+      // Only the parser produces AST nodes. Plain objects from the seed are data.
+      if (tree === root) continue;
+      stack.push(...Object.values(node));
+      const ast = node as ASTNode;
+      if (ast.k !== "Comp" || ast.name !== "RunTool" || (ast.componentId && visible.has(ast.componentId))) continue;
+      const [tool, input] = ast.args;
+      if (tool?.k !== "Str" || input?.k !== "Obj")
+        throw new OpenUIError("INVALID", "Use a fixed tool name and input for a hidden action.");
+      const unresolved = (): never => {
+        throw new OpenUIError("INVALID", "Use a fixed input for a hidden action.");
+      };
+      yield { tool: tool.v, input: bounded(() => expression(input, { getState: unresolved, resolveRef: unresolved })) };
+    }
   }
 }
 
@@ -44,7 +74,7 @@ async function validateProgram(
       throw invalid();
     },
   });
-  for (const { tool, input } of buttons(screen.root)) {
+  for (const { tool, input } of buttons(screen.root, parsed.parsed)) {
     const descriptor = tools.find((t) => t.provider + t.endpoint === tool);
     if (!descriptor) throw new OpenUIError("UNBOUND", "Use a Run action only for an inspected tool.");
     if (descriptor.provider === "agentmail")
@@ -94,10 +124,8 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
       for (const event of deps.llm.replay) if (event.type !== "done") yield event;
       return;
     }
-    const messages: Message[] = [
-      ...recentHistory(input.history),
-      { role: "user", content: JSON.stringify({ request: input.request, selection: input.selection?.slice(0, 8000) }) },
-    ];
+    const content = JSON.stringify({ request: input.request, selection: input.selection?.slice(0, 8000) });
+    const messages: Message[] = [...recentHistory(input.history, content.length), { role: "user", content }];
     const discovered = new Map<string, ToolDescriptor>();
     const inspected = new Map<string, ToolDescriptor>();
     const seed: Record<string, QueryResult> = {};
