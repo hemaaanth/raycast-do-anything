@@ -72,6 +72,8 @@ async function prepareEmail(input: ToolInput, deps: AgentDeps, signal: AbortSign
   const state = await ensureOwnerEmail({ client, kv: deps.kv, ownerEmail: recipient, signal });
   if (state.status === "needs_owner_email" || !recipient)
     throw new AgentError("OWNER_EMAIL_SETUP", "Set Your Email in extension preferences, then try again.");
+  if (state.status === "pending_inbox")
+    throw new AgentError("OWNER_EMAIL_SETUP", "Inbox creation is still pending. Check again in a moment.");
   if (state.status === "needs_inbox")
     throw new AgentError("OWNER_EMAIL_SETUP", "Connect an AgentMail inbox in email setup, then try again.");
   const tool = await client.inspect("agentmail", "/send-messages", { signal });
