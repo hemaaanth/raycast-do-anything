@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { ownerIdentity } from "../../../src/core/ledger";
+import { ownerIdentity, isAction } from "../../../src/core/ledger";
 import { MonidClient, createQueryRunner, ensureOwnerEmail, ensureOwnerImessage } from "../../../src/core/monid";
 import { MemoryKV } from "../../../src/core/storage";
 import sms from "../fixtures/i-agentline-send.json";
@@ -32,4 +32,21 @@ it("rejects non-ASCII lookalikes before folding and sends only preference values
     .mockResolvedValueOnce(Response.json({ ...finished, provider: tool.provider, endpoint: tool.endpoint }));
   await run(" kate@example.com ");
   expect(JSON.parse(String(fetch.mock.calls[2][1]?.body)).input.body.to).toBe(ownerEmail);
+});
+
+it("detects send, create and buy across camelCase and separator boundaries", () => {
+  for (const endpoint of [
+    "/sendEmail",
+    "/Actions/CreateInbox",
+    "/BUY_product",
+    "/api/BUYNow",
+    "/bulkSendSMS",
+    "/bulk_create",
+    "/shop-buy-item",
+    "/buy/ticket",
+  ]) {
+    expect(isAction({ endpoint })).toBe(true);
+  }
+  expect(isAction({ endpoint: "/senderLookups" })).toBe(false);
+  expect(isAction({ endpoint: "/buyerHistory" })).toBe(false);
 });

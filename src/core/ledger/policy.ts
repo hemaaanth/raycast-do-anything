@@ -7,13 +7,15 @@ export interface Owner {
 
 export function isAction(tool: Pick<ToolDescriptor, "endpoint" | "method" | "categories">) {
   if (tool.method === "GET") return false;
+  const words = tool.endpoint
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1-$2")
+    .replaceAll("_", "-");
   return (
     tool.categories?.some((c) => ["agentic-email", "agentic-phone", "agentic-messaging"].includes(c)) ||
-    /^\/(?:send-|place-|create-|provision-|messages\/send|assignments\/|spaces\/create|letters\/)/i.test(
-      tool.endpoint,
-    ) ||
+    /^\/(?:send-|place-|create-|provision-|messages\/send|assignments\/|spaces\/create|letters\/)/i.test(words) ||
     /(?:^|[/-])(?:send|sms|email|call|calls|dial|deliver|notify|message|messages|invite|reply|forward|post|publish|buy|purchase|order|create|provision|delete|release|update)(?:[/-]|$)/i.test(
-      tool.endpoint,
+      words,
     )
   );
 }
