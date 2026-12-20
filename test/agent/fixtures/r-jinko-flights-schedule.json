@@ -1,0 +1,245 @@
+{
+  "data": {
+    "trips": [
+      {
+        "trip_type": "oneway",
+        "cabin_class": "economy",
+        "validating_carrier": "UA",
+        "last_seen": "2026-12-20T18:54:23Z",
+        "slices": [
+          {
+            "origin": "EWR",
+            "destination": "SFO",
+            "stops": 0,
+            "segments": [
+              {
+                "marketing_carrier": "UA",
+                "marketing_carrier_info": {
+                  "code": "UA",
+                  "name": "United Airlines",
+                  "logo": "https://statics.gojinko.com/airlines/photos/UA.png"
+                },
+                "operating_carrier": "UA",
+                "operating_carrier_info": {
+                  "code": "UA",
+                  "name": "United Airlines",
+                  "logo": "https://statics.gojinko.com/airlines/photos/UA.png"
+                },
+                "flight_number": "648",
+                "cabin_class": "economy",
+                "depart": {
+                  "airport": "EWR",
+                  "city_code": "NYC",
+                  "city_name": "New York",
+                  "time_local": "2026-12-28T06:00"
+                },
+                "arrive": {
+                  "airport": "SFO",
+                  "city_code": "SFO",
+                  "city_name": "San Francisco",
+                  "time_local": "2026-12-28T09:39"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "trip_type": "oneway",
+        "cabin_class": "business",
+        "validating_carrier": "UA",
+        "last_seen": "2026-12-20T12:09:21Z",
+        "slices": [
+          {
+            "origin": "EWR",
+            "destination": "SFO",
+            "stops": 0,
+            "segments": [
+              {
+                "marketing_carrier": "UA",
+                "marketing_carrier_info": {
+                  "code": "UA",
+                  "name": "United Airlines",
+                  "logo": "https://statics.gojinko.com/airlines/photos/UA.png"
+                },
+                "operating_carrier": "UA",
+                "operating_carrier_info": {
+                  "code": "UA",
+                  "name": "United Airlines",
+                  "logo": "https://statics.gojinko.com/airlines/photos/UA.png"
+                },
+                "flight_number": "648",
+                "cabin_class": "business",
+                "depart": {
+                  "airport": "EWR",
+                  "city_code": "NYC",
+                  "city_name": "New York",
+                  "time_local": "2026-12-28T06:00"
+                },
+                "arrive": {
+                  "airport": "SFO",
+                  "city_code": "SFO",
+                  "city_name": "San Francisco",
+                  "time_local": "2026-12-28T09:39"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "trip_type": "oneway",
+        "cabin_class": "economy",
+        "validating_carrier": "B6",
+        "last_seen": "2026-12-20T19:12:11Z",
+        "slices": [
+          {
+            "origin": "JFK",
+            "destination": "SFO",
+            "stops": 0,
+            "segments": [
+              {
+                "marketing_carrier": "B6",
+                "marketing_carrier_info": {
+                  "code": "B6",
+                  "name": "JetBlue Airways",
+                  "logo": "https://statics.gojinko.com/airlines/photos/B6.png",
+                  "is_lcc": true
+                },
+                "operating_carrier": "B6",
+                "operating_carrier_info": {
+                  "code": "B6",
+                  "name": "JetBlue Airways",
+                  "logo": "https://statics.gojinko.com/airlines/photos/B6.png",
+                  "is_lcc": true
+                },
+                "flight_number": "1515",
+                "cabin_class": "economy",
+                "depart": {
+                  "airport": "JFK",
+                  "city_code": "NYC",
+                  "city_name": "New York",
+                  "time_local": "2026-12-28T06:30"
+                },
+                "arrive": {
+                  "airport": "SFO",
+                  "city_code": "SFO",
+                  "city_name": "San Francisco",
+                  "time_local": "2026-12-28T10:04"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "trip_type": "oneway",
+        "cabin_class": "business",
+        "validating_carrier": "B6",
+        "last_seen": "2026-12-20T12:09:21Z",
+        "slices": [
+          {
+            "origin": "JFK",
+            "destination": "SFO",
+            "stops": 0,
+            "segments": [
+              {
+                "marketing_carrier": "B6",
+                "marketing_carrier_info": {
+                  "code": "B6",
+                  "name": "JetBlue Airways",
+                  "logo": "https://statics.gojinko.com/airlines/photos/B6.png",
+                  "is_lcc": true
+                },
+                "operating_carrier": "B6",
+                "operating_carrier_info": {
+                  "code": "B6",
+                  "name": "JetBlue Airways",
+                  "logo": "https://statics.gojinko.com/airlines/photos/B6.png",
+                  "is_lcc": true
+                },
+                "flight_number": "1515",
+                "cabin_class": "business",
+                "depart": {
+                  "airport": "JFK",
+                  "city_code": "NYC",
+                  "city_name": "New York",
+                  "time_local": "2026-12-28T06:30"
+                },
+                "arrive": {
+                  "airport": "SFO",
+                  "city_code": "SFO",
+                  "city_name": "San Francisco",
+                  "time_local": "2026-12-28T10:04"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "trip_type": "oneway",
+        "cabin_class": "economy",
+        "validating_carrier": "UA",
+        "last_seen": "2026-12-20T18:54:23Z",
+        "slices": [
+          {
+            "origin": "EWR",
+            "destination": "SFO",
+            "stops": 0,
+            "segments": [
+              {
+                "marketing_carrier": "UA",
+                "marketing_carrier_info": {
+                  "code": "UA",
+                  "name": "United Airlines",
+                  "logo": "https://statics.gojinko.com/airlines/photos/UA.png"
+                },
+                "operating_carrier": "UA",
+                "operating_carrier_info": {
+                  "code": "UA",
+                  "name": "United Airlines",
+                  "logo": "https://statics.gojinko.com/airlines/photos/UA.png"
+                },
+                "flight_number": "1180",
+                "cabin_class": "economy",
+                "depart": {
+                  "airport": "EWR",
+                  "city_code": "NYC",
+                  "city_name": "New York",
+                  "time_local": "2026-12-28T07:00"
+                },
+                "arrive": {
+                  "airport": "SFO",
+                  "city_code": "SFO",
+                  "city_name": "San Francisco",
+                  "time_local": "2026-12-28T10:31"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "total": 69,
+    "truncated": false,
+    "pagination": {
+      "next_page_token": "eyJmIjoiMjk4YzcyM2I4MjI1MjllMCIsImsiOnsib3QiOiIwNzowMCIsIml0IjoiIiwicyI6MCwiYyI6MSwibyI6IkVXUiIsImQiOiJTRk8iLCJvaCI6IjU0NTA3MTczOTU3MjE2NTY4NzQiLCJpaCI6IjAifX0"
+    }
+  },
+  "fetchedAt": 1797804789784,
+  "fromCache": false,
+  "receipt": {
+    "runId": "01MAAR81VKZBDMPQ73SF6FMD86",
+    "provider": "jinko",
+    "endpoint": "/flights/schedule",
+    "status": "COMPLETED",
+    "reportedCostMicros": 0,
+    "costSource": "billing.reportedCost",
+    "maxCostMicros": 0,
+    "startedAt": 1797804787392,
+    "finishedAt": 1797804789784,
+    "source": "live"
+  },
+  "charged": "$0.00"
+}

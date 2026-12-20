@@ -1,0 +1,58 @@
+{
+  "data": {
+    "$schema": "https://api.asksurf.ai/schemas/DataResponseWebSearchResultItem.json",
+    "data": [
+      {
+        "title": "+10 Best Productivity Tools - Raycast Extensions",
+        "url": "https://www.raycast.com/store/category/productivity",
+        "description": "Discover Raycast's powerful productivity extensions for Mac. Streamline tasks, boost efficiency, and transform your workflow with the best productivity ...",
+        "content": ""
+      },
+      {
+        "title": "Best Raycast Extensions for Developers in 2026",
+        "url": "https://devresourc.es/blog/best-raycast-extensions",
+        "description": "Quick answer: The best Raycast extensions for developers in 2026 are Brew, GitHub, Visual Studio Code, Linear, Docker, Port Manager, ...",
+        "content": ""
+      },
+      {
+        "title": "Most popular / downloaded raycast extension, now a dedicated site! : r/raycastapp",
+        "url": "https://www.reddit.com/r/raycastapp/comments/1jsju9t/most_popular_downloaded_raycast_extension_now_a/",
+        "description": "Following up on this post, I've built a dedicated site to make it easier to search through existing Raycast extensions.",
+        "content": ""
+      },
+      {
+        "title": "The Best Raycast Extensions for Practically Anything",
+        "url": "https://lifehacker.com/tech/best-raycast-extensions",
+        "description": "There are Raycast extensions for your password mangers, your note-taking apps, your music player, and even controlling your device.",
+        "content": ""
+      },
+      {
+        "title": "Raycast's Top Extensions for Mac Power Users! | by Bhanu Sunka",
+        "url": "https://medium.com/@bhanu1776/raycasts-top-extensions-for-mac-power-users-31008579b2bd",
+        "description": "The Todoist extension stands out as the best extension for me thus far. It's incredibly convenient for creating tasks and managing them ...",
+        "content": ""
+      }
+    ],
+    "meta": {
+      "limit": 5,
+      "offset": 0,
+      "has_more": true,
+      "cached": false
+    }
+  },
+  "fetchedAt": 1797804786285,
+  "fromCache": false,
+  "receipt": {
+    "runId": "01MAAR7VAG4PY89DPPQ10PYC82",
+    "provider": "surf",
+    "endpoint": "/search/web",
+    "status": "COMPLETED",
+    "reportedCostMicros": 6000,
+    "costSource": "billing.reportedCost",
+    "maxCostMicros": 6000,
+    "startedAt": 1797804780716,
+    "finishedAt": 1797804786285,
+    "source": "live"
+  },
+  "charged": "$0.006"
+}

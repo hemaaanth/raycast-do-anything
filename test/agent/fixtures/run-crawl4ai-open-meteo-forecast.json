@@ -1,0 +1,98 @@
+{
+  "runId": "01MAAQZ824AG6RV1AYDBEPSAWK",
+  "provider": "crawl4ai",
+  "providerName": "Crawl4AI",
+  "endpoint": "/open-meteo/forecast",
+  "tag": "raycast-do-anything",
+  "status": "COMPLETED",
+  "input": {
+    "body": {
+      "place": "New York",
+      "days": 3
+    }
+  },
+  "providerResponse": {
+    "httpStatus": 200
+  },
+  "price": {
+    "type": "PER_CALL",
+    "amount": {
+      "value": 0.00095,
+      "currency": "USD"
+    },
+    "notes": [
+      "A failed call is free.",
+      "One price per call, whatever the inputs."
+    ]
+  },
+  "cost": {
+    "value": 0.00095,
+    "currency": "USD"
+  },
+  "resultCount": 1,
+  "billedUnits": 1,
+  "createdAt": "2026-12-20T22:08:19.518Z",
+  "startedAt": "2026-12-20T22:08:19.797Z",
+  "completedAt": "2026-12-20T22:08:21.564Z",
+  "outputSizeBytes": 1044,
+  "output": {
+    "rows": [
+      {
+        "code": 3,
+        "date": "2026-12-20",
+        "place": "New York, United States",
+        "precipitation_chance": 8,
+        "precipitation_mm": 0,
+        "sunrise": "2026-12-20T07:15",
+        "sunset": "2026-12-20T16:31",
+        "temp_max": 6.7,
+        "temp_min": -1.6,
+        "timezone": "America/New_York",
+        "weather": "overcast",
+        "wind_max": 19.8
+      },
+      {
+        "code": 3,
+        "date": "2026-12-21",
+        "place": "New York, United States",
+        "precipitation_chance": 9,
+        "precipitation_mm": 0,
+        "sunrise": "2026-12-21T07:16",
+        "sunset": "2026-12-21T16:31",
+        "temp_max": 9.5,
+        "temp_min": 0.4,
+        "timezone": "America/New_York",
+        "weather": "overcast",
+        "wind_max": 27.7
+      },
+      {
+        "code": 3,
+        "date": "2026-12-22",
+        "place": "New York, United States",
+        "precipitation_chance": 0,
+        "precipitation_mm": 0,
+        "sunrise": "2026-12-22T07:17",
+        "sunset": "2026-12-22T16:32",
+        "temp_max": 6.4,
+        "temp_min": -0.4,
+        "timezone": "America/New_York",
+        "weather": "overcast",
+        "wind_max": 11.9
+      }
+    ],
+    "data": {
+      "meta": {
+        "blocked": [],
+        "elapsed_ms": 496,
+        "llm_calls": 0,
+        "pages_fetched": 2,
+        "partial": false,
+        "warnings": [
+          "module: open-meteo-forecast: New York, United States \u00b7 3 days \u00b7 America/New_York"
+        ]
+      },
+      "recipe": "open-meteo-forecast",
+      "version": 1
+    }
+  }
+}
