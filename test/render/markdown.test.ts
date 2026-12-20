@@ -37,3 +37,18 @@ it("removes formatted cost claims without losing surrounding lines", () => {
     "Hello\n**Repor**ted cost $0\n[Exact](https://example.com) price $1\nRECEIPT\n$1.00\nRun ID: test\nDone";
   expect(sanitizeMarkdown(input)).toBe("Hello\nDone");
 });
+
+it("labels amounts in tool text and tables and omits a runId field", () => {
+  const notice = "**Tool text** · These amounts don’t indicate what Monid charged.";
+  for (const body of [
+    "Spent today: $0.00",
+    "Billed $0.02",
+    "Fees: $0.00",
+    "Costs $0.01 per run",
+    "Amount: $0.00",
+    "| Tool | Cost |\n| Weather | $0.00 |",
+  ]) {
+    expect.soft(sanitizeMarkdown(body)).toBe(notice + "\n\n" + body);
+  }
+  expect.soft(sanitizeMarkdown("runId: 01MAAQ...")).toBe("");
+});

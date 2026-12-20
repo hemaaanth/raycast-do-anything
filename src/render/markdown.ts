@@ -1,7 +1,7 @@
 import { link } from "./values";
 
-// Reserve billing labels for the native receipt UI. Ignore Markdown emphasis,
-// punctuation and invisible characters when matching formatted labels.
+// This heuristic hides common receipt labels. It cannot identify every way
+// of describing a charge, so we also label blocks with monetary amounts.
 export function isBillingLine(line: string) {
   const plain = line
     .replace(/\]\(https:\/\/[^)]*\)/gi, "]")
@@ -13,7 +13,7 @@ export function isBillingLine(line: string) {
     /\b(?:reported ?cost(?: ?micros)?|(?:exact|estimated|maximum|confirmed|monid) price|(?:reported|actual|final|monid) charge)\b/i.test(
       words,
     ) ||
-    /\b(?:receipt|charged|cap sent|max ?cost|billing|run id)\b/i.test(words) ||
+    /\b(?:receipt|charged|cap sent|max ?cost|billing|run ?id)\b/i.test(words) ||
     /^(?:price|cost|charge|fee|paid|cap)(?:$| (?:free|not reported|\d))/i.test(words) ||
     (amount && /\b(?:price|cost|charge|fee|total|paid|cap|monid)\b/i.test(words)) ||
     (amount && /^(?:usd )?\d[\d ]*(?: usd)?$/i.test(words))
@@ -53,10 +53,12 @@ function inline(line: string) {
 }
 
 export function sanitizeMarkdown(markdown: string) {
-  return markdown
+  const body = markdown
     .split(/\r\n?|\n/)
     .map(inline)
     .filter((line) => !isBillingLine(line))
     .join("\n")
     .trim();
+  const hasAmount = /(?:\p{Sc}|\bUSD\b)[\s\p{Cf}*_~`+.,-]*\p{Nd}/iu.test(body.normalize("NFKC"));
+  return hasAmount ? "**Tool text** · These amounts don’t indicate what Monid charged.\n\n" + body : body;
 }
