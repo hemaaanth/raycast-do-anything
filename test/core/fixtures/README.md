@@ -17,3 +17,8 @@ with items. Inspect wraps separate input schemas for body, queryParams and pathP
 coordinator in a live GET /v1/runs/{runId} for the weather endpoint on
 2026-12-20. This paid check ran on the owner's Mac. The polling test uses
 those fields with the captured run envelope to simulate the asynchronous path.
+
+The lost-response tests simulate paged run history using the recorded AgentMail
+run as a template. The `items` and `cursor` fields come from `listRuns` and
+`formatRunsList` in `@monid-ai/cli@0.2.0`. The Monid [list runs documentation](https://monid.ai/docs/api-reference/runs/list-runs.md)
+describes newest-first ordering and exact tag filtering. No live history was fetched.

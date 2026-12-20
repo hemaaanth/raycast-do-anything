@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { Ledger, SpendGuard, ownerIdentity, SendPolicyError } from "../ledger";
-import { runReserved } from "./execute";
+import { receiptFor, runReserved } from "./execute";
 import {
   classifyPrice,
   type KV,
@@ -12,7 +12,7 @@ import {
   type ToolDescriptor,
   type ToolInput,
 } from "../contracts";
-import type { MonidClient } from "./client";
+import { isPending, MonidError, type MonidClient } from "./client";
 import type { Confirmation } from "./runner";
 
 export interface OwnerEmailOptions {
@@ -59,6 +59,10 @@ export function ownerInboxQuery(): Query {
 }
 
 const provider = "agentmail";
+// Longer than the POST timeout. After this window a retry still reuses the original Monid key.
+const visibilityWindowMs = 120_000;
+const purchaseIdentity = { provider, endpoint: "/create-inboxes" };
+const newInbox = z.object({ email: z.email() });
 const bindingKey = "monid:agentmail:owner:v1";
 const bindingSchema = z.object({ ownerEmail: z.email(), inboxId: z.email() });
 const listSchema = z.object({
@@ -71,6 +75,37 @@ async function saveInbox(kv: KV, ownerEmail: string, inboxId: string): Promise<O
   return { status: "ready", inboxId };
 }
 
+async function recoverPurchase(
+  { client, kv, signal }: OwnerEmailOptions,
+  owner: string,
+  purchase: Awaited<ReturnType<SpendGuard["check"]>>,
+): Promise<OwnerEmailState | undefined> {
+  const guard = new SpendGuard(kv, 0);
+  const runId = await client.findRun(purchaseIdentity, purchase.id, purchase.startedAt, { signal });
+  if (!runId) {
+    if (Date.now() - purchase.startedAt < visibilityWindowMs) return { status: "pending_inbox" };
+    await guard.releaseUntracked(purchase);
+    return;
+  }
+  let run;
+  try {
+    run = await client.getRun(runId, { signal, identity: purchaseIdentity });
+  } catch (error) {
+    if (!(error instanceof MonidError) || !error.run) throw error;
+    await guard.settle(purchase, receiptFor(error.run, purchase.maxCostMicros, purchase.startedAt));
+    return;
+  }
+  const receipt = receiptFor(run, purchase.maxCostMicros, purchase.startedAt);
+  if (isPending(run)) {
+    await guard.recordPending(purchase, receipt);
+    return { status: "pending_inbox" };
+  }
+  await guard.settle(purchase, receipt);
+  const created = newInbox.safeParse(run.output);
+  if (!created.success) throw new Error("Monid completed inbox creation. Check Monid Receipts before retrying.");
+  return saveInbox(kv, owner, created.data.email);
+}
+
 export const ensureOwnerEmail: AgentMailApi["ensureOwnerEmail"] = async ({ client, kv, ownerEmail, signal }) => {
   const owner = ownerIdentity(ownerEmail, { ownerEmail });
   if (!owner || !z.email().safeParse(owner).success) {
@@ -79,9 +114,11 @@ export const ensureOwnerEmail: AgentMailApi["ensureOwnerEmail"] = async ({ clien
   }
   const ledger = new Ledger(kv, client);
   const purchase = ownerInboxQuery().tool;
-  if (await ledger.hasReservation(purchase)) {
+  let outstanding = await ledger.reservation(purchase);
+  if (outstanding?.pending) {
     await ledger.reconcile(signal);
-    if (await ledger.hasReservation(purchase)) return { status: "pending_inbox" };
+    outstanding = await ledger.reservation(purchase);
+    if (outstanding?.pending) return { status: "pending_inbox" };
   }
   const endpoint = "/list-inboxes";
   const list = await client.inspect(provider, endpoint, { signal });
@@ -114,10 +151,18 @@ export const ensureOwnerEmail: AgentMailApi["ensureOwnerEmail"] = async ({ clien
       z.email().safeParse(inboxId).success && (state === undefined || state.toUpperCase() === "ACTIVE"),
   );
   const selected = usable.find((item) => item.inboxId === saved.data?.inboxId) ?? usable[0];
-  if (selected) return saveInbox(kv, owner, selected.inboxId);
+  if (selected) {
+    const state = await saveInbox(kv, owner, selected.inboxId);
+    if (outstanding) await guard.releaseUntracked(outstanding);
+    return state;
+  }
   await kv.remove(bindingKey);
   // An unavailable inbox is not permission to purchase another one.
   if (parsed.data.count) throw new Error("An AgentMail inbox already exists but is unavailable.");
+  if (outstanding) {
+    const recovered = await recoverPurchase({ client, kv, signal }, owner, outstanding);
+    if (recovered) return recovered;
+  }
   if (await ledger.hasReservation(purchase)) return { status: "pending_inbox" };
   const create = await client.inspect(provider, "/create-inboxes", { signal });
   if (create.method !== "POST") throw new Error("Could not verify inbox creation.");
@@ -149,10 +194,10 @@ async function createInbox(options: OwnerInboxOptions): Promise<OwnerInboxResult
     client,
     guard,
     reservation,
-    { provider, endpoint: "/create-inboxes", input: query.args, maxCostMicros, idempotencyKey },
+    { ...purchaseIdentity, input: query.args, maxCostMicros, idempotencyKey: reservation.id },
     { signal },
   );
-  const result = z.object({ email: z.email() }).safeParse(run.output);
+  const result = newInbox.safeParse(run.output);
   if (!result.success) throw new Error("Could not verify the new inbox. Check Monid Receipts before retrying.");
   return { state: await saveInbox(kv, ownerEmail.trim().toLowerCase(), result.data.email), receipt };
 }

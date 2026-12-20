@@ -6,6 +6,7 @@ export * from "./money";
 
 const prefix = "monid:receipt:";
 const hold = "monid:hold:";
+const retry = "monid:retry:";
 const day = (timestamp: number) => new Date(timestamp).toISOString().slice(0, 10);
 const queues = new WeakMap<KV, Promise<void>>();
 function exclusive<T>(kv: KV, fn: () => Promise<T>) {
@@ -69,8 +70,11 @@ export class Ledger {
     for (let index = 0; index < open.length && !combined.aborted; index += 4)
       await Promise.all(open.slice(index, index + 4).map(update));
   }
+  async reservation(fingerprint: string) {
+    return (await rows<Hold>(this.kv, hold)).find((row) => row.fingerprint === fingerprint);
+  }
   async hasReservation(fingerprint: string) {
-    return (await rows<Hold>(this.kv, hold)).some((row) => row.fingerprint === fingerprint);
+    return Boolean(await this.reservation(fingerprint));
   }
   async reservedToday(pinId: string, now = Date.now()) {
     return (await rows<Hold>(this.kv, hold))
@@ -137,7 +141,7 @@ export class SpendGuard {
   }
   /** Check and reserve in the same critical section. Retries share their original hold. */
   async check(request: Reservation, pinDailyCapMicros?: number, conflict?: () => Error) {
-    const { mode, maxCostMicros, id, pinId } = request;
+    const { mode, maxCostMicros, pinId } = request;
     assertMicros(maxCostMicros);
     if (mode === "preview") throw new Error("Previews use saved results only.");
     if (mode === "widget-refresh" && (!pinId || pinDailyCapMicros === undefined))
@@ -148,6 +152,10 @@ export class SpendGuard {
       const reservations = await rows<Hold>(this.kv, hold);
       // Check for an in-flight resource purchase under the same lock as the new reservation.
       if (conflict && reservations.some((row) => row.fingerprint === request.fingerprint)) throw conflict();
+      // A fresh confirmation retries the same single-resource purchase after a lost response.
+      const retryKey = retry + request.fingerprint;
+      const previousId = conflict ? await this.kv.get<string>(retryKey) : undefined;
+      const id = previousId ?? request.id;
       const existing = reservations.find((row) => row.id === id);
       if (
         existing &&
@@ -182,9 +190,26 @@ export class SpendGuard {
           (pinDailyCapMicros !== undefined && pinTotal + maxCostMicros > pinDailyCapMicros))
       )
         throw new DailyLimitError();
-      const reservation = existing ?? { ...request, startedAt: now };
+      const reservation = existing ?? { ...request, id, startedAt: now };
       if (!existing) await this.kv.set(hold + id, reservation);
+      if (previousId) await this.kv.remove(retryKey);
       return reservation;
+    });
+  }
+  /** Free only the hold we checked. A late run ID or a newer attempt wins the race. */
+  async releaseUntracked(reservation: Hold) {
+    await exclusive(this.kv, async () => {
+      const key = hold + reservation.id;
+      const current = await this.kv.get<Hold>(key);
+      if (
+        !current ||
+        current.pending ||
+        current.startedAt !== reservation.startedAt ||
+        current.fingerprint !== reservation.fingerprint
+      )
+        return;
+      await this.kv.set(retry + reservation.fingerprint, reservation.id);
+      await this.kv.remove(key);
     });
   }
   async recordPending(reservation: Hold, receipt: Receipt) {

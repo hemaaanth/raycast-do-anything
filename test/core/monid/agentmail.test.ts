@@ -263,3 +263,124 @@ it("blocks a second paid inbox across confirmation keys until the pending run se
   expect(calls().filter((row) => row.endpoint === create.endpoint)).toHaveLength(1);
   expect(await new Ledger(options.kv).totalToday()).toBe(1_000_000);
 });
+
+async function losePurchaseResponse() {
+  const fixture = setup();
+  const { listInboxes, reply, fetch, options } = fixture;
+  listInboxes();
+  reply(create);
+  fetch.mockRejectedValueOnce(new TypeError("Connection closed"));
+  await expect(createOwnerInbox(options)).rejects.toMatchObject({ code: "NETWORK", runId: undefined });
+  const ledger = new Ledger(options.kv);
+  expect(await ledger.reservation(approved.query.tool)).toMatchObject({ id: approved.idempotencyKey });
+  const retry = { ...options, confirmation: { ...approved, idempotencyKey: "new-confirmation" } };
+  return {
+    ...fixture,
+    ledger,
+    retry,
+    purchases: () => fixture.calls().filter((row) => row.endpoint === create.endpoint),
+  };
+}
+
+it("recovers a lost create response from a listed inbox even days later without inventing a charge", async () => {
+  const { listInboxes, options, ledger, purchases, fetch } = await losePurchaseResponse();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3 * 86_400_000);
+  try {
+    listInboxes(inbox);
+    expect(await ensureOwnerEmail(options)).toEqual(ready);
+    expect(await ledger.reservation(approved.query.tool)).toBeUndefined();
+    expect((await ledger.list()).some((row) => row.endpoint === create.endpoint)).toBe(false);
+    expect(purchases()).toHaveLength(1);
+    expect(fetch.mock.calls.some(([, init]) => init?.method === "GET")).toBe(false);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("waits for visibility, releases an unmatched hold and retries only with the original key", async () => {
+  const { listInboxes, reply, options, ledger, purchases, retry } = await losePurchaseResponse();
+  listInboxes();
+  reply({ items: [] });
+  await expect(createOwnerInbox(retry)).rejects.toMatchObject({ code: "INBOX_PENDING" });
+  expect(purchases()).toHaveLength(1);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 121_000);
+  try {
+    listInboxes();
+    reply({ items: [] }, create);
+    expect(await ensureOwnerEmail(options)).toMatchObject({ status: "needs_inbox" });
+    expect(await ledger.reservation(approved.query.tool)).toBeUndefined();
+    expect(await ledger.committedToday()).toBe(0);
+    listInboxes();
+    reply(create, {
+      ...finished,
+      runId: "retry",
+      endpoint: create.endpoint,
+      output: { email: inboxId },
+      billing: null,
+      cost: create.price.amount,
+    });
+    expect((await createOwnerInbox(retry)).state).toEqual(ready);
+    expect(purchases().map((row) => row.key)).toEqual([approved.idempotencyKey, approved.idempotencyKey]);
+    expect(await ledger.totalToday()).toBe(approved.maxCostMicros);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("finds an unacknowledged running purchase on the next tagged page and never submits another", async () => {
+  const { listInboxes, reply, options, ledger, purchases, retry, fetch } = await losePurchaseResponse();
+  const createdAt = new Date().toISOString();
+  const run = {
+    ...finished,
+    createdAt,
+    runId: "lost",
+    endpoint: create.endpoint,
+    tag: "raycast-do-anything",
+    status: "RUNNING",
+    billing: null,
+    cost: null,
+  };
+  listInboxes();
+  reply({ items: [{ ...finished, createdAt }], cursor: "next" }, { items: [run] }, run, run);
+  expect(await ensureOwnerEmail(options)).toEqual({ status: "pending_inbox" });
+  await expect(createOwnerInbox(retry)).rejects.toMatchObject({ code: "INBOX_PENDING" });
+  expect(
+    fetch.mock.calls.filter(([, init]) => init?.method === "GET").map(([url]) => String(url).split("/v1/")[1]),
+  ).toEqual(["runs?tag=raycast-do-anything", "runs?tag=raycast-do-anything&cursor=next", "runs/lost", "runs/lost"]);
+  expect((await ledger.reservation(approved.query.tool))?.pending?.runId).toBe("lost");
+  expect(purchases()).toHaveLength(1);
+});
+
+it("uses a completed purchase from tagged history when the inbox list is delayed", async () => {
+  const { listInboxes, reply, options, ledger, purchases } = await losePurchaseResponse();
+  const run = {
+    ...finished,
+    createdAt: new Date().toISOString(),
+    runId: "found",
+    endpoint: create.endpoint,
+    tag: "raycast-do-anything",
+    billing: null,
+    cost: create.price.amount,
+    output: { email: inboxId },
+  };
+  listInboxes();
+  reply({ items: [run] }, run);
+  expect(await ensureOwnerEmail(options)).toEqual(ready);
+  expect(await ledger.reservation(approved.query.tool)).toBeUndefined();
+  expect(await ledger.totalToday()).toBe(approved.maxCostMicros);
+  expect(purchases()).toHaveLength(1);
+});
+
+it("keeps the reservation when history cannot be verified after the window", async () => {
+  const { listInboxes, reply, options, ledger, purchases } = await losePurchaseResponse();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 121_000);
+  try {
+    listInboxes();
+    reply({ items: [{}] });
+    await expect(ensureOwnerEmail(options)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    expect(await ledger.reservation(approved.query.tool)).toBeDefined();
+    expect(purchases()).toHaveLength(1);
+  } finally {
+    clock.mockRestore();
+  }
+});

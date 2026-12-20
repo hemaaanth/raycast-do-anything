@@ -2,6 +2,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import type { RunStatus, ToolDescriptor, ToolInput } from "../contracts";
 
+const tag = "raycast-do-anything";
+
 const messages = {
   BAD_KEY: "Set a valid Monid API key to use live tools.",
   NO_FUNDS: "Your Monid wallet needs funds. Visit https://app.monid.ai/wallet",
@@ -89,6 +91,20 @@ const runSchema = z.looseObject({
   output: z.unknown().optional(),
   createdAt: z.string().optional(),
   completedAt: z.string().nullish(),
+});
+// The list contains summaries. Use GET /runs/{id} for output and billing.
+const runPage = z.object({
+  items: z.array(
+    z.object({
+      runId: z.string().min(1),
+      provider: z.string(),
+      endpoint: z.string(),
+      createdAt: z.iso.datetime({ offset: true }),
+      tag: z.string().optional(),
+      idempotencyKey: z.string().optional(),
+    }),
+  ),
+  cursor: z.string().nullish(),
 });
 export type MonidRun = z.infer<typeof runSchema>;
 type Options = { signal?: AbortSignal; timeoutMs?: number };
@@ -214,6 +230,35 @@ export class MonidClient {
       await this.request("wallet/balance", (data) => z.looseObject({ balance: usd, held: usd }).parse(data), options)
     ).value;
   }
+  /** Tagged runs are newest first. Never treat an incomplete search as an empty history. */
+  async findRun(identity: Identity, key: string, startedAt: number, options: Options = {}) {
+    const params = new URLSearchParams({ tag });
+    const deadline = Date.now() + (options.timeoutMs ?? 5000);
+    // Allow a small difference between the device and server clocks.
+    const earliest = startedAt - 5000;
+    const seen = new Set<string>();
+    for (;;) {
+      const timeoutMs = deadline - Date.now();
+      if (timeoutMs <= 0) throw new MonidError("TIMEOUT");
+      const { value: page } = await this.request("runs?" + params, (data) => runPage.parse(data), {
+        ...options,
+        timeoutMs,
+      });
+      for (const row of page.items) {
+        if (row.provider !== identity.provider || row.endpoint !== identity.endpoint) continue;
+        if (
+          row.idempotencyKey
+            ? row.idempotencyKey === key
+            : (!row.tag || row.tag === tag) && Date.parse(row.createdAt) >= earliest
+        )
+          return row.runId;
+      }
+      if (!page.cursor || page.items.some((row) => Date.parse(row.createdAt) < earliest)) return;
+      if (seen.has(page.cursor)) throw new MonidError("INVALID_RESPONSE");
+      seen.add(page.cursor);
+      params.set("cursor", page.cursor);
+    }
+  }
   private poll(id: string, options: Options & { identity?: Identity }) {
     return this.request(
       "runs/" + encodeURIComponent(id),
@@ -245,7 +290,7 @@ export class MonidClient {
         endpoint,
         input,
         maxCost: maxCostMicros / 1_000_000,
-        tag: "raycast-do-anything",
+        tag,
       },
       idempotencyKey,
     );
