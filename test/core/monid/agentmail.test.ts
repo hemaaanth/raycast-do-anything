@@ -312,7 +312,7 @@ it("waits for visibility, releases an unmatched hold and retries only with the o
     expect(await ledger.reservation(approved.query.tool)).toBeUndefined();
     expect(await ledger.committedToday()).toBe(0);
     listInboxes();
-    reply(create, {
+    reply({ items: [] }, create, {
       ...finished,
       runId: "retry",
       endpoint: create.endpoint,
@@ -483,4 +483,37 @@ it("excludes older tagged creates even one millisecond beyond the clock allowanc
   expect(await options.client.findRun(identity, created + 5001)).toBeUndefined();
   expect(await options.client.findRun(identity, created + 5000)).toBe(row.runId);
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("checks a lost purchase again if a previously listed inbox disappears", async () => {
+  const { listInboxes, options, reply, purchases, retry } = await losePurchaseResponse();
+  listInboxes(inbox);
+  expect(await ensureOwnerEmail(options)).toEqual(ready);
+  const row = { ...tagged.items[0], createdAt: new Date().toISOString() };
+  listInboxes();
+  reply({ items: [row] }, { ...row, output: { email: inboxId } });
+  expect(await createOwnerInbox(retry)).toEqual({ state: ready });
+  expect(purchases()).toHaveLength(1);
+});
+
+it("blocks a purchase that races a completed receipt during the price check", async () => {
+  const { listInboxes, options, fetch, calls } = setup();
+  options.dailyCapMicros = 3_000_000;
+  listInboxes();
+  fetch.mockImplementationOnce(async () => {
+    await new Ledger(options.kv).append({
+      provider: create.provider,
+      endpoint: create.endpoint,
+      runId: "parallel",
+      status: "COMPLETED",
+      source: "live",
+      reportedCostMicros: approved.maxCostMicros,
+      maxCostMicros: approved.maxCostMicros,
+      startedAt: Date.now(),
+      finishedAt: Date.now(),
+    });
+    return Response.json(create);
+  });
+  await expect(createOwnerInbox(options)).rejects.toMatchObject({ code: "INBOX_PENDING" });
+  expect(calls().filter((row) => row.endpoint === create.endpoint)).toHaveLength(0);
 });

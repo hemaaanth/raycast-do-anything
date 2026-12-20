@@ -180,7 +180,8 @@ export const ensureOwnerEmail: AgentMailApi["ensureOwnerEmail"] = async ({ clien
   if (parsed.data.count) throw new Error("An AgentMail inbox already exists but is unavailable.");
   if (!outstanding?.pending) {
     // Receipts and widget refreshes can settle a purchase before setup runs.
-    const previous = outstanding ?? (await ledger.latestCompleted(purchase));
+    const previous =
+      outstanding ?? (await ledger.releasedPurchase(purchase)) ?? (await ledger.latestCompleted(purchase));
     if (previous) {
       if (
         "runId" in previous &&

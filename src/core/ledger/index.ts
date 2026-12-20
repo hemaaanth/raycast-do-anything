@@ -82,6 +82,11 @@ export class Ledger {
   async reservation(fingerprint: string) {
     return (await rows<Hold>(this.kv, hold)).find((row) => row.fingerprint === fingerprint);
   }
+  /** A released reservation is history only. Its creation time still bounds a late run lookup. */
+  async releasedPurchase(fingerprint: string) {
+    const previous = await this.kv.get<Hold | string>(retry + fingerprint);
+    return typeof previous === "string" ? undefined : previous;
+  }
   async hasReservation(fingerprint: string) {
     return Boolean(await this.reservation(fingerprint));
   }
@@ -167,7 +172,9 @@ export class SpendGuard {
       if (purchase && reservations.some((row) => row.fingerprint === request.fingerprint)) throw purchase.conflict();
       // A fresh confirmation retries the same single-resource purchase after a lost response.
       const retryKey = retry + request.fingerprint;
-      const previousId = purchase ? await this.kv.get<string>(retryKey) : undefined;
+      const previous = purchase ? await this.kv.get<Hold | string>(retryKey) : undefined;
+      // Early versions saved just the idempotency key.
+      const previousId = typeof previous === "string" ? previous : previous?.id;
       const id = previousId ?? request.id;
       const existing = reservations.find((row) => row.id === id);
       if (
@@ -224,24 +231,33 @@ export class SpendGuard {
         current.fingerprint !== reservation.fingerprint
       )
         return;
-      await this.kv.set(retry + reservation.fingerprint, reservation.id);
+      await this.kv.set(retry + reservation.fingerprint, reservation);
       await this.kv.remove(key);
     });
   }
   async recordPending(reservation: Hold, receipt: Receipt) {
     await exclusive(this.kv, async () => {
       const key = hold + reservation.id;
-      if (await this.kv.get(key))
-        await this.kv.set(key, {
-          ...reservation,
-          pending: { ...receipt, approvalId: reservation.id, pinId: reservation.pinId },
-        });
+      const existing = await this.kv.get<Hold>(key);
+      if (!existing) {
+        const released = await new Ledger(this.kv).releasedPurchase(reservation.fingerprint);
+        if (released?.id !== reservation.id) return;
+      }
+      await this.kv.set(key, {
+        ...(existing ?? reservation),
+        pending: { ...receipt, approvalId: reservation.id, pinId: reservation.pinId },
+      });
+      if (!existing) await this.kv.remove(retry + reservation.fingerprint);
     });
   }
   /** Release without a receipt only when Monid definitively rejected the POST. */
   async settle(reservation: Hold, receipt?: Receipt) {
     await exclusive(this.kv, async () => {
       if (receipt) await append(this.kv, { ...receipt, approvalId: reservation.id, pinId: reservation.pinId });
+      if (receipt && reservation.fingerprint === receipt.provider + receipt.endpoint) {
+        const released = await new Ledger(this.kv).releasedPurchase(reservation.fingerprint);
+        if (released?.id === reservation.id) await this.kv.remove(retry + reservation.fingerprint);
+      }
       await this.kv.remove(hold + reservation.id);
     });
   }
