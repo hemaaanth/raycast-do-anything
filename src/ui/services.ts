@@ -40,7 +40,8 @@ export function services() {
     kv,
     client,
     dailyCapMicros,
-    ledger: new Ledger(kv),
+    // With the client, opening Receipts rechecks runs that were still pending at the client timeout.
+    ledger: new Ledger(kv, client),
     pins: new PinStore(kv),
     owner: { ownerEmail: prefs.ownerEmail?.trim() || undefined, ownerPhone: prefs.ownerPhone?.trim() || undefined },
     /** Run one approved query through the core runner, which enforces price, owner and spend rules. */
