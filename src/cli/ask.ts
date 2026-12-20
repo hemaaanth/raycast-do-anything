@@ -1,0 +1,103 @@
+import { createInterface } from "node:readline/promises";
+import { stripVTControlCharacters } from "node:util";
+import { pickProvider, record, startAgent, type AgentDeps, type AgentPreferences } from "../agent";
+import type { KV } from "../core/contracts";
+import { formatMicros, parseUsd } from "../core/ledger";
+import { createQueryRunner, type MonidClient } from "../core/monid";
+
+async function question(prompt: string) {
+  const reader = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return await reader.question(stripVTControlCharacters(prompt), { signal: AbortSignal.timeout(120000) });
+  } finally {
+    reader.close();
+  }
+}
+
+export async function ask(request: string, client: MonidClient, kv: KV, recordPath?: string) {
+  const env = process.env;
+  const preferences: AgentPreferences = {
+    ownerEmail: env.OWNER_EMAIL,
+    ownerPhone: env.OWNER_PHONE,
+    anthropicApiKey: env.ANTHROPIC_API_KEY,
+    openaiApiKey: env.OPENAI_API_KEY,
+    openaiBaseUrl: env.OPENAI_BASE_URL,
+    llmModel: env.LLM_MODEL,
+  };
+  const dailyCapMicros = parseUsd(env.DAILY_SPEND_CAP_USD);
+  const deps: AgentDeps = {
+    preferences,
+    kv,
+    monid: client,
+    now: Date.now,
+    llm: pickProvider(preferences, false),
+    makeQueryRunner: (confirmation) =>
+      createQueryRunner({
+        client,
+        kv,
+        confirmation,
+        dailyCapMicros,
+        ownerEmail: preferences.ownerEmail,
+        ownerPhone: preferences.ownerPhone,
+      }),
+  };
+  const session = recordPath ? record(recordPath, { request }, deps) : startAgent({ request }, deps);
+  const receipts = [];
+  try {
+    for await (const event of session.events) {
+      switch (event.type) {
+        case "step":
+          console.log(stripVTControlCharacters([event.status, event.label, event.detail].filter(Boolean).join(" · ")));
+          break;
+        case "ask_user": {
+          console.log(stripVTControlCharacters(event.question));
+          const values: Record<string, string> = {};
+          for (const field of event.fields) values[field.id] = await question(field.label + " > ");
+          session.answer(event.id, values);
+          break;
+        }
+        case "confirm_needed": {
+          console.log(
+            JSON.stringify(
+              {
+                tool: event.tool.provider + event.tool.endpoint,
+                input: event.input,
+                recipient: event.recipient,
+                idempotencyKey: event.idempotencyKey,
+              },
+              null,
+              2,
+            ),
+          );
+          const price = event.classification;
+          console.log(
+            price.kind === "estimate"
+              ? `Estimated price, billed per result. ${formatMicros(price.unitPriceMicros)} each for up to ${event.maxResults} results. Actual charges can exceed the estimate.`
+              : "Exact price " + formatMicros(price.amountMicros),
+          );
+          console.log(
+            `Monid maxCost ${formatMicros(event.maxCostMicros)} · CLI daily cap ${formatMicros(dailyCapMicros)}`,
+          );
+          if (event.maxCostMicros > dailyCapMicros) {
+            console.error("Set DAILY_SPEND_CAP_USD to allow this price.");
+            session.confirm(event.id, false);
+          } else session.confirm(event.id, (await question("Type yes to run > ")) === "yes");
+          break;
+        }
+        case "program":
+          console.log(stripVTControlCharacters(event.text));
+          break;
+        case "receipt":
+          receipts.push({ ...event.receipt, charged: formatMicros(event.receipt.reportedCostMicros) });
+          break;
+        case "error":
+          console.error(stripVTControlCharacters(event.code + " · " + event.message));
+          process.exitCode = 1;
+          break;
+      }
+    }
+  } finally {
+    session.cancel();
+    if (receipts.length) console.log(JSON.stringify(receipts, null, 2));
+  }
+}

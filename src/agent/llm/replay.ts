@@ -1,9 +1,10 @@
+import type { Recording } from "../record";
 import type { AgentEvent, LLM } from "../types";
 import type { Receipt } from "../../core/contracts";
 const replayReceipt = (receipt: Receipt): Receipt => ({ ...receipt, source: "replay" });
 
-export function replay(recording: AgentEvent[]): LLM {
-  const events = structuredClone(recording);
+export function replay(recording: AgentEvent[] | Recording): LLM {
+  const events = structuredClone(Array.isArray(recording) ? recording : recording.events);
   for (const event of events) {
     event.replay = true;
     if (event.type === "receipt") event.receipt = replayReceipt(event.receipt);
