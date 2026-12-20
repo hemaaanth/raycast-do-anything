@@ -1,0 +1,14 @@
+These are free API captures from 2026-12-20, copied from the coordinator's
+`fixtures/monid-live-shapes` branch. The workspace ID is redacted.
+
+- d2 – POST /v1/discover/endpoints with q and limit
+- i – POST /v1/inspect with provider and endpoint
+- r0 – POST /v1/run with maxCost 0
+- wallet – GET /v1/wallet/balance
+
+Tests vary fields on those captures for failure paths and asynchronous runs
+using the [run schema](https://monid.ai/docs/api-reference/runs/start-an-endpoint-run.md)
+and [poll schema](https://monid.ai/docs/api-reference/runs/get-a-run.md).
+The published @monid-ai/cli 0.2.0 still uses /v1/discover with results.
+Here we use the [current route](https://monid.ai/docs/api-reference/discover/semantic-endpoint-search-ranked-cards.md)
+with items. Inspect wraps separate input schemas for body, queryParams and pathParams.

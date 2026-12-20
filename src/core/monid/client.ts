@@ -1,0 +1,261 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { z } from "zod";
+import type { RunStatus, ToolDescriptor, ToolInput } from "../contracts";
+
+const messages = {
+  BAD_KEY: "Set a valid Monid API key to use live tools.",
+  NO_FUNDS: "Your Monid wallet needs funds. Visit https://app.monid.ai/wallet",
+  RATE_LIMIT: "Monid is busy. Wait before trying again.",
+  MAX_COST_EXCEEDED: "The price exceeds your approved limit. Review the price again.",
+  BLOCKED: "Monid blocked this run. Check your workspace limits.",
+  UPSTREAM: "The provider could not complete this request. Check the receipt before retrying.",
+  TIMEOUT: "The request timed out. A submitted run may still finish.",
+  ABORTED: "Request cancelled. A submitted run may still finish.",
+  NETWORK: "Could not reach Monid. Check your connection.",
+  INVALID_RESPONSE: "Monid returned an unexpected response.",
+  REQUEST: "Monid rejected the request. Check the tool inputs.",
+};
+export class MonidError extends Error {
+  receipt?: import("../contracts").Receipt;
+  constructor(
+    readonly code: keyof typeof messages,
+    readonly run?: MonidRun,
+    readonly retryAfterMs?: number,
+    readonly httpStatus?: number,
+  ) {
+    super(messages[code]);
+    this.name = "MonidError";
+  }
+}
+
+const object = z.record(z.string(), z.unknown());
+const usd = z.object({ value: z.number().nonnegative(), currency: z.literal("USD") });
+const endpoint = z.looseObject({
+  provider: z.string().min(1),
+  endpoint: z.string().startsWith("/"),
+  summary: z.string().optional(),
+  description: z.string().optional(),
+  displayName: z.string().optional(),
+  displayDescription: z.string().optional(),
+  input: object.optional(),
+  inputSchema: object.optional(),
+  price: z.looseObject({ type: z.string(), amount: object.optional() }).nullish(),
+});
+function descriptor(item: z.infer<typeof endpoint>): ToolDescriptor {
+  const properties = Object.fromEntries(
+    Object.entries(item.input ?? {}).filter(([k]) => ["body", "queryParams", "pathParams"].includes(k)),
+  );
+  const price = item.price;
+  const amount = usd.safeParse(price?.amount);
+  return {
+    provider: item.provider,
+    endpoint: item.endpoint,
+    title: item.displayName || item.description?.split(/[.;] /)[0] || item.provider + item.endpoint,
+    description: item.summary || item.displayDescription || item.description || "",
+    inputSchema: item.inputSchema ?? { type: "object", properties, additionalProperties: false },
+    price: price ? { ...price, amount: amount.success ? amount.data : undefined } : null,
+  };
+}
+
+const runSchema = z.looseObject({
+  runId: z.string().min(1),
+  provider: z.string(),
+  endpoint: z.string(),
+  status: z.enum([
+    "READY",
+    "RUNNING",
+    "STOPPING",
+    "COMPLETED",
+    "FAILED",
+    "BLOCKED",
+    "STOPPED",
+    "TIMED_OUT",
+  ] satisfies RunStatus[]),
+  providerResponse: z.object({ httpStatus: z.number().optional(), error: z.unknown().optional() }).optional(),
+  billing: z
+    .object({ reportedCost: z.object({ value: z.number(), currency: z.string(), unit: z.string() }).nullish() })
+    .nullish(),
+  resources: z.array(object).optional(),
+  output: z.unknown().optional(),
+  createdAt: z.string().optional(),
+  completedAt: z.string().nullish(),
+});
+export type MonidRun = z.infer<typeof runSchema>;
+type Options = { signal?: AbortSignal; timeoutMs?: number };
+export type RunRequest = {
+  provider: string;
+  endpoint: string;
+  input: ToolInput;
+  maxCostMicros: number;
+  idempotencyKey: string;
+};
+const pending = (run: MonidRun) => ["READY", "RUNNING", "STOPPING"].includes(run.status);
+function readRun(data: unknown, status: number): MonidRun {
+  const run = runSchema.parse(data);
+  if (run.status === "BLOCKED") throw new MonidError("BLOCKED", run);
+  if (run.status === "TIMED_OUT") throw new MonidError("TIMEOUT", run);
+  if (pending(run)) return run;
+  const { httpStatus, error } = run.providerResponse ?? {};
+  if (
+    run.status !== "COMPLETED" ||
+    status >= 400 ||
+    (httpStatus != null && (httpStatus < 200 || httpStatus >= 300)) ||
+    error != null
+  )
+    throw new MonidError("UPSTREAM", run);
+  return run;
+}
+
+function retryDelay(response: Response) {
+  const value = response.headers.get("retry-after");
+  if (!value) return;
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+  if (Number.isFinite(ms)) return Math.max(0, ms);
+}
+
+export class MonidClient {
+  constructor(private readonly config: { apiKey: string; fetch?: typeof fetch }) {}
+
+  private async request<T>(
+    path: string,
+    parse: (data: unknown, status: number) => T,
+    options: Options,
+    body?: unknown,
+    key?: string,
+  ) {
+    if (!this.config.apiKey.trim()) throw new MonidError("BAD_KEY");
+    const timeout = AbortSignal.timeout(options.timeoutMs ?? 25_000);
+    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+    try {
+      signal.throwIfAborted();
+      const res = await (this.config.fetch ?? fetch)("https://api.monid.ai/v1/" + path, {
+        method: body ? "POST" : "GET",
+        signal,
+        redirect: "error",
+        headers: {
+          Authorization: "Bearer " + this.config.apiKey,
+          ...(!!body && { "Content-Type": "application/json" }),
+          ...(key && { "idempotency-key": key }),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const retryAfterMs = retryDelay(res);
+      const data = await res.json().catch(() => null);
+      signal.throwIfAborted();
+      // A finished run can have the provider's non-2xx HTTP status and still be billed.
+      if (!res.ok && !data?.runId) {
+        const code =
+          data?.errorCode === "MAX_COST_EXCEEDED"
+            ? "MAX_COST_EXCEEDED"
+            : res.status === 401 || res.status === 403
+              ? "BAD_KEY"
+              : res.status === 402
+                ? "NO_FUNDS"
+                : res.status === 429
+                  ? "RATE_LIMIT"
+                  : res.status >= 500
+                    ? "UPSTREAM"
+                    : "REQUEST";
+        throw new MonidError(code, undefined, retryAfterMs, res.status);
+      }
+      return { value: parse(data, res.status), retryAfterMs };
+    } catch (err) {
+      if (err instanceof MonidError) throw err;
+      if (signal.aborted) throw new MonidError(options.signal?.aborted ? "ABORTED" : "TIMEOUT");
+      throw new MonidError(err instanceof z.ZodError ? "INVALID_RESPONSE" : "NETWORK");
+    }
+  }
+
+  async discover(query: string, options: Options & { limit?: number; readonly?: boolean } = {}) {
+    return (
+      await this.request(
+        "discover/endpoints",
+        (data) =>
+          z
+            .object({ items: z.array(endpoint) })
+            .parse(data)
+            .items.map(descriptor),
+        options,
+        { q: query, limit: options.limit ?? 10, readonly: options.readonly },
+      )
+    ).value;
+  }
+  async inspect(provider: string, path: string, options: Options = {}) {
+    const tool = (
+      await this.request("inspect", (data) => descriptor(endpoint.parse(data)), options, { provider, endpoint: path })
+    ).value;
+    if (tool.provider !== provider || tool.endpoint !== path) throw new MonidError("INVALID_RESPONSE");
+    return tool;
+  }
+  async walletBalance(options: Options = {}) {
+    return (
+      await this.request("wallet/balance", (data) => z.looseObject({ balance: usd, held: usd }).parse(data), options)
+    ).value;
+  }
+  private poll(id: string, options: Options) {
+    return this.request(
+      "runs/" + encodeURIComponent(id),
+      (data, status) => {
+        const run = readRun(data, status);
+        if (run.runId !== id) throw new MonidError("INVALID_RESPONSE");
+        return run;
+      },
+      options,
+    );
+  }
+  async getRun(id: string, options: Options = {}) {
+    return (await this.poll(id, options)).value;
+  }
+
+  /** Low-level transport. Commands and widgets use createQueryRunner for policy and accounting. */
+  async run(req: RunRequest, options: Options = {}) {
+    const { provider, endpoint, input, maxCostMicros, idempotencyKey } = req;
+    if (
+      !Number.isSafeInteger(maxCostMicros) ||
+      maxCostMicros < 0 ||
+      !/^([ -~]){1,255}$/.test(idempotencyKey) ||
+      !idempotencyKey.trim()
+    )
+      throw new MonidError("REQUEST");
+    const deadline = Date.now() + (options.timeoutMs ?? 25_000);
+    const { value, retryAfterMs } = await this.request(
+      "run",
+      readRun,
+      options,
+      {
+        provider,
+        endpoint,
+        input,
+        maxCost: maxCostMicros / 1_000_000,
+        tag: "raycast-do-anything",
+      },
+      idempotencyKey,
+    );
+    if (value.provider !== provider || value.endpoint !== endpoint) throw new MonidError("INVALID_RESPONSE");
+    return pending(value)
+      ? this.waitForRun(value.runId, { ...options, timeoutMs: Math.max(0, deadline - Date.now()), retryAfterMs })
+      : value;
+  }
+  async waitForRun(id: string, options: Options & { retryAfterMs?: number } = {}) {
+    const deadline = Date.now() + (options.timeoutMs ?? 25_000);
+    let delay = options.retryAfterMs ?? 300;
+    let backoff = 300;
+    while (true) {
+      if (options.signal?.aborted) throw new MonidError("ABORTED");
+      if (Date.now() + delay >= deadline) throw new MonidError("TIMEOUT");
+      try {
+        await sleep(delay, undefined, { signal: options.signal });
+        const timeoutMs = deadline - Date.now();
+        if (timeoutMs <= 0) throw new MonidError("TIMEOUT");
+        const { value, retryAfterMs } = await this.poll(id, { ...options, timeoutMs });
+        if (!pending(value)) return value;
+        delay = retryAfterMs ?? backoff;
+      } catch (err) {
+        if (options.signal?.aborted) throw new MonidError("ABORTED");
+        if (!(err instanceof MonidError) || err.code !== "RATE_LIMIT") throw err;
+        delay = err.retryAfterMs ?? backoff;
+      }
+      backoff = Math.min(3000, backoff * 2);
+    }
+  }
+}
