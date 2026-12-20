@@ -514,3 +514,28 @@ it("pauses the active timer while reading a form and a confirmation", async () =
     vi.useRealTimers();
   }
 });
+
+it.each([
+  [{ type: "program", text: "broken", tools: [] }],
+  [{ type: "program", text: 'root = Detail("Title","Text")', tools: [], seed: null }],
+  [
+    { type: "program_delta", text: "draft" },
+    { type: "program", text: program, tools: [] },
+  ],
+  [{ type: "receipt", receipt: { reportedCostMicros: "bad" } }],
+  [{ type: "unknown" }],
+])("validates the entire replay before showing any recorded events", async (...recording) => {
+  const { deps, client, runner } = setup([]);
+  deps.llm = replay(recording);
+  const events = await collect(startAgent({ request: "Replay" }, deps));
+  expect(events.map((e) => e.type)).toEqual(["error", "done"]);
+  expect(events.every((e) => e.replay)).toBe(true);
+  expect(client.discover).not.toHaveBeenCalled();
+  expect(runner).not.toHaveBeenCalled();
+});
+it("accepts a missing seed for a replay with no queries", async () => {
+  const { deps } = setup([]);
+  deps.llm = replay([{ type: "program", text: 'root = Detail("Title","Text")', tools: [] }]);
+  const events = await collect(startAgent({ request: "Replay" }, deps));
+  expect(events[0]).toMatchObject({ type: "program", replay: true, seed: {} });
+});

@@ -86,6 +86,11 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
 
   async function* loop(): AsyncGenerator<AgentEvent> {
     if (deps.llm.replay) {
+      // Check all screens before emitting even the first recorded preview or approval.
+      for (const event of deps.llm.replay) {
+        if (event.type === "program")
+          await validateProgram(event.text, event.tools, event.seed, signal, input.request, deps);
+      }
       for (const event of deps.llm.replay) if (event.type !== "done") yield event;
       return;
     }
