@@ -167,10 +167,21 @@ it.each([
   const tile = OpenUITile({ spec });
   expect(name(tile)).toBe("Widget." + kind);
   expect(OpenUITile({ spec: { ...spec, items: [] }, isLoading: true }).type).toBe(tile.type);
-  const error = OpenUITile({ spec, error: "Offline", isLoading: true });
+  const error = OpenUITile({ spec, error: "Offline", isLoading: false });
   expect(error.type).toBe(tile.type);
   expect(error.props.isLoading).toBe(false);
 });
+it.each(["List", "Stats", "Status", "Timer", "Media", "Gauges", "Charts"] as const)(
+  "keeps %s loading while an earlier error is visible until the refresh settles",
+  (kind) => {
+    const spec = { kind, items: [], replay: false, isLoading: true };
+    expect(OpenUITile({ spec, error: "Offline" }).props.isLoading).toBe(true);
+    expect(OpenUITile({ spec: { ...spec, isLoading: false }, isLoading: true, error: "Offline" }).props.isLoading).toBe(
+      true,
+    );
+    expect(OpenUITile({ spec, isLoading: false, error: "Offline" }).props.isLoading).toBe(false);
+  },
+);
 it("caps chart history and visible entries and deduplicates stable ids", async () => {
   const program = await evaluate(history("Charts", "q.samples"), fixture);
   const entry = (program.root?.props.tile as { props: { items: { props: Record<string, unknown> }[] } }).props.items[0];

@@ -12,7 +12,7 @@ interface Props {
 
 export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoading = spec.isLoading }: Props) {
   const label = (title: string) => (spec.replay ? "Replay · " + title : title);
-  const shared = { actions, isLoading: !error && isLoading };
+  const shared = { actions, isLoading };
   const entries = error ? [] : spec.items;
   const first = entries[0];
   const emptyTitle = label(error ? "Couldn’t refresh" : "No results");
