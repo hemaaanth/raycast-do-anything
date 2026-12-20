@@ -18,6 +18,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { PinRecord, PinSlot } from "./pins/store";
 import { AnswerView } from "./ui/AnswerView";
 import { buildRequest, examples, loadRecents, matchesSearch, rememberRequest, selectionLabel } from "./ui/ask";
+import { OwnerEmailSetupView } from "./ui/OwnerEmailSetupView";
 import { OwnerSetupView } from "./ui/OwnerSetupView";
 import { currentSetup, services as makeServices, type Services } from "./ui/services";
 import { SessionView } from "./ui/SessionView";
@@ -89,7 +90,7 @@ function Ask({ replay, pinId }: { replay: boolean; pinId?: string }) {
     push(<SessionView services={services} request={request} replay={replay} />);
   };
 
-  const more = <MoreActions services={services} />;
+  const more = <MoreActions services={services} replay={replay} />;
   const toggle = selection ? (
     <Action
       title={useSelection ? "Stop Using Selection" : "Use Selection"}
@@ -238,7 +239,7 @@ function PinnedAnswerView({ services, pin, replay }: { services: Services; pin: 
   );
 }
 
-function MoreActions({ services }: { services: Services }) {
+function MoreActions({ services, replay }: { services: Services; replay: boolean }) {
   return (
     <ActionPanel.Section>
       <Action
@@ -246,6 +247,11 @@ function MoreActions({ services }: { services: Services }) {
         icon={Icon.Receipt}
         shortcut={{ modifiers: ["cmd", "shift"], key: "r" }}
         onAction={() => launchCommand({ name: "receipts", type: LaunchType.UserInitiated })}
+      />
+      <Action.Push
+        title="Connect Email"
+        icon={Icon.Envelope}
+        target={<OwnerEmailSetupView services={services} replay={replay} />}
       />
       <Action.Push title="Connect Messages" icon={Icon.Message} target={<OwnerSetupView services={services} />} />
       <Action title="Open Extension Preferences" icon={Icon.Gear} onAction={openExtensionPreferences} />

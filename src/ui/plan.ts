@@ -35,6 +35,8 @@ export function planRun(tool: ToolDescriptor, input: ToolInput, owner: Owner): R
     // Core fills the verified owner space; the UI only shows who receives it.
     return { ok: true, tool, input, price, isSend: true, recipient };
   }
+  if (tool.provider === "agentmail" && tool.endpoint === "/create-inboxes")
+    return { ok: false, title: "Use Email Setup", reason: "Create the sending inbox from the email setup screen." };
   let isSend: boolean;
   try {
     isSend = assertSendPolicy(tool, input, owner);
@@ -42,6 +44,12 @@ export function planRun(tool: ToolDescriptor, input: ToolInput, owner: Owner): R
     return { ok: false, title: ownerOnly, reason: (error as Error).message };
   }
   const body = (input.body && typeof input.body === "object" ? input.body : input) as ToolInput;
-  const recipient = ownerIdentity(body.to, owner) ?? ownerIdentity(body.handle, owner);
+  // Owner email has no "to" field: core adds the owner address and the setup inbox when it runs.
+  const ownerEmail = isAgentMailSend(tool) ? owner.ownerEmail?.trim() || undefined : undefined;
+  const recipient = ownerEmail ?? ownerIdentity(body.to, owner) ?? ownerIdentity(body.handle, owner);
   return { ok: true, tool, input, price, isSend, recipient };
+}
+
+export function isAgentMailSend(tool: Pick<ToolDescriptor, "provider" | "endpoint">) {
+  return tool.provider === "agentmail" && tool.endpoint === "/send-messages";
 }

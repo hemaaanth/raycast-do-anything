@@ -17,6 +17,8 @@ import { formatMicros } from "../core/ledger";
 import { AnswerView } from "./AnswerView";
 import { ConfirmView } from "./ConfirmView";
 import { OwnerSetupView } from "./OwnerSetupView";
+import { OwnerEmailSetupView } from "./OwnerEmailSetupView";
+import { isAgentMailSend } from "./plan";
 import { ReceiptView } from "./ReceiptView";
 import type { Services } from "./services";
 import { sessionView, type AskEvent, type ConfirmEvent, type StepEvent } from "./session";
@@ -89,6 +91,9 @@ export function SessionView({ services, request, replay: replayPref }: Props) {
       return <ReceiptView receipt={view.receipt} actions={<Action title="Done" icon={Icon.Check} onAction={pop} />} />;
     case "error":
       if (noFunds.has(view.code)) return <WalletEmptyView />;
+      // Email needs a one-time setup. Show it in place; "Send Email Now" runs this request again.
+      if (view.code === "OWNER_EMAIL_SETUP")
+        return <OwnerEmailSetupView services={services} request={request} replay={replay} />;
       return (
         <List navigationTitle={replay ? "Replay · Do Anything" : "Do Anything"}>
           <List.EmptyView
@@ -155,6 +160,8 @@ export function errorTitle(code: string) {
       return "Choose an AI provider";
     case "OWNER_IMESSAGE_SETUP":
       return "Connect your iMessage first";
+    case "OWNER_EMAIL_SETUP":
+      return "Set up email first";
     case "TIMEOUT":
       return "This took too long";
     case "RUN_LIMIT":
@@ -278,7 +285,7 @@ function AgentConfirm(props: {
       input={event.input}
       price={price}
       isSend={event.isSend}
-      recipient={event.recipient}
+      recipient={event.recipient ?? (isAgentMailSend(event.tool) ? props.services.owner.ownerEmail : undefined)}
       replay={replay}
       running={props.running}
       budget={budget}

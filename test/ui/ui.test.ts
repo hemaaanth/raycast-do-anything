@@ -9,6 +9,7 @@ import { addRecent, buildRequest, examples, loadRecents, rememberRequest, select
 import { ConfirmController } from "../../src/ui/confirm";
 import { pinMath, pinPrice, refreshesPerDay } from "../../src/ui/pinPlan";
 import { planRun } from "../../src/ui/plan";
+import { inboxDoneCopy, inboxPlan } from "../../src/ui/email";
 import { daySubtitle, groupByDay, spendSubtitle } from "../../src/ui/receipts";
 import { initialSession, sessionReducer, sessionView, type SessionState } from "../../src/ui/session";
 import { setupState } from "../../src/ui/setup";
@@ -383,5 +384,50 @@ describe("receipts list", () => {
   it("shows today's spend against the limit", () => {
     expect(spendSubtitle(950, 1_000_000)).toBe("$0.00095 of $1.00 today");
     expect(spendSubtitle(0, 0)).toContain("Paid runs off");
+  });
+});
+
+describe("email setup", () => {
+  const needsInbox = (amountMicros: number) =>
+    ({ status: "needs_inbox", price: { kind: "exact", amountMicros } }) as const;
+
+  it("confirms the inbox at the exact price Monid reported", () => {
+    const plan = inboxPlan(needsInbox(1_000_000), 2_000_000, false);
+    expect(plan.ok && plan.price.title).toBe("Exact price: $1.00");
+    expect(plan.ok && plan.price.maxCostMicros).toBe(1_000_000);
+    expect(inboxPlan(needsInbox(1_250_000), 2_000_000, false)).toMatchObject({
+      ok: true,
+      price: { short: "$1.25" },
+    });
+  });
+
+  it("refuses estimates, Replay and prices over the daily limit", () => {
+    expect(inboxPlan({ status: "needs_inbox", price: { kind: "estimate", unitPriceMicros: 1 } }, 9e6, false).ok).toBe(
+      false,
+    );
+    expect(inboxPlan(needsInbox(1_000_000), 9e6, true)).toMatchObject({
+      ok: false,
+      title: "Email setup needs a live run",
+    });
+    expect(inboxPlan(needsInbox(1_000_000), 500_000, false)).toMatchObject({
+      ok: false,
+      title: "Raise your daily spend limit",
+    });
+  });
+
+  it("says no charge when the inbox already existed", () => {
+    const state = { status: "ready", inboxId: "do-anything@example.com" } as const;
+    expect(inboxDoneCopy({ state }).title).toBe("No charge. Inbox already existed.");
+    expect(inboxDoneCopy({ state, receipt: receipt() }).title).toBe("Inbox created");
+  });
+
+  it("shows the owner as the recipient of a content-only email", () => {
+    const plan = planRun(email, { body: { subject: "Forecast", text: "Sunny" } }, owner);
+    expect(plan).toMatchObject({ ok: true, isSend: true, recipient: "owner@example.com" });
+    expect(plan.ok && plan.price.title).toBe("Estimated price, billed per result. $0.001 for 1 email.");
+    expect(planRun(fixture("i-agentmail-create-inbox"), {}, owner)).toMatchObject({
+      ok: false,
+      title: "Use Email Setup",
+    });
   });
 });
