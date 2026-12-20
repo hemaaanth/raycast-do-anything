@@ -43,17 +43,22 @@ export async function refreshPin(
   });
 
   async function todaySpend(id: string) {
-    const date = new Date(now()).toISOString().slice(0, 10);
-    const receipts = (await new Ledger(kv).list()).filter(
+    const at = now();
+    const date = new Date(at).toISOString().slice(0, 10);
+    const ledger = new Ledger(kv);
+    const reservedMicros = await ledger.reservedToday(id, at);
+    const receipts = (await ledger.list()).filter(
       (receipt) =>
         receipt.source === "live" && receipt.pinId === id && new Date(receipt.startedAt).toISOString().startsWith(date),
     );
     const amounts = receipts.flatMap((receipt) =>
       receipt.reportedCostMicros === null ? [] : [receipt.reportedCostMicros],
     );
+    const reported = amounts.reduce((sum, value) => sum + value, 0);
     return {
-      reportedMicros: amounts.length ? amounts.reduce((sum, value) => sum + value, 0) : null,
-      hasUnreported: receipts.length > amounts.length,
+      reportedMicros: amounts.length && (reported || !reservedMicros) ? reported : null,
+      hasUnreported: reservedMicros > 0 || receipts.length > amounts.length,
+      ...(reservedMicros > 0 && { reservedMicros }),
     };
   }
 

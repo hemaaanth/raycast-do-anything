@@ -66,3 +66,33 @@ it("never reconciles previews, preserves failed lookups and rechecks before the 
   ]);
   expect(await new Ledger(kv).reservedToday(pin.id)).toBe(0);
 });
+
+it("tracks a pin's reserved maximum separately from the charges Monid reported", async () => {
+  const { refreshPin } = await import("../../../src/pins/refresh");
+  const { PinStore } = await import("../../../src/pins/store");
+  const { kv } = await timedOut();
+  const now = Date.now();
+  const tool = await new MonidClient({ apiKey: "fixture", fetch: async () => Response.json(weather) }).inspect(
+    weather.provider,
+    weather.endpoint,
+  );
+  await new PinStore(kv).savePin(1, {
+    id: pin.id,
+    title: "Forecast",
+    tools: [tool],
+    createdAt: now,
+    intervalSeconds: 900,
+    programText: `q = Query("${query.tool}", {body:{place:"London"}}, {})
+root = List("Weather", [Item(q.label)], [], Tile("Status", [Entry(q.label)]))`,
+    paid: { perRefreshMaxMicros: 950, dailyCapMicros: 1000, approvedAt: now },
+    last: {
+      fetchedAt: now,
+      spec: { kind: "Status", items: [{ id: "day", title: "Forecast" }], replay: false, isLoading: false },
+      receipts: [],
+    },
+  });
+  const makeQueryRunner = vi.fn();
+  const result = await refreshPin(1, { kv, mode: "preview", now: () => now, makeQueryRunner });
+  expect(result.spend).toEqual({ reservedMicros: 950, reportedMicros: null, hasUnreported: true });
+  expect(makeQueryRunner).not.toHaveBeenCalled();
+});
