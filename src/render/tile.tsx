@@ -1,0 +1,83 @@
+import { Action, ActionPanel, Widget } from "@raycast/api";
+import type { ReactElement } from "react";
+import type { WidgetSpec } from "./spec";
+
+interface Props {
+  spec: WidgetSpec;
+  actions?: ReactElement;
+  error?: string;
+  isLoading?: boolean;
+}
+
+export function OpenUITile({ spec, actions, error, isLoading = spec.isLoading }: Props) {
+  const label = (title: string) => (spec.replay ? "Replay · " + title : title);
+  const shared = { actions, isLoading: !error && isLoading };
+  const entries = error ? [] : spec.items;
+  const first = entries[0];
+  const emptyTitle = label(error ? "Couldn’t refresh" : "No results");
+  const empty = <Widget.EmptyState title={emptyTitle} subtitle={error} />;
+  const props = entries.map(({ title, id, url }) => ({
+    id,
+    title: label(title),
+    actions:
+      url && !spec.replay ? (
+        <ActionPanel>
+          <Action.OpenInBrowser url={url} />
+        </ActionPanel>
+      ) : undefined,
+  }));
+  switch (spec.kind) {
+    case "Stats":
+      return (
+        <Widget.Stats {...shared}>
+          {entries.map((i, n) => (
+            <Widget.Stats.Item key={i.id} {...props[n]} value={i.value ?? "—"} />
+          ))}
+          {empty}
+        </Widget.Stats>
+      );
+    case "Gauges":
+      return (
+        <Widget.Gauges {...shared}>
+          {entries.map((i, n) => (
+            <Widget.Gauges.Item key={i.id} {...props[n]} fraction={i.fraction} />
+          ))}
+          {empty}
+        </Widget.Gauges>
+      );
+    case "Charts":
+      return (
+        <Widget.Charts {...shared}>
+          {entries.map((i, n) => (
+            <Widget.Charts.Item key={i.id} {...props[n]} points={i.points ?? []} />
+          ))}
+          {empty}
+        </Widget.Charts>
+      );
+    case "List":
+      return (
+        <Widget.List {...shared} layout="rows">
+          {entries.map((i, n) => (
+            <Widget.List.Item key={i.id} {...props[n]} subtitle={i.value} />
+          ))}
+          {empty}
+        </Widget.List>
+      );
+    case "Timer":
+      return (
+        <Widget.Timer {...shared} title={first ? label(first.title) : emptyTitle} endsAt={first?.endsAt}>
+          {empty}
+        </Widget.Timer>
+      );
+    case "Media":
+      return (
+        <Widget.Media {...shared} media={first?.media ? { ...first.media, title: label(first.title) } : undefined}>
+          {empty}
+        </Widget.Media>
+      );
+    case "Status":
+      return (
+        <Widget.Status {...shared} title={first ? label(first.title) : emptyTitle} subtitle={first?.value ?? error} />
+      );
+  }
+}
