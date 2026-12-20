@@ -2,7 +2,7 @@ import type { ToolDescriptor, ToolInput } from "../contracts";
 
 export class SendPolicyError extends Error {
   readonly code = "BLOCKED";
-  constructor(message = "Messages can only go to your configured email or phone.") {
+  constructor(message: string) {
     super(message);
     this.name = "SendPolicyError";
   }
@@ -18,7 +18,7 @@ export function isAction(tool: Pick<ToolDescriptor, "endpoint" | "method" | "cat
   const words = tool.endpoint
     .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
     .replace(/([A-Z])([A-Z][a-z])/g, "$1-$2")
-    .replaceAll("_", "-");
+    .replace(/[_.]/g, "-");
   return (
     tool.categories?.some((c) => ["agentic-email", "agentic-phone", "agentic-messaging"].includes(c)) ||
     /(?:^|[/-])(?:send(?!er)|create|buy(?!er)|dispatch|deliver|notify|forward|mailto|placecall|makecall|dial|textmessage)/i.test(
@@ -53,79 +53,86 @@ export function ownerRouting(input: ToolInput, owner: Owner) {
   for (const field of ["to", "handle"]) {
     if (!Object.hasOwn(body, field)) continue;
     const address = ownerIdentity(body[field], owner);
-    if (!address) throw new Error("Use your configured owner address.");
+    if (!address) throw new SendPolicyError(`Invalid recipient in ${field}. Use your configured owner address.`);
     routed[field] =
       address.startsWith("+") && !address.includes("@") ? owner.ownerPhone!.trim() : owner.ownerEmail!.trim();
   }
   return body === input ? routed : { ...input, body: routed };
 }
 
-// Check complete JSON input even for an unfamiliar endpoint. Strings may contain
-// prose, address lists or a formatted number, not just one bare destination.
-function checkContactText(text: string, owner: Owner) {
-  if (ownerIdentity(text, owner)) return;
-  if (text.includes("@") || text.includes("＠")) {
-    for (const token of text.split(/[\s<>()[\]{}":,;]+/u)) {
-      if (!/[@＠]/.test(token)) continue;
-      const address = token.replace(/[.!]+$/, "");
-      if (!ownerIdentity(address, owner)) throw new SendPolicyError();
-    }
-  }
-
-  for (const [candidate] of text.matchAll(/[+＋]?[\p{Nd}](?:[\s()./-]*\p{Nd})+/gu)) {
-    // Common ISO dates in flight and weather inputs are not telephone numbers.
-    if (/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(candidate)) continue;
-    const digits = candidate.replace(/[\s()./-]/g, "");
-    if ((digits.startsWith("+") || digits.startsWith("＋") || digits.length >= 7) && !ownerIdentity(digits, owner))
-      throw new SendPolicyError();
-  }
-}
-
-function routingField(name: string, parent: object) {
-  // A pair of IATA airport codes describes a route, not a message recipient.
-  const { origin, destination } = parent as ToolInput;
-  if (
-    name === "destination" &&
-    typeof origin === "string" &&
-    typeof destination === "string" &&
-    /^[A-Z]{3}$/.test(origin) &&
-    /^[A-Z]{3}$/.test(destination)
-  )
-    return false;
-  const words = name
-    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/);
-  if (
-    words.some((word) =>
-      /^(?:to|cc|bcc|mail|number|mobile|target|address|dest|contact|participants?|users?|sms|chat|webhook|channel|whatsapp|mailbox|inbox|receiver|addressee|reply)$/.test(
-        word,
-      ),
-    )
-  )
-    return true;
-  const compact = words.join("");
-  return /recipient|handle|phone|email|addressee|forwardto|replyto|sendto|deliver(?:to|yaddress)|destination|participantid|targetid|userid|spaceid|chatid|channelid|forwarding|notifyto|mobile(?:no|number)|^to(?:address|number|user|id)|^h?(?:cc|bcc)$/.test(
-    compact,
+// Unknown POST tools may also accept routing. Match field names first, so
+// arbitrary content, coordinates, dates and identifiers never become contacts.
+const routingNames = new Set([
+  "to",
+  "from",
+  "dst",
+  "dest",
+  "destination",
+  "target",
+  "address",
+  "contact",
+  "email",
+  "phone",
+  "mobile",
+  "mail",
+  "peer",
+  "members",
+  "participants",
+  "receiver",
+  "addressee",
+  "user",
+  "channel",
+  "whatsapp",
+  "sms",
+  "chat",
+  "inbox",
+  "mailbox",
+  "reply",
+  "replyto",
+  "hreplyto",
+  "bcc",
+  "hbcc",
+  "cc",
+  "hcc",
+  "recipient",
+  "recipients",
+  "recipientid",
+  "recipientlist",
+  "recipientemail",
+  "recipientphone",
+  "sendto",
+  "forwardto",
+  "deliverto",
+  "notifyto",
+  "toaddress",
+  "emailaddress",
+  "phonenumber",
+  "handle",
+  "webhook",
+  "listid",
+  "groupid",
+  "conversationid",
+]);
+function contactValue(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(contactValue);
+  if (typeof value !== "string") return false;
+  // These fields can also hold airport codes, dates or enums. Require contact syntax.
+  return (
+    /[@＠]|%40|&#(?:0*64|x0*40);|\[\s*at\s*\]|\(\s*at\s*\)|^\s*(?:[+＋]|tel:|mailto:)/i.test(value) ||
+    (/^[(\d][\d() .-]+$/.test(value.trim()) && /[() ]/.test(value.trim()))
   );
 }
 
-export function checkContacts(input: ToolInput, owner: Owner) {
-  let routing = false;
-  const stack: unknown[] = [input];
+function findRoutingField(input: ToolInput) {
+  const stack = [{ value: input, path: "" }];
   while (stack.length) {
-    const value = stack.pop();
-    if (typeof value === "string" || (typeof value === "number" && Number.isInteger(value))) {
-      checkContactText(String(value), owner);
-    } else if (value && typeof value === "object") {
-      for (const [key, item] of Object.entries(value)) {
-        checkContactText(key, owner);
-        if (routingField(key, value)) routing = true;
-        stack.push(item);
-      }
+    const { value, path } = stack.pop()!;
+    for (const [key, item] of Object.entries(value)) {
+      const field = path ? path + "." + key : key;
+      if (routingNames.has(key.toLowerCase().replace(/[^a-z0-9]/g, "")) && contactValue(item)) return field;
+      if (item && typeof item === "object") stack.push({ value: item as ToolInput, path: field });
     }
   }
-  return routing;
 }
 
 const plainFields = new Set(["to", "handle", "subject", "text", "content", "message", "body"]);
@@ -134,8 +141,9 @@ const emailFields = new Set(["to", "subject", "text", "inboxId"]);
 
 function sendBody(input: ToolInput) {
   if (typeof input.body !== "object" || input.body === null) return input;
-  if (Array.isArray(input.body) || Object.keys(input).length !== 1)
-    throw new SendPolicyError("Send only a message body. Remove additional parameters.");
+  if (Array.isArray(input.body)) throw new SendPolicyError("Found an array in body. Send one message.");
+  const extra = Object.keys(input).find((key) => key !== "body");
+  if (extra !== undefined) throw new SendPolicyError(`Unexpected message field "${extra}" outside body.`);
   return input.body as ToolInput;
 }
 
@@ -143,15 +151,17 @@ function checkMessage(tool: ToolDescriptor, input: ToolInput, owner: Owner) {
   const body = sendBody(input);
   if (tool.provider === "photon" && tool.endpoint === "/messages/send") {
     const content = body.content as ToolInput | undefined;
+    // Legacy callers can supply these IDs. ownerMessageInput always replaces them.
+    const extra = Object.keys(body).find((key) => !["content", "spaceId", "senderId"].includes(key));
+    if (extra !== undefined) throw new SendPolicyError(`Unexpected iMessage field "body.${extra}".`);
     if (
-      Object.keys(body).length !== 1 ||
       !content ||
       content.type !== "text" ||
       typeof content.text !== "string" ||
       (content.format !== "plain" && content.format !== "markdown") ||
       Object.keys(content).length !== 3
     )
-      throw new SendPolicyError("Provide only plain or Markdown iMessage text.");
+      throw new SendPolicyError("Invalid body.content. Provide only plain or Markdown iMessage text.");
     return;
   }
 
@@ -159,8 +169,11 @@ function checkMessage(tool: ToolDescriptor, input: ToolInput, owner: Owner) {
   const sms = tool.provider === "agentline" && tool.endpoint === "/send-messages";
   const allowed = email ? emailFields : sms ? smsFields : plainFields;
   for (const [field, value] of Object.entries(body)) {
-    if (!allowed.has(field) || typeof value !== "string")
-      throw new SendPolicyError("Remove extra fields and use plain message text.");
+    if (!allowed.has(field)) throw new SendPolicyError(`Unexpected message field "${field}".`);
+    if (typeof value !== "string")
+      throw new SendPolicyError(
+        `Expected plain text in "${field}", found ${Array.isArray(value) ? "an array" : typeof value}.`,
+      );
   }
   // AgentMail input is content-only at review. Core binds both routing fields at execution.
   if (
@@ -171,29 +184,23 @@ function checkMessage(tool: ToolDescriptor, input: ToolInput, owner: Owner) {
     ownerIdentity(owner.ownerEmail, owner)
   )
     return;
-  if (Object.hasOwn(body, "to") === Object.hasOwn(body, "handle") || !ownerIdentity(body.to ?? body.handle, owner))
-    throw new SendPolicyError();
+  if (Object.hasOwn(body, "to") === Object.hasOwn(body, "handle"))
+    throw new SendPolicyError('Expected one recipient field, either "to" or "handle".');
+  const field = Object.hasOwn(body, "to") ? "to" : "handle";
+  if (!ownerIdentity(body[field], owner))
+    throw new SendPolicyError(`Unverified recipient in "${field}". Use your configured email or E.164 phone number.`);
 }
 
 /** Returns true for an action requiring interactive approval. Refuse ambiguous destinations. */
 export function assertSendPolicy(tool: ToolDescriptor, input: ToolInput, owner: Owner) {
   if (tool.method === "GET") return false;
-  // AgentMail's sender is supplied by the stored binding. The runner rejects
-  // caller-supplied inboxId before it can construct this expanded body.
-  let checked = input;
-  if (
-    tool.provider === "agentmail" &&
-    tool.endpoint === "/send-messages" &&
-    input.body &&
-    typeof input.body === "object"
-  ) {
-    checked = { ...input, body: { ...input.body, inboxId: undefined } };
-  }
   const action =
-    checkContacts(checked, owner) ||
     isAction(tool) ||
     /^(?:send|text|place a call|deliver|mail|call|notify|dial)\b/i.test(tool.title + " " + tool.description);
-  if (!action) return false;
+  const route = action ? undefined : findRoutingField(input);
+  if (!action && !route) return false;
+  if (route && !["to", "handle", "body.to", "body.handle"].includes(route))
+    throw new SendPolicyError(`Found a contact in "${route}". This tool has no verified owner route there.`);
   checkMessage(tool, input, owner);
   return true;
 }

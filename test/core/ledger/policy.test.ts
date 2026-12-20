@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { checkContacts, ownerIdentity, isAction } from "../../../src/core/ledger";
+import { assertSendPolicy, ownerIdentity, isAction } from "../../../src/core/ledger";
 import { MonidClient, createQueryRunner, ensureOwnerEmail, ensureOwnerImessage } from "../../../src/core/monid";
 import { MemoryKV } from "../../../src/core/storage";
 import sms from "../fixtures/i-agentline-send.json";
@@ -58,8 +58,29 @@ it("rejects every additional generic send field and nested routing before a run"
   const client = new MonidClient({ apiKey: "fixture", fetch });
   const kv = new MemoryKV();
   const body = { to: ownerEmail, subject: "Subject", text: "Message" };
-  const extras = ["recipientEmail", "emailAddress", "toAddress", "sendTo", "phoneNumber", "h:Reply-To", "unknown"];
+  const extras = [
+    "recipientEmail",
+    "emailAddress",
+    "toAddress",
+    "sendTo",
+    "phoneNumber",
+    "h:Reply-To",
+    "reply_to",
+    "from",
+    "dst",
+    "recipientList",
+    "peer",
+    "members",
+    "listId",
+    "groupId",
+    "conversation_id",
+    "unknown",
+  ];
   const inputs = [
+    ...["evil%40example.com", "evil&#64;example.com", "x [at] example.com", [ownerEmail], "+1 202 555 0101"].map(
+      (to) => ({ body: { ...body, to } }),
+    ),
+    { body: { ...body, message: [{ bcc: "other@example.com" }] } },
     ...extras.map((field) => ({ body: { ...body, [field]: "untrusted" } })),
     { body: { ...body, recipientEmail: "other@example.com" } },
     { body: { ...body, handle: ownerEmail } },
@@ -80,7 +101,7 @@ it("rejects every additional generic send field and nested routing before a run"
   expect(fetch.mock.calls.every(([url]) => String(url).endsWith("/inspect"))).toBe(true);
 });
 
-it("checks non-GET contacts in deep keys and values even for an unknown action name", async () => {
+it("checks non-GET contacts in nested routing fields even for an unknown action name", async () => {
   const ownerEmail = "owner@example.com";
   const ownerPhone = "+12025550101";
   const tool = {
@@ -101,6 +122,10 @@ it("checks non-GET contacts in deep keys and values even for an unknown action n
     "/sendmessage",
     "/SENDEMAIL",
     "/sendsms",
+    "/sendMessage",
+    "/forwardmail",
+    "/chat.postMessage",
+    "/conversations.reply",
     "/sendnotification",
     "/sendvoicemail",
     "/v1/sendletters",
@@ -108,19 +133,14 @@ it("checks non-GET contacts in deep keys and values even for an unknown action n
     expect(isAction({ endpoint })).toBe(true);
   for (const input of [
     { body: { to: "other@example.com" } },
-    { body: { nested: [{ notes: ["Copied to other@example.com."] }] } },
-    { queryParams: { ["other@example.com"]: "x" } },
-    { pathParams: { ["+12025550102"]: "x" } },
-    { body: { payload: { note: "Call +1 (202) 555-0102 now" } } },
-    { body: { opaque: [{ ident: 2025550102 }] } },
-    { body: { text: "owner@example.com, other@example.com" } },
-    { body: { text: "Send to Kate@example.com" } },
-    { body: { a: [{ recipientId: "hidden" }] } },
-    { body: { "h:Reply-To": "hidden" } },
-    { body: { sendTo: "hidden" } },
-    { body: { destination: "abc" } },
-    { body: { phoneNumber: "hidden" } },
-    { body: { toAddress: "hidden" } },
+    { body: { nested: [{ bcc: ["other@example.com"] }] } },
+    { queryParams: { recipientId: "other@example.com" } },
+    { pathParams: { phoneNumber: "+12025550102" } },
+    { body: { payload: { to: "+1 (202) 555-0102" } } },
+    { body: { "h:Reply-To": "other@example.com" } },
+    { body: { sendTo: "other@example.com" } },
+    { body: { destination: "other@example.com" } },
+    { body: { toAddress: "other@example.com" } },
   ]) {
     await expect(send(input)).rejects.toMatchObject({ name: "SendPolicyError", code: "BLOCKED" });
   }
@@ -129,8 +149,39 @@ it("checks non-GET contacts in deep keys and values even for an unknown action n
   expect(fetch.mock.calls.every(([url]) => String(url).endsWith("/inspect"))).toBe(true);
 });
 
-it("allows airport routes and ISO dates while still checking their other fields", () => {
-  const route = { origin: "JFK", destination: "LAX", date: "2026-12-21" };
-  expect(checkContacts({ body: route }, {})).toBe(false);
-  expect(() => checkContacts({ body: { ...route, notes: "Call +12025550102" } }, {})).toThrow(/configured/);
+it("keeps non-contact routes, dates, coordinates and search text out of message policy", () => {
+  const flight = { origin: "ewr", destination: "sfo", date: "2026-12-21" };
+  const tool = {
+    method: "POST",
+    provider: "jinko",
+    endpoint: "/flights/schedule",
+    title: "Flights",
+    description: "",
+    inputSchema: {},
+    price: null,
+  };
+  for (const body of [
+    flight,
+    { ...flight, origin_type: "airport", destination_type: "airport", return_date: "2026-12-28" },
+    { from: "EWR", to: "SFO", notes: "Call +12025550102", id: "12345678" },
+    { from: "2026-12-20", to: "12/28/2026", destination: "airport" },
+  ])
+    expect(assertSendPolicy(tool, { body }, {})).toBe(false);
+  expect(
+    assertSendPolicy(
+      { ...tool, provider: "crawl4ai", endpoint: "/open-meteo/forecast" },
+      { body: { latitude: "40.712776", longitude: "-74.005974" } },
+      {},
+    ),
+  ).toBe(false);
+  expect(
+    assertSendPolicy(
+      { ...tool, provider: "exa", endpoint: "/search" },
+      { body: { query: "RTX 4090 2025 benchmarks" } },
+      {},
+    ),
+  ).toBe(false);
+  expect(() => assertSendPolicy(tool, { body: { ...flight, rows: [{ bcc: "other@example.com" }] } }, {})).toThrow(
+    /contact.*body.rows.0.bcc/,
+  );
 });

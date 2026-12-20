@@ -20,10 +20,14 @@ const platform = "imessage";
 const agent = { platform, id: "pho_usr_agent", kind: "agent", handle: assignedPhoneNumber };
 const person = { platform, id: "pho_usr_owner", kind: "human", handle: ownerHandle };
 const room = { platform, id: "pho_spc_direct", kind: "direct", participantIds: [agent.id, person.id] };
-const content = { type: "text", format: "plain", text: "Test" };
+const content = {
+  type: "text",
+  format: "plain",
+  text: "Call (212) 555-0100 or info@example.com on 12/28/2026 or 2026-12-20. Order 12345678.",
+};
 const query = {
   tool: "photon/messages/send",
-  args: { body: { content, spaceId: "ignored", senderId: "ignored", telegram: {} } },
+  args: { body: { content, spaceId: "ignored", senderId: "ignored" } },
 };
 const confirmation = { query, maxCostMicros: 0, idempotencyKey: "review-send" };
 function setup() {
