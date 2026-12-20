@@ -244,3 +244,25 @@ it("does not rerun a replay pin", async () => {
   expect((await refreshPin(3, options)).pin?.last?.spec.replay).toBe(true);
   expect(options.makeQueryRunner).not.toHaveBeenCalled();
 });
+
+it.each([
+  { name: "a free pin", paid: null, eligibleAfterMs: 25_000 },
+  { name: "a paid pin", paid: approved(), eligibleAfterMs: paidPinMinIntervalSeconds * 1000 },
+])("retakes an abandoned refresh claim for $name once due", async ({ paid, eligibleAfterMs }) => {
+  const store = new PinStore(new MemoryKV());
+  const pin = saved(await fromFixture(paid ? weather : flight), paid);
+  pin.intervalSeconds = 10;
+  await store.savePin(1, pin);
+  const startedAt = now();
+  const signal = new AbortController().signal;
+  expect(await store.claimRefresh(1, pin.id, startedAt, signal)).toBe(true);
+  const takeoverAt = startedAt + eligibleAfterMs;
+  expect(await store.claimRefresh(1, pin.id, takeoverAt - 1, signal)).toBe(false);
+  expect(await store.claimRefresh(1, pin.id, takeoverAt, signal)).toBe(true);
+
+  await store.finishRefresh(1, pin.id, startedAt, undefined, signal);
+  expect((await store.getPin(1))?.last).toEqual(pin.last);
+  const completed = { ...pin.last!, fetchedAt: takeoverAt };
+  await store.finishRefresh(1, pin.id, takeoverAt, completed, signal);
+  expect((await store.getPin(1))?.last).toEqual(completed);
+});

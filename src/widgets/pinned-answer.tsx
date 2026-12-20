@@ -53,7 +53,7 @@ export function PinnedAnswer({ slot }: { slot: PinSlot }) {
       makeQueryRunner,
       mode: "widget-refresh",
       signal: controller.signal,
-      onCached: (pin) => setResult({ pin, error: pin?.last?.error }),
+      onCached: (pin) => setResult({ pin }),
     }).then((next) => {
       if (controller.signal.aborted) return;
       setResult(next);
