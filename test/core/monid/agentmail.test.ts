@@ -231,3 +231,34 @@ it("blocks generic creation, draft sends and paid reads while allowing free read
   expect((await read({ tool: "agentmail/list-inboxes", args: {} }, interactive)).data).toEqual(finished.output);
   expect(calls()).toHaveLength(1);
 });
+
+it("blocks a second paid inbox across confirmation keys until the pending run settles", async () => {
+  const { options, fetch, reply, calls, listInboxes } = setup();
+  options.dailyCapMicros = 3_000_000;
+  const running = { runId: "new-inbox", status: "RUNNING" };
+  listInboxes();
+  reply(create);
+  fetch.mockResolvedValueOnce(Response.json(running, { status: 202, headers: { "Retry-After": "60" } }));
+  await expect(createOwnerInbox(options)).rejects.toMatchObject({ code: "TIMEOUT", runId: running.runId });
+  const second = { ...options, confirmation: { ...approved, idempotencyKey: "new-review" } };
+  reply(running, running);
+  await expect(ensureOwnerEmail(options)).resolves.toEqual({ status: "pending_inbox" });
+  await expect(createOwnerInbox(second)).rejects.toMatchObject({
+    code: "INBOX_PENDING",
+    message: "Inbox creation is still pending. Check again in a moment.",
+  });
+  expect((await new Ledger(options.kv).list()).filter((row) => row.endpoint === create.endpoint)).toMatchObject([
+    { status: "RUNNING", reportedCostMicros: null },
+  ]);
+  reply({
+    ...finished,
+    endpoint: create.endpoint,
+    runId: running.runId,
+    output: { email: inboxId },
+    billing: { reportedCost: { ...finished.billing.reportedCost, value: 1_000_000 } },
+  });
+  listInboxes(inbox);
+  await expect(createOwnerInbox(second)).resolves.toEqual({ state: ready });
+  expect(calls().filter((row) => row.endpoint === create.endpoint)).toHaveLength(1);
+  expect(await new Ledger(options.kv).totalToday()).toBe(1_000_000);
+});

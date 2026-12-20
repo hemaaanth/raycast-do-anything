@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { SpendGuard, ownerIdentity } from "../ledger";
+import { Ledger, SpendGuard, ownerIdentity } from "../ledger";
 import { runReserved } from "./execute";
 import {
   classifyPrice,
@@ -28,7 +28,16 @@ export interface OwnerInboxOptions extends OwnerEmailOptions {
   dailyCapMicros: number;
 }
 
+export class InboxPendingError extends Error {
+  readonly code = "INBOX_PENDING";
+  constructor() {
+    super("Inbox creation is still pending. Check again in a moment.");
+    this.name = "InboxPendingError";
+  }
+}
+
 export type OwnerEmailState =
+  | { status: "pending_inbox" }
   | { status: "needs_owner_email" }
   | { status: "needs_inbox"; price: PriceClassification }
   | { status: "ready"; inboxId: string };
@@ -68,6 +77,12 @@ export const ensureOwnerEmail: AgentMailApi["ensureOwnerEmail"] = async ({ clien
     await kv.remove(bindingKey);
     return { status: "needs_owner_email" };
   }
+  const ledger = new Ledger(kv, client);
+  const purchase = ownerInboxQuery().tool;
+  if (await ledger.hasReservation(purchase)) {
+    await ledger.reconcile(signal);
+    if (await ledger.hasReservation(purchase)) return { status: "pending_inbox" };
+  }
   const endpoint = "/list-inboxes";
   const list = await client.inspect(provider, endpoint, { signal });
   const price = classifyPrice(list.price);
@@ -103,6 +118,7 @@ export const ensureOwnerEmail: AgentMailApi["ensureOwnerEmail"] = async ({ clien
   await kv.remove(bindingKey);
   // An unavailable inbox is not permission to purchase another one.
   if (parsed.data.count) throw new Error("An AgentMail inbox already exists but is unavailable.");
+  if (await ledger.hasReservation(purchase)) return { status: "pending_inbox" };
   const create = await client.inspect(provider, "/create-inboxes", { signal });
   if (create.method !== "POST") throw new Error("Could not verify inbox creation.");
   return { status: "needs_inbox", price: classifyPrice(create.price) };
@@ -113,17 +129,22 @@ async function createInbox(options: OwnerInboxOptions): Promise<OwnerInboxResult
   const query = ownerInboxQuery();
   const { maxCostMicros, idempotencyKey } = confirmation;
   const state = await ensureOwnerEmail({ client, kv, ownerEmail, signal });
+  if (state.status === "pending_inbox") throw new InboxPendingError();
   if (state.status === "needs_owner_email") throw new Error("Set your owner email first.");
   if (state.status === "ready") return { state };
   if (state.price.kind !== "exact" || state.price.amountMicros !== maxCostMicros)
     throw new Error("The inbox price changed. Confirm the exact price again.");
   const guard = new SpendGuard(kv, dailyCapMicros);
-  const reservation = await guard.check({
-    mode: "interactive",
-    id: idempotencyKey,
-    maxCostMicros,
-    fingerprint: query.tool,
-  });
+  const reservation = await guard.check(
+    {
+      mode: "interactive",
+      id: idempotencyKey,
+      maxCostMicros,
+      fingerprint: query.tool,
+    },
+    undefined,
+    () => new InboxPendingError(),
+  );
   const { run, receipt } = await runReserved(
     client,
     guard,
@@ -155,7 +176,7 @@ export const createOwnerInbox: AgentMailApi["createOwnerInbox"] = async (options
   ]);
   const pending = creating.get(kv);
   if (pending) {
-    if (pending.key !== key) throw new Error("Inbox setup is already in progress.");
+    if (pending.key !== key) throw new InboxPendingError();
     return pending.task;
   }
   const task = createInbox({ ...options, confirmation: structuredClone(confirmation) }).finally(() =>

@@ -60,6 +60,9 @@ export class Ledger {
     for (let index = 0; index < open.length && !combined.aborted; index += 4)
       await Promise.all(open.slice(index, index + 4).map(update));
   }
+  async hasReservation(fingerprint: string) {
+    return (await rows<Hold>(this.kv, hold)).some((row) => row.fingerprint === fingerprint);
+  }
   async reservedToday(pinId: string, now = Date.now()) {
     return (await rows<Hold>(this.kv, hold))
       .filter((row) => row.pinId === pinId && day(row.startedAt) === day(now))
@@ -112,7 +115,7 @@ export class SpendGuard {
     assertMicros(dailyCapMicros);
   }
   /** Check and reserve in the same critical section. Retries share their original hold. */
-  async check(request: Reservation, pinDailyCapMicros?: number) {
+  async check(request: Reservation, pinDailyCapMicros?: number, conflict?: () => Error) {
     const { mode, maxCostMicros, id, pinId } = request;
     assertMicros(maxCostMicros);
     if (mode === "preview") throw new Error("Previews use saved results only.");
@@ -121,7 +124,10 @@ export class SpendGuard {
     if (pinDailyCapMicros !== undefined) assertMicros(pinDailyCapMicros);
     return exclusive(this.kv, async () => {
       const now = Date.now();
-      const existing = await this.kv.get<Hold>(hold + id);
+      const reservations = await rows<Hold>(this.kv, hold);
+      // Check for an in-flight resource purchase under the same lock as the new reservation.
+      if (conflict && reservations.some((row) => row.fingerprint === request.fingerprint)) throw conflict();
+      const existing = reservations.find((row) => row.id === id);
       if (
         existing &&
         (existing.fingerprint !== request.fingerprint ||
@@ -144,7 +150,7 @@ export class SpendGuard {
         total += amount;
         if (row.pinId === pinId) pinTotal += amount;
       }
-      for (const row of await rows<Hold>(this.kv, hold)) {
+      for (const row of reservations) {
         if (row.id === id || day(row.startedAt) !== day(now)) continue;
         total += row.maxCostMicros;
         if (row.pinId === pinId) pinTotal += row.maxCostMicros;

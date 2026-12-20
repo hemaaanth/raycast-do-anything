@@ -10,6 +10,7 @@ import {
   MonidClient,
   MonidError,
   createQueryRunner,
+  InboxPendingError,
   ensureOwnerEmail,
   createOwnerInbox,
   ownerInboxQuery,
@@ -84,6 +85,7 @@ async function main() {
     print(state);
     if (state.status === "needs_owner_email" || !ownerEmail)
       return console.log("Set OWNER_EMAIL to your own email address.");
+    if (state.status === "pending_inbox") throw new InboxPendingError();
     if (state.status === "ready") return;
     if (state.price.kind !== "exact") throw new Error("Inbox creation requires an exact price.");
     const maxCostMicros = state.price.amountMicros;
@@ -128,6 +130,7 @@ async function main() {
   if (email) {
     if (price.kind !== "estimate" || maxResults !== 1) throw new Error("Only one per-result owner email can be sent.");
     const state = await ensureOwnerEmail({ client, kv, ownerEmail });
+    if (state.status === "pending_inbox") throw new InboxPendingError();
     if (state.status !== "ready") throw new Error("Run email-setup with OWNER_EMAIL first.");
     const { body } = await ownerEmailInput(kv, ownerEmail, tool, input.data);
     console.log(`From ${body.inboxId} to ${body.to}`);

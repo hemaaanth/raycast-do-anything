@@ -8,6 +8,7 @@ export {
   type OwnerImessageState,
 } from "./photon";
 export {
+  InboxPendingError,
   ensureOwnerEmail,
   createOwnerInbox,
   ownerInboxQuery,
