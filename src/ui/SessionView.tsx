@@ -23,7 +23,7 @@ import { sessionView, type AskEvent, type ConfirmEvent, type StepEvent } from ".
 import { WalletEmptyView } from "./SetupView";
 import { useAgentSession } from "./useAgentSession";
 import { useBudget } from "./useBudget";
-import { priceBlock, truncate } from "./wording";
+import { priceBlock, resultNoun, truncate } from "./wording";
 
 interface Props {
   services: Services;
@@ -239,7 +239,7 @@ function AgentConfirm(props: {
 }) {
   const { event, replay } = props;
   const budget = useBudget(props.services, replay);
-  const price = priceBlock(event.classification, event.maxResults ?? 1, event.tool.price?.type);
+  const price = priceBlock(event.classification, event.maxResults ?? 1, event.tool.price?.type, resultNoun(event.tool));
   // Never show a price that differs from the cap the agent will send.
   if (price.kind === "unsupported" || price.maxCostMicros !== event.maxCostMicros)
     return (

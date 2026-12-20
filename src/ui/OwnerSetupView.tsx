@@ -21,7 +21,7 @@ export function ownerSetupCopy(state: OwnerImessageState) {
     case "needs_owner_handle":
       return {
         title: "Add your phone or email",
-        description: "iMessage only ever goes to you. Set Owner Phone or Owner Email in preferences.",
+        description: "iMessage only ever goes to you. Set Your Phone or Your Email in preferences.",
       };
     case "needs_assignment":
       return {

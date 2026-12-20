@@ -11,10 +11,11 @@ import {
 import { formatMicros } from "../core/ledger";
 
 export type PriceBlock =
-  | { kind: "exact"; title: string; detail: string; confirmTitle: string; maxCostMicros: number }
+  | { kind: "exact"; title: string; short: string; detail: string; confirmTitle: string; maxCostMicros: number }
   | {
       kind: "estimate";
       title: string;
+      short: string;
       detail: string;
       confirmTitle: string;
       maxCostMicros: number;
@@ -23,16 +24,22 @@ export type PriceBlock =
   | { kind: "unsupported"; title: string; detail: string };
 
 /** Price wording for a raw Monid price. "Exact" appears only for PER_CALL prices. */
-export function priceFor(price: ToolPrice | null | undefined, maxResults = 1): PriceBlock {
-  return priceBlock(classifyPrice(price), maxResults, price?.type);
+export function priceFor(price: ToolPrice | null | undefined, maxResults = 1, noun?: string): PriceBlock {
+  return priceBlock(classifyPrice(price), maxResults, price?.type, noun);
 }
 
-export function priceBlock(kind: PriceClassification, maxResults = 1, priceType?: string): PriceBlock {
+/** What one billed result is called. An email tool bills one result per address. */
+export function resultNoun(tool: Pick<ToolDescriptor, "categories">) {
+  return tool.categories?.includes("agentic-email") ? "email" : "result";
+}
+
+export function priceBlock(kind: PriceClassification, maxResults = 1, priceType?: string, noun = "result"): PriceBlock {
   if (kind.kind === "exact") {
     const amount = formatMicros(kind.amountMicros);
     return {
       kind: "exact",
       title: kind.amountMicros === 0 ? "Exact price: $0.00 (free)" : `Exact price: ${amount}`,
+      short: kind.amountMicros === 0 ? "$0.00 (free)" : amount,
       detail: "Monid charges this amount once per call.",
       confirmTitle: kind.amountMicros === 0 ? "Confirm and Run (Free)" : `Confirm and Run (${amount})`,
       maxCostMicros: kind.amountMicros,
@@ -44,7 +51,11 @@ export function priceBlock(kind: PriceClassification, maxResults = 1, priceType?
     const unit = formatMicros(kind.unitPriceMicros);
     return {
       kind: "estimate",
-      title: `Estimated price: ${unit} per result, up to ${count} ${count === 1 ? "result" : "results"}`,
+      title:
+        count === 1
+          ? `Estimated price, billed per result. ${unit} for 1 ${noun}.`
+          : `Estimated price, billed per result. ${unit} per ${noun}, up to ${count} ${noun}s.`,
+      short: count === 1 ? `${unit} for 1 ${noun}` : `${unit} per ${noun}, up to ${count}`,
       detail: `Billed per result. The run is capped at ${formatMicros(cap)}; the final charge comes from Monid.`,
       confirmTitle: `Confirm and Run (up to ${formatMicros(cap)})`,
       maxCostMicros: cap,

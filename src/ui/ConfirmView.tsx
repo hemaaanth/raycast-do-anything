@@ -1,7 +1,7 @@
 import { Action, ActionPanel, Color, Detail, Icon, Keyboard, openExtensionPreferences } from "@raycast/api";
 import type { ToolDescriptor, ToolInput } from "../core/contracts";
 import type { Budget } from "./useBudget";
-import { actionSentence, escapeMarkdown, inputRows, toolId, type PriceBlock } from "./wording";
+import { actionSentence, escapeMarkdown, inputRows, toolId, truncate, type PriceBlock } from "./wording";
 
 export type RunnablePrice = Exclude<PriceBlock, { kind: "unsupported" }>;
 
@@ -29,7 +29,8 @@ export function confirmMarkdown(
   lines.push(`**${escapeMarkdown(p.price.title)}**`, "", escapeMarkdown(p.price.detail), "");
   if (rows.length) {
     lines.push("### What will be sent", "", "| Field | Value |", "| --- | --- |");
-    for (const row of rows) lines.push(`| ${escapeMarkdown(row.label)} | ${escapeMarkdown(row.value) || "—"} |`);
+    for (const row of rows)
+      lines.push(`| ${escapeMarkdown(row.label)} | ${escapeMarkdown(truncate(row.value, 280)) || "—"} |`);
   } else lines.push("No input is sent.");
   return lines.join("\n");
 }
@@ -54,7 +55,7 @@ export function ConfirmView(props: ConfirmProps) {
           ) : null}
           <Detail.Metadata.Label
             title={price.kind === "exact" ? "Exact Price" : "Estimated Price"}
-            text={price.title.replace(/^(Exact|Estimated) price: /, "")}
+            text={price.short}
           />
           <Detail.Metadata.Label
             title="Run Cap"

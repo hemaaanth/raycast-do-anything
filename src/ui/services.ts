@@ -52,10 +52,8 @@ export function services() {
     agentDeps(): AgentDeps {
       return {
         llm: pickProvider(prefs, canUseAI),
-        monid: {
-          discover: (q, options) => client.discover(q, options),
-          inspect: (provider, endpoint, options) => client.inspect(provider, endpoint, options),
-        },
+        // The real client: Unit 1's owner setup helpers need more than discover and inspect.
+        monid: client,
         makeQueryRunner: (confirmation) => runner(confirmation),
         kv,
         preferences: prefs,

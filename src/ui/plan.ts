@@ -1,7 +1,7 @@
 // Decide what the Confirm screen may offer for a run_tool intent. Pure.
 import { classifyPrice, type ToolDescriptor, type ToolInput } from "../core/contracts";
 import { assertSendPolicy, ownerIdentity, type Owner } from "../core/ledger";
-import { priceFor, resultLimit, type PriceBlock } from "./wording";
+import { priceFor, resultLimit, resultNoun, type PriceBlock } from "./wording";
 
 export type RunPlan =
   | {
@@ -18,7 +18,7 @@ const ownerOnly = "This action can only reach you";
 
 /** Mirrors the core runner's checks so a refused run never reaches the Confirm action. */
 export function planRun(tool: ToolDescriptor, input: ToolInput, owner: Owner): RunPlan {
-  const price = priceFor(tool.price, resultLimit(input));
+  const price = priceFor(tool.price, resultLimit(input), resultNoun(tool));
   if (price.kind === "unsupported") return { ok: false, title: price.title, reason: price.detail };
   if (tool.provider === "photon" && ["/assignments/create", "/users/create", "/spaces/create"].includes(tool.endpoint))
     return {

@@ -1,0 +1,387 @@
+import { readFileSync } from "node:fs";
+import type { ElementNode } from "@openuidev/lang-core";
+import { describe, expect, it, vi } from "vitest";
+import type { AgentEvent } from "../../src/agent/types";
+import type { ActionIntent, Query, QueryResult, Receipt, ToolDescriptor } from "../../src/core/contracts";
+import { MemoryKV } from "../../src/core/storage";
+import { answerMarkdown, followUpHistory, routeIntent, type IntentHandlers } from "../../src/ui/answer";
+import { addRecent, buildRequest, examples, loadRecents, rememberRequest, selectionLabel } from "../../src/ui/ask";
+import { ConfirmController } from "../../src/ui/confirm";
+import { pinMath, pinPrice, refreshesPerDay } from "../../src/ui/pinPlan";
+import { planRun } from "../../src/ui/plan";
+import { daySubtitle, groupByDay, spendSubtitle } from "../../src/ui/receipts";
+import { initialSession, sessionReducer, sessionView, type SessionState } from "../../src/ui/session";
+import { setupState } from "../../src/ui/setup";
+import { priceBlock, priceFor, receiptCost, resultNoun } from "../../src/ui/wording";
+
+const fixture = (name: string) =>
+  JSON.parse(readFileSync(new URL(`../core/fixtures/${name}.json`, import.meta.url), "utf8")) as ToolDescriptor;
+const weather = fixture("i-weather");
+const email = fixture("i-agentmail-send");
+const imessage = fixture("i-photon-send");
+const owner = { ownerEmail: "owner@example.com", ownerPhone: "+14155550123" };
+
+function receipt(overrides: Partial<Receipt> = {}): Receipt {
+  return {
+    runId: "run_1",
+    provider: "crawl4ai",
+    endpoint: "/open-meteo/forecast",
+    status: "COMPLETED",
+    reportedCostMicros: 950,
+    maxCostMicros: 950,
+    startedAt: Date.UTC(2026, 11, 20, 12),
+    finishedAt: Date.UTC(2026, 11, 20, 12, 0, 2),
+    source: "live",
+    ...overrides,
+  };
+}
+
+describe("price wording", () => {
+  it("shows an exact price for a per-call tool", () => {
+    const price = priceFor(weather.price);
+    expect(price).toMatchObject({ kind: "exact", maxCostMicros: 950, title: "Exact price: $0.00095" });
+    expect(price.kind === "exact" && price.confirmTitle).toBe("Confirm and Run ($0.00095)");
+  });
+
+  it("never says exact for a per-result price", () => {
+    const price = priceFor(email.price, 1, resultNoun(email));
+    expect(price.title).toBe("Estimated price, billed per result. $0.001 for 1 email.");
+    expect(price.title.toLowerCase()).not.toContain("exact");
+    expect(price.detail.toLowerCase()).not.toContain("exact");
+    const many = priceBlock({ kind: "estimate", unitPriceMicros: 1000 }, 25);
+    expect(many.title).toBe("Estimated price, billed per result. $0.001 per result, up to 25 results.");
+    expect(many.kind === "estimate" && many.maxCostMicros).toBe(25_000);
+  });
+
+  it("calls a free call free", () => {
+    const price = priceFor(imessage.price);
+    expect(price.kind === "exact" && price.confirmTitle).toBe("Confirm and Run (Free)");
+  });
+
+  it("refuses a price it cannot cap", () => {
+    expect(priceFor(fixture("i-exa-search").price).kind).toBe("unsupported");
+    expect(priceFor(undefined).detail).toBe("Monid did not report a price for this tool.");
+  });
+});
+
+describe("receipt wording", () => {
+  it("says not reported when Monid gave no charge", () => {
+    expect(receiptCost(receipt({ reportedCostMicros: null }))).toBe("not reported");
+  });
+  it("labels replay charges", () => {
+    expect(receiptCost(receipt({ source: "replay" }))).toBe("$0.00095 (replay, nothing charged now)");
+  });
+});
+
+describe("setup states", () => {
+  it("asks for a Monid key first", () => {
+    expect(setupState({}, "", true)).toEqual({ kind: "missing-monid" });
+  });
+  it("names the missing AI preference", () => {
+    expect(setupState({ llmProvider: "anthropic" }, "key", true)).toEqual({
+      kind: "missing-llm",
+      preference: "Anthropic API Key",
+    });
+    expect(setupState({ llmProvider: "openai" }, "key", true)).toEqual({
+      kind: "missing-llm",
+      preference: "OpenAI API Key",
+    });
+    expect(setupState({}, "key", false)).toEqual({ kind: "missing-llm", preference: "AI Provider" });
+  });
+  it("is ready with Raycast AI or an OpenAI key without a base URL", () => {
+    expect(setupState({ dailySpendCapUsd: "1" }, "key", true)).toEqual({
+      kind: "ready",
+      replay: false,
+      dailyCapMicros: 1_000_000,
+    });
+    expect(setupState({ llmProvider: "openai", openaiApiKey: "k" }, "key", false).kind).toBe("ready");
+  });
+  it("lets Replay run without a key", () => {
+    expect(setupState({ llmProvider: "replay" }, "", false)).toEqual({
+      kind: "ready",
+      replay: true,
+      dailyCapMicros: 0,
+    });
+  });
+  it("reports a bad daily limit", () => {
+    expect(setupState({ dailySpendCapUsd: "ten" }, "key", true).kind).toBe("bad-cap");
+  });
+});
+
+describe("Confirm", () => {
+  const query: Query = { id: "q1", tool: "crawl4ai/open-meteo/forecast", input: {}, kind: "query" } as unknown as Query;
+  const result = { data: { rows: [] } } as unknown as QueryResult;
+
+  it("runs once per confirm with one key made when the screen opens", async () => {
+    let calls = 0;
+    const execute = vi.fn(async () => {
+      calls++;
+      return result;
+    });
+    const controller = new ConfirmController(execute, { query, maxCostMicros: 950 }, () => "key-1");
+    const [first, second] = await Promise.all([controller.confirm(), controller.confirm()]);
+    expect(first.status).toBe("ran");
+    expect(second.status).toBe("busy");
+    expect((await controller.confirm()).status).toBe("done");
+    expect(calls).toBe(1);
+    expect((execute.mock.calls[0] as unknown[])[0]).toMatchObject({ idempotencyKey: "key-1", maxCostMicros: 950 });
+  });
+
+  it("reuses the same key on retry after a failure", async () => {
+    const keys: string[] = [];
+    let fail = true;
+    const controller = new ConfirmController(
+      async (approval) => {
+        keys.push(approval.idempotencyKey);
+        if (fail) {
+          fail = false;
+          throw new Error("network");
+        }
+        return result;
+      },
+      { query, maxCostMicros: 950 },
+      () => "key-2",
+    );
+    expect((await controller.confirm()).status).toBe("failed");
+    expect((await controller.confirm()).status).toBe("ran");
+    expect(keys).toEqual(["key-2", "key-2"]);
+  });
+
+  it("runs nothing after cancel", async () => {
+    const execute = vi.fn(async () => result);
+    const controller = new ConfirmController(execute, { query, maxCostMicros: 950 });
+    controller.cancel();
+    expect((await controller.confirm()).status).toBe("cancelled");
+    expect(execute).not.toHaveBeenCalled();
+  });
+});
+
+describe("run plan", () => {
+  it("shows the owner as the only email recipient", () => {
+    const plan = planRun(
+      email,
+      { body: { inboxId: "do-anything@example.com", to: "owner@example.com", subject: "Forecast", text: "Sunny" } },
+      owner,
+    );
+    expect(plan).toMatchObject({ ok: true, isSend: true, recipient: "owner@example.com" });
+    expect(plan.ok && plan.price.title).toBe("Estimated price, billed per result. $0.001 for 1 email.");
+  });
+
+  it("refuses any other recipient", () => {
+    const plan = planRun(email, { body: { inboxId: "a@example.com", to: "someone@example.org", text: "Hi" } }, owner);
+    expect(plan).toMatchObject({ ok: false, title: "This action can only reach you" });
+  });
+
+  it("sends iMessage only to the owner and only when free", () => {
+    expect(planRun(imessage, { body: { content: "Hi" } }, owner)).toMatchObject({
+      ok: true,
+      isSend: true,
+      recipient: "+14155550123",
+    });
+    const paid = { ...imessage, price: { type: "PER_CALL", amount: { value: 0.01, currency: "USD" as const } } };
+    expect(planRun(paid, { body: { content: "Hi" } }, owner)).toMatchObject({ ok: false });
+    expect(planRun(imessage, { body: { content: "Hi" } }, {})).toMatchObject({ ok: false });
+  });
+
+  it("treats a read as a read", () => {
+    const plan = planRun(weather, { queryParams: { place: "New York", days: 3 } }, owner);
+    expect(plan).toMatchObject({ ok: true, isSend: false });
+  });
+});
+
+describe("agent session", () => {
+  const run = (...events: AgentEvent[]) =>
+    events.reduce<SessionState>((state, event) => sessionReducer(state, { type: "event", event }), initialSession);
+  const confirmEvent = {
+    type: "confirm_needed",
+    id: "c1",
+    tool: weather,
+    input: {},
+    classification: { kind: "exact", amountMicros: 950 },
+    maxCostMicros: 950,
+    isSend: false,
+    idempotencyKey: "k",
+  } as unknown as AgentEvent;
+
+  it("updates a step in place instead of adding a log line", () => {
+    const state = run(
+      { type: "step", id: "s1", label: "Finding a tool", status: "active" } as AgentEvent,
+      { type: "step", id: "s1", label: "Finding a tool", status: "done" } as AgentEvent,
+    );
+    expect(state.steps).toHaveLength(1);
+    expect(state.steps[0].status).toBe("done");
+    expect(sessionView(state).screen).toBe("working");
+  });
+
+  it("waits on Confirm, then shows the answer after the receipt", () => {
+    let state = run(confirmEvent);
+    expect(sessionView(state)).toMatchObject({ screen: "confirm", running: false });
+    state = sessionReducer(state, { type: "decide", id: "c1", approved: true });
+    expect(sessionView(state)).toMatchObject({ screen: "confirm", running: true });
+    state = sessionReducer(state, { type: "decide", id: "c1", approved: false });
+    expect(state.confirm?.decision).toBe("approved");
+    state = sessionReducer(state, { type: "event", event: { type: "receipt", receipt: receipt() } as AgentEvent });
+    state = sessionReducer(state, {
+      type: "event",
+      event: { type: "program", text: "root = List([])", tools: [weather], seed: {} } as unknown as AgentEvent,
+    });
+    expect(sessionView(state).screen).toBe("answer");
+  });
+
+  it("ends on the receipt when a send has no answer after it", () => {
+    let state = run(confirmEvent);
+    state = sessionReducer(state, { type: "decide", id: "c1", approved: true });
+    state = sessionReducer(state, { type: "event", event: { type: "receipt", receipt: receipt() } as AgentEvent });
+    expect(sessionView(state).screen).toBe("working");
+    state = sessionReducer(state, { type: "event", event: { type: "done" } as AgentEvent });
+    expect(sessionView(state)).toMatchObject({ screen: "receipt", receipt: { runId: "run_1" } });
+  });
+
+  it("shows Cancelled after a decline and never a receipt", () => {
+    let state = run(confirmEvent);
+    state = sessionReducer(state, { type: "decide", id: "c1", approved: false });
+    state = sessionReducer(state, { type: "event", event: { type: "done" } as AgentEvent });
+    expect(sessionView(state).screen).toBe("declined");
+  });
+
+  it("shows a form for missing input and returns to work after an answer", () => {
+    let state = run({
+      type: "ask_user",
+      id: "a1",
+      question: "Which city?",
+      fields: [{ id: "city", label: "City" }],
+    } as unknown as AgentEvent);
+    expect(sessionView(state).screen).toBe("ask");
+    state = sessionReducer(state, { type: "answered", id: "a1" });
+    expect(sessionView(state).screen).toBe("working");
+  });
+
+  it("shows typed errors and marks replay", () => {
+    const state = run({ type: "error", code: "NO_LLM", message: "Set a key.", replay: true } as AgentEvent);
+    expect(sessionView(state)).toEqual({ screen: "error", code: "NO_LLM", message: "Set a key." });
+    expect(state.replay).toBe(true);
+  });
+});
+
+describe("answer intents", () => {
+  const handlers = (): IntentHandlers & Record<string, ReturnType<typeof vi.fn>> =>
+    ({
+      openUrl: vi.fn(),
+      copy: vi.fn(),
+      followUp: vi.fn(),
+      pin: vi.fn(),
+      runTool: vi.fn(),
+    }) as never;
+
+  it("routes each intent to one handler", () => {
+    const h = handlers();
+    routeIntent({ type: "open_url", url: "https://example.com" } as ActionIntent, h);
+    routeIntent({ type: "copy", text: "hi" } as ActionIntent, h);
+    routeIntent({ type: "follow_up", text: "and tomorrow?" } as ActionIntent, h);
+    routeIntent({ type: "pin" } as ActionIntent, h);
+    routeIntent({ type: "run_tool", tool: "x", input: {} } as unknown as ActionIntent, h);
+    expect(h.openUrl).toHaveBeenCalledWith("https://example.com");
+    expect(h.copy).toHaveBeenCalledWith("hi");
+    expect(h.followUp).toHaveBeenCalledWith("and tomorrow?");
+    expect(h.pin).toHaveBeenCalledTimes(1);
+    expect(h.runTool).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps follow-up history in order", () => {
+    expect(followUpHistory(undefined, "Weather", "root = List([])")).toEqual([
+      { role: "user", content: "Weather" },
+      { role: "assistant", content: "root = List([])" },
+    ]);
+  });
+
+  it("copies the visible answer as Markdown without actions", () => {
+    const node = (typeName: string, props: Record<string, unknown>): ElementNode =>
+      ({ type: "element", typeName, props }) as ElementNode;
+    const root = node("List", {
+      title: "New York",
+      items: [
+        node("Section", {
+          title: "Forecast",
+          items: [node("Item", { title: "Dec 21", subtitle: "Sunny", accessories: ["8° / 2°", "10%"] })],
+        }),
+        node("Open", { title: "Open", url: "https://example.com" }),
+      ],
+    });
+    expect(answerMarkdown(root)).toBe("# New York\n\n## Forecast\n- Dec 21 — Sunny · 8° / 2° · 10%");
+  });
+});
+
+describe("pin price", () => {
+  const q = (tool: string) => ({ id: "q", tool, input: {} }) as unknown as Query;
+
+  it("shows the daily math for a paid pin", () => {
+    const price = pinPrice([q("crawl4ai/open-meteo/forecast")], [weather]);
+    expect(price).toEqual({ kind: "paid", perRefreshMicros: 950 });
+    expect(refreshesPerDay(900)).toBe(96);
+    expect(pinMath(950, 900)).toBe("$0.00095 per refresh × 96 refreshes a day = up to $0.0912 a day");
+  });
+
+  it("refuses per-result prices plainly", () => {
+    const price = pinPrice([q("agentmail/send-messages")], [email]);
+    expect(price.kind).toBe("refused");
+    expect(price.kind === "refused" && price.reason).toContain("per-result price");
+  });
+
+  it("keeps free pins free", () => {
+    expect(pinPrice([q("photon/messages/send")], [imessage])).toEqual({ kind: "free" });
+    expect(pinPrice([], [])).toEqual({ kind: "free" });
+  });
+});
+
+describe("ask", () => {
+  it("offers the three demo requests", () => {
+    expect(examples.map((e) => e.title)).toEqual([
+      "Weather in New York for 3 days",
+      "Nonstop flights New York to San Francisco on Dec 28",
+      "Search the web for best new Raycast extensions",
+    ]);
+  });
+
+  it("keeps five recent requests, newest first, without duplicates", async () => {
+    const kv = new MemoryKV();
+    for (const text of ["a", "b", "c", "d", "e", "f", "B"]) await rememberRequest(kv, text);
+    expect(await loadRecents(kv)).toEqual(["B", "f", "e", "d", "c"]);
+    expect(addRecent(["x"], "  ")).toEqual(["x"]);
+  });
+
+  it("uses the selection only when the toggle is on", () => {
+    expect(buildRequest("Summarize", "Some text", true)).toEqual({ request: "Summarize", selection: "Some text" });
+    expect(buildRequest("Summarize", "Some text", false)).toEqual({ request: "Summarize", selection: undefined });
+    expect(buildRequest("", "Some text", true)?.selection).toBe("Some text");
+    expect(buildRequest("", undefined, true)).toBeNull();
+    expect(selectionLabel("x".repeat(100))).toHaveLength("Use selection: ".length + 80);
+  });
+});
+
+describe("receipts list", () => {
+  const now = Date.UTC(2026, 11, 20, 18);
+
+  it("groups by UTC day, newest first", () => {
+    const days = groupByDay(
+      [
+        receipt({ runId: "old", startedAt: Date.UTC(2026, 11, 19, 23), finishedAt: Date.UTC(2026, 11, 19, 23) }),
+        receipt({ runId: "new" }),
+      ],
+      now,
+    );
+    expect(days.map((d) => d.title)).toEqual(["Today (UTC)", "Yesterday (UTC)"]);
+    expect(days[0].receipts[0].runId).toBe("new");
+  });
+
+  it("sums reported live charges and counts unreported ones", () => {
+    expect(daySubtitle([receipt(), receipt({ runId: "2", reportedCostMicros: null })])).toBe(
+      "2 runs · $0.00095 charged · 1 not reported",
+    );
+    expect(daySubtitle([receipt({ source: "replay" })])).toBe("1 run · Replay only");
+  });
+
+  it("shows today's spend against the limit", () => {
+    expect(spendSubtitle(950, 1_000_000)).toBe("$0.00095 of $1.00 today");
+    expect(spendSubtitle(0, 0)).toContain("Paid runs off");
+  });
+});
