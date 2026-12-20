@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { startAgent, screenHistory, type AgentDeps, type AgentEvent, type LLM } from "../../src/agent";
+import { instructions } from "../../src/agent/protocol";
 import { MonidClient, createQueryRunner } from "../../src/core/monid";
 import type { QueryResult, QueryRunner } from "../../src/core/contracts";
 import { MemoryKV } from "../../src/core/storage";
@@ -116,6 +117,17 @@ tile = Tile("List", ${tile})`;
   const history = screenHistory(answer.seed);
   expect(history[0].content).toContain(rows[0]);
   expect(history[0].content).not.toContain("reportedCostMicros");
+});
+
+it("keeps forecast labels plain when the tool omits units", () => {
+  const prompt = instructions([], 0);
+  expect(prompt).toContain("New York · 3-Day Forecast");
+  expect(prompt).toContain("Never infer or invent units");
+  expect(prompt).toContain("precipitation_mm → mm, precipitation_chance → %");
+  expect(prompt).toContain('bare numbers under plain labels like "High", "Low" and "Max wind"');
+  expect(prompt).toContain("a bare degree sign as in 6.7° but never °C or °F");
+  expect(prompt).toContain("at most one short note in a Detail body");
+  expect(prompt).not.toContain("label the unit as not reported");
 });
 
 it("projects a temperature column into numeric chart points without adding units", async () => {
