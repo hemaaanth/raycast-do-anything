@@ -10,6 +10,7 @@ import { MonidClient, MonidError, createQueryRunner } from "../core/monid";
 import { FileKV } from "../core/storage";
 
 const usage = `Usage: npm run cli -- <command>
+  ask <request> [--yes-free] [--record <path>]
   discover <query>
   inspect <provider> <endpoint>
   run <provider> <endpoint> [--input '<JSON>'] --max-cost <USD> [--max-results <count>] [--idempotency-key <key>]
@@ -24,6 +25,8 @@ async function main() {
     allowPositionals: true,
     options: {
       input: { type: "string" },
+      "yes-free": { type: "boolean" },
+      record: { type: "string" },
       "max-cost": { type: "string" },
       "max-results": { type: "string" },
       "idempotency-key": { type: "string" },
@@ -39,12 +42,17 @@ async function main() {
       receipts: receipts.map((row) => ({ ...row, charged: formatMicros(row.reportedCostMicros) })),
     });
   }
-  if (!["wallet", "discover", "inspect", "run"].includes(command)) throw new Error(usage);
+  if (!["ask", "wallet", "discover", "inspect", "run"].includes(command)) throw new Error(usage);
   const apiKey = process.env.MONID_API_KEY?.trim();
   if (!apiKey) throw new Error("Set MONID_API_KEY to use live Monid tools.");
   const client = new MonidClient({ apiKey });
   if (command === "wallet") return print(await client.walletBalance());
   if (!provider) throw new Error(usage);
+  if (command === "ask") {
+    // Exact free reads already run automatically. --yes-free never approves an action.
+    const { ask } = await import("./ask");
+    return ask(positionals.slice(1).join(" "), client, kv, values.record);
+  }
   if (command === "discover") return print(await client.discover(positionals.slice(1).join(" ")));
   if (!endpoint?.startsWith("/")) throw new Error("Supply a provider and an endpoint beginning with /.");
   if (command === "inspect") return print(await client.inspect(provider, endpoint));
