@@ -165,7 +165,7 @@ it("still requires a limit on other per-result tools", async () => {
   const { price } = await client.inspect(email.provider, email.endpoint);
   vi.spyOn(client, "inspect").mockResolvedValue({ ...descriptor, price });
   await collect(session, true);
-  expect(calls[3].messages.at(-1)?.content).toMatch(/maxResults/);
+  expect(calls[3].messages.at(-1)?.content).toMatch(/result limit/);
   expect(runner).not.toHaveBeenCalled();
 });
 it("requires missing wrappers and gives one repair", async () => {
@@ -394,4 +394,63 @@ it("resumes the same session with answers to the matching form", async () => {
     }
   expect(calls[1].messages.at(-1)?.content).toBe(JSON.stringify({ answers: { city: "New York" } }));
   expect(calls[1].messages[0]).toEqual(calls[0].messages[0]);
+});
+
+it.each([false, true])("reads only the cached iMessage space before approval (ready=%s)", async (ready) => {
+  const data = { body: { content: { type: "text", format: "plain", text: "Hello" } } };
+  const { session, kv, client, runner } = setup([discover, inspect(imessage), run(imessage, data)], "Text me");
+  await kv.set("monid:photon:owner:v1", {
+    ownerHandle: "+12025550123",
+    assignmentId: "fixture",
+    assignedPhoneNumber: "+12025550102",
+    ...(ready
+      ? {
+          ownerUserId: "pho_usr_" + "3".repeat(26),
+          agentUserId: "pho_usr_" + "2".repeat(26),
+          spaceId: "pho_spc_" + "1".repeat(26),
+        }
+      : {}),
+  });
+  const transport = vi.spyOn(client, "run");
+  const write = vi.spyOn(kv, "set");
+  const events = await collect(session, false);
+  expect(events.find((e) => e.type === "error")?.code).toBe(ready ? "DECLINED" : "OWNER_IMESSAGE_SETUP");
+  expect(transport).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  expect(runner).not.toHaveBeenCalled();
+});
+it("checks core per-result limits before presenting an approval and permits one repair", async () => {
+  const { session, client, runner, calls } = setup([
+    discover,
+    inspect(weather),
+    { ...run(weather, paid), maxResults: 3 },
+    { ...run(weather, paid), maxResults: 3 },
+  ]);
+  const tool = await client.inspect(weather.provider, weather.endpoint);
+  const { price } = await client.inspect(email.provider, email.endpoint);
+  vi.spyOn(client, "inspect").mockResolvedValue({ ...tool, price });
+  const events = await collect(session, true);
+  expect(events.some((e) => e.type === "confirm_needed")).toBe(false);
+  expect(events.find((e) => e.type === "error")?.code).toBe("INVALID_INPUT");
+  expect(calls).toHaveLength(4);
+  expect(runner).not.toHaveBeenCalled();
+});
+it.each([1001, 2 ** 52])("refuses maxResults=%s before approval", async (maxResults) => {
+  const action = { ...run(weather, paid), maxResults };
+  const { session, runner } = setup([discover, inspect(weather), action, action]);
+  const events = await collect(session, true);
+  expect(events.some((e) => e.type === "confirm_needed")).toBe(false);
+  expect(events.find((e) => e.type === "error")?.message).not.toContain("USD");
+  expect(runner).not.toHaveBeenCalled();
+});
+it.each([
+  ["unknown/read", "{}"],
+  [id(weather), "{body:{days:99}}"],
+])("validates generated Run buttons for %s", async (tool, args) => {
+  const bad = render(`root = Detail("Check", "Forecast", [], [Run("${tool}", ${args})])`);
+  const { session, runner } = setup([discover, inspect(weather), bad, bad]);
+  const events = await collect(session, true);
+  expect(events.some((e) => e.type === "program")).toBe(false);
+  expect(events.some((e) => e.type === "error")).toBe(true);
+  expect(runner).not.toHaveBeenCalled();
 });

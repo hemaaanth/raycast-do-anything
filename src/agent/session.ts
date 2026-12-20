@@ -15,13 +15,13 @@ function priceLabel(tool: ToolDescriptor) {
   return "Price: " + formatMicros(price.amountMicros) + " per call";
 }
 
-// A generated Run button would bypass the agent’s owner-only email flow.
-function assertNoEmailButton(node: unknown) {
-  if (Array.isArray(node)) node.forEach(assertNoEmailButton);
-  if (!isElementNode(node)) return;
-  if (node.typeName === "RunTool" && String(node.props.tool).trim().startsWith("agentmail/"))
-    throw new AgentError("BLOCKED", "Request an email directly so you can review it before sending.");
-  Object.values(node.props).forEach(assertNoEmailButton);
+function* buttons(node: unknown): Generator<Record<string, unknown>> {
+  if (Array.isArray(node)) {
+    for (const child of node) yield* buttons(child);
+  } else if (isElementNode(node)) {
+    if (node.typeName === "RunTool") yield node.props;
+    for (const child of Object.values(node.props)) yield* buttons(child);
+  }
 }
 
 async function validateProgram(
@@ -29,6 +29,8 @@ async function validateProgram(
   tools: ToolDescriptor[],
   seed: Record<string, QueryResult>,
   signal: AbortSignal,
+  request: string,
+  deps: AgentDeps,
 ) {
   const parsed = parseProgram(text);
   const invalid = () =>
@@ -42,7 +44,15 @@ async function validateProgram(
       throw invalid();
     },
   });
-  assertNoEmailButton(screen.root);
+  for (const { tool, input } of buttons(screen.root)) {
+    const descriptor = tools.find((t) => t.provider + t.endpoint === tool);
+    if (!descriptor) throw new OpenUIError("UNBOUND", "Use a Run action only for an inspected tool.");
+    if (descriptor.provider === "agentmail")
+      throw new AgentError("BLOCKED", "Request an email directly so you can review it before sending.");
+    if (!input || typeof input !== "object" || Array.isArray(input))
+      throw new OpenUIError("INVALID", "Supply a valid tool input.");
+    await prepareInput(descriptor, input as Record<string, unknown>, request, deps, signal);
+  }
   if (!screen.root || screen.warnings.length)
     throw new OpenUIError("INVALID", screen.warnings[0] ?? "No screen found.");
   if (
@@ -125,7 +135,7 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
       });
       try {
         if (action.action === "render") {
-          await validateProgram(action.program, tools, seed, signal);
+          await validateProgram(action.program, tools, seed, signal, input.request, deps);
           yield progress("done", "Screen ready");
           yield { type: "program", text: action.program, tools, seed };
           return;
@@ -172,7 +182,14 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
         const descriptor = inspected.get(action.tool);
         if (!descriptor) throw new AgentError("INVALID_INPUT", "Inspect the discovered tool first.");
         if (executed.size >= 3) throw new AgentError("RUN_LIMIT", "Reached the limit of three tool runs.");
-        const { tool, ...prepared } = await prepareInput(descriptor, action.input, input.request, deps, signal);
+        const { tool, ...prepared } = await prepareInput(
+          descriptor,
+          action.input,
+          input.request,
+          deps,
+          signal,
+          action.maxResults,
+        );
         const classification = classifyPrice(tool.price);
         const email = action.tool === emailTool;
         if (email && (classification.kind !== "estimate" || tool.price?.flatFee))

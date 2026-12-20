@@ -3,7 +3,8 @@ import addFormats from "ajv-formats";
 import { z } from "zod";
 import type { ToolDescriptor, ToolInput } from "../core/contracts";
 import { assertSendPolicy, isAction, ownerIdentity } from "../core/ledger";
-import { ensureOwnerEmail, ensureOwnerImessage, MonidClient } from "../core/monid";
+import { readOwnerImessage } from "../core/monid/photon";
+import { ensureOwnerEmail, MonidClient, validateBounds } from "../core/monid";
 import type { AgentDeps } from "./types";
 
 export class AgentError extends Error {
@@ -15,7 +16,12 @@ export class AgentError extends Error {
   }
 }
 
-function validate(tool: ToolDescriptor, input: ToolInput) {
+function validate(tool: ToolDescriptor, input: ToolInput, maxResults?: number) {
+  try {
+    validateBounds(tool, input, maxResults);
+  } catch (error) {
+    throw new AgentError("INVALID_INPUT", error instanceof Error ? error.message : "Check the requested result limit.");
+  }
   const schema = tool.inputSchema;
   const ajv = addFormats(new Ajv2020({ strict: false, ownProperties: true }));
   const check = ajv.compile(schema);
@@ -72,7 +78,7 @@ async function prepareEmail(input: ToolInput, deps: AgentDeps, signal: AbortSign
   if (tool.provider + tool.endpoint !== emailTool || tool.method !== "POST")
     throw new AgentError("UNBOUND", "The email tool changed.");
   const checked = { body: { ...parsed.data.body, inboxId: state.inboxId, to: recipient } };
-  validate(tool, checked);
+  validate(tool, checked, 1);
   assertSendPolicy(tool, parsed.data, deps.preferences);
   return { tool, input: parsed.data, isSend: true, recipient };
 }
@@ -93,6 +99,7 @@ export async function prepareInput(
   request: string,
   deps: AgentDeps,
   signal: AbortSignal,
+  maxResults?: number,
 ) {
   const owner = deps.preferences;
   let recipient: string | undefined;
@@ -128,9 +135,7 @@ export async function prepareInput(
       throw new AgentError("INVALID_INPUT", "Supply only body.content with type text, text and format plain.");
     input = parsed.data;
     recipient = owner.ownerPhone?.trim() || owner.ownerEmail?.trim();
-    if (!(deps.monid instanceof MonidClient))
-      throw new AgentError("OWNER_IMESSAGE_SETUP", "Connect Monid for iMessage setup.");
-    const state = await ensureOwnerImessage({ client: deps.monid, kv: deps.kv, ownerHandle: recipient, signal });
+    const state = await readOwnerImessage(deps.kv, recipient);
     if (state.state !== "ready")
       throw new AgentError(
         "OWNER_IMESSAGE_SETUP",
@@ -148,7 +153,7 @@ export async function prepareInput(
       checked = input;
     }
   }
-  validate(tool, checked);
+  validate(tool, checked, maxResults);
   const isSend = assertSendPolicy(tool, input, owner) || action;
   if (isSend && !permitWrite) throw new AgentError("BLOCKED", "This request did not ask for an action.");
   return { tool, input, isSend, recipient };

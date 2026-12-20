@@ -117,3 +117,19 @@ tile = Tile("List", ${tile})`;
   expect(history[0].content).toContain(rows[0]);
   expect(history[0].content).not.toContain("reportedCostMicros");
 });
+
+it("projects a temperature column into numeric chart points without adding units", async () => {
+  const tool = weather.provider + weather.endpoint;
+  const text = `root = List("Weather", @Each(q.rows, "r", Item(r.date, r.weather)), [Pin()], tile)
+q = Query("${tool}", ${JSON.stringify(forecast.input)}, {})
+tile = Tile("Charts", [Entry("High", q.rows.temp_max)])`;
+  const screen = await evaluate(text, {
+    tools: [tool],
+    mode: "preview",
+    queryRunner: async () => ({ data: forecast.output, fetchedAt: 1, fromCache: false }),
+  });
+  expect(toWidgetSpec(screen)).toMatchObject({
+    kind: "Charts",
+    items: [{ title: "High", points: forecast.output.rows.map((row) => row.temp_max) }],
+  });
+});
