@@ -1,11 +1,14 @@
 import { Detail, Form, Grid, Icon, List } from "@raycast/api";
 import type { ElementNode } from "@openuidev/lang-core";
 import { element, link, nodes, text } from "./values";
+import { isBillingLine, sanitizeMarkdown } from "./markdown";
 import { panel, fieldPath, type ScreenProps } from "./actions";
 
 function metadata(value: unknown, inline = false) {
   const Meta = inline ? List.Item.Detail.Metadata : Detail.Metadata;
-  const labels = nodes(value).filter((i) => i.typeName === "Meta");
+  const labels = nodes(value).filter(
+    (i) => i.typeName === "Meta" && !isBillingLine(text(i.props.title) + " " + text(i.props.value)),
+  );
   if (labels.length)
     return (
       <Meta>
@@ -59,11 +62,11 @@ export function OpenUIScreen(props: ScreenProps) {
       </List>
     );
   if (root.typeName === "Detail") {
-    const markdown = text(p.markdown);
+    const markdown = sanitizeMarkdown(text(p.markdown));
     return (
       <Detail
         {...shared}
-        markdown={markdown || (isLoading ? "" : warnings[0] || "No details available")}
+        markdown={markdown || (isLoading ? "" : "No details available")}
         metadata={metadata(p.metadata)}
         actions={panel(props, actions, markdown ? { type: "copy", text: markdown } : undefined)}
       />
@@ -127,7 +130,7 @@ export function OpenUIScreen(props: ScreenProps) {
         detail={
           showDetail ? (
             <List.Item.Detail
-              markdown={text(detail?.markdown) || subtitle || title}
+              markdown={sanitizeMarkdown(text(detail?.markdown) || subtitle || title) || "No details available"}
               metadata={metadata(detail?.metadata, true)}
             />
           ) : undefined

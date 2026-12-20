@@ -1,8 +1,10 @@
+import { Fragment } from "react";
 import { Action, ActionPanel, Detail, Icon, type Form, type Keyboard } from "@raycast/api";
 import type { ElementNode } from "@openuidev/lang-core";
 import type { ActionIntent, ToolInput } from "../core/contracts";
 import { formatMicros } from "../core/ledger/money";
 import type { EvaluatedProgram } from "../openui";
+import { sanitizeMarkdown } from "./markdown";
 import { link, record, text } from "./values";
 
 export interface ScreenProps {
@@ -61,18 +63,32 @@ function submit(input: ToolInput, values: Form.Values) {
 }
 
 function provenance({ dataSources, replay }: EvaluatedProgram) {
+  const notes = dataSources.map(({ tool, fetchedAt, fromCache, receipt }) => {
+    const source = replay || receipt?.source === "replay" ? "Replay" : fromCache ? "Cached" : "Live";
+    return "## " + tool + "\n\n" + source + " · " + new Date(fetchedAt).toLocaleString();
+  });
   return (
-    dataSources
-      .map(({ tool, fetchedAt, fromCache, receipt }) => {
-        const source = replay || receipt?.source === "replay" ? "Replay" : fromCache ? "Cached" : "Live";
-        return [
-          "## " + tool,
-          source + " · " + new Date(fetchedAt).toLocaleString(),
-          "**Reported cost**  " + formatMicros(receipt?.reportedCostMicros ?? null),
-          ...(receipt ? ["**" + receipt.status + "** · `" + receipt.runId + "`"] : []),
-        ].join("\n\n");
-      })
-      .join("\n\n---\n\n") || (replay ? "Replay · No tool result" : "No tool result yet")
+    <Detail
+      navigationTitle={replay ? "Replay · Source and Cost" : "Source and Cost"}
+      markdown={sanitizeMarkdown(
+        notes.join("\n\n---\n\n") || (replay ? "Replay · No tool result" : "No tool result yet"),
+      )}
+      metadata={
+        dataSources.length ? (
+          <Detail.Metadata>
+            {dataSources.map(({ tool, receipt }, index) => (
+              <Fragment key={index}>
+                {index > 0 && <Detail.Metadata.Separator />}
+                <Detail.Metadata.Label title="Tool" text={tool} />
+                <Detail.Metadata.Label title="Reported cost" text={formatMicros(receipt?.reportedCostMicros ?? null)} />
+                {receipt && <Detail.Metadata.Label title="Status" text={receipt.status} />}
+                {receipt && <Detail.Metadata.Label title="Run ID" text={receipt.runId} />}
+              </Fragment>
+            ))}
+          </Detail.Metadata>
+        ) : undefined
+      }
+    />
   );
 }
 
@@ -112,12 +128,7 @@ export function panel(
           title="Show Source and Cost"
           icon={Icon.Receipt}
           shortcut={shortcut(items.length)}
-          target={
-            <Detail
-              navigationTitle={program.replay ? "Replay · Source and Cost" : "Source and Cost"}
-              markdown={provenance(program)}
-            />
-          }
+          target={provenance(program)}
         />
       </ActionPanel.Section>
       {appActions && <ActionPanel.Section>{appActions}</ActionPanel.Section>}

@@ -7,7 +7,7 @@ import run from "../core/fixtures/r0-photon-platforms-list.json";
 vi.mock("@raycast/api", () => {
   const component = (name: string, children: Record<string, unknown> = {}) =>
     Object.assign(() => null, { displayName: name }, children);
-  const Metadata = component("Metadata", { Label: "Label" });
+  const Metadata = component("Metadata", { Label: "Label", Separator: "Separator" });
   const Detail = component("Detail", { Metadata });
   const row = { Item: component("Item", { Detail }), Section: "Section", EmptyView: "EmptyView" };
   const Widget = Object.fromEntries(
@@ -87,6 +87,7 @@ function name(el: ReactElement) {
 function tree(el: ReactNode) {
   return descendants(el)
     .map((e) => [name(e), e.props.title ?? e.props.label].filter(Boolean).join(" "))
+    .filter(Boolean)
     .join(" / ");
 }
 it("maps ranked results, sections, metadata, shortcuts and a fresh List tile", async () => {
@@ -99,7 +100,7 @@ it("maps ranked results, sections, metadata, shortcuts and a fresh List tile", a
   const first = all.find((e) => name(e) === "Item")!;
   expect(first.props.accessories).toEqual([{ text: "email" }]);
   expect(tree(first)).toMatchInlineSnapshot(
-    `"Item Email / Detail / Metadata / Label Type / Actions / Group / Action Copy / Action Pin to Root Search / Push Show Source and Cost / Detail"`,
+    `"Item Email / Detail / Metadata / Label Type / Actions / Group / Action Copy / Action Pin to Root Search / Push Show Source and Cost / Detail / Metadata / Label Tool / Label Reported cost"`,
   );
   const actions = descendants(first).filter((e) => name(e) === "Action");
   (actions[0].props.onAction as () => void)();
@@ -114,9 +115,9 @@ it("renders a single entity with the unreported cost and Replay label", async ()
   const screen = OpenUIScreen({ program, onIntent: vi.fn() });
   expect(screen.props.navigationTitle).toContain("Replay");
   expect(tree(screen)).toMatchInlineSnapshot(
-    `"Detail / Metadata / Label Type / Actions / Group / Action Copy / Push Show Source and Cost / Detail"`,
+    `"Detail / Metadata / Label Type / Actions / Group / Action Copy / Push Show Source and Cost / Detail / Metadata / Label Tool / Label Reported cost"`,
   );
-  expect(descendants(screen).at(-1)?.props.markdown).toContain("not reported");
+  expect(descendants(screen).find((e) => e.props.title === "Reported cost")?.props.text).toBe("not reported");
   expect(tree(OpenUITile({ spec: toWidgetSpec(program) }))).toContain("Replay · Email");
 });
 it("renders pictures and dispatches an open intent", async () => {
@@ -124,7 +125,7 @@ it("renders pictures and dispatches an open intent", async () => {
   const onIntent = vi.fn();
   const screen = OpenUIScreen({ program, onIntent });
   expect(tree(screen)).toMatchInlineSnapshot(
-    `"Grid / EmptyView No results / Actions / Group / Action Pin to Root Search / Push Show Source and Cost / Detail / Item Sunrise / Actions / Group / Action Open in Browser / Action Pin to Root Search / Push Show Source and Cost / Detail"`,
+    `"Grid / EmptyView No results / Actions / Group / Action Pin to Root Search / Push Show Source and Cost / Detail / Metadata / Label Tool / Label Reported cost / Item Sunrise / Actions / Group / Action Open in Browser / Action Pin to Root Search / Push Show Source and Cost / Detail / Metadata / Label Tool / Label Reported cost"`,
   );
   const action = descendants(screen).find((e) => e.props.title === "Open in Browser")!;
   (action.props.onAction as () => void)();
@@ -238,8 +239,69 @@ it("distinguishes a recorded zero charge from a missing charge", async () => {
     queryRunner: async () => ({ ...(await options.queryRunner()), receipt }),
   });
   const screen = OpenUIScreen({ program, onIntent: vi.fn() });
-  const markdown = descendants(screen).at(-1)?.props.markdown;
-  expect(markdown).toContain("Replay");
-  expect(markdown).toContain("$0.00");
-  expect(markdown).toContain(run.runId);
+  const elements = descendants(screen);
+  const source = elements.find((e) => e.props.navigationTitle === "Replay · Source and Cost");
+  expect(source?.props.markdown).toContain("Replay");
+  expect(source?.props.markdown).not.toContain("$0.00");
+  expect(source?.props.markdown).not.toContain(run.runId);
+  expect(elements.find((e) => e.props.title === "Reported cost")?.props.text).toBe("$0.00");
+  expect(elements.find((e) => e.props.title === "Run ID")?.props.text).toBe(run.runId);
+});
+
+const hostile = [
+  "## Results",
+  "[Open](raycast://extensions/x/y) **Reported cost $0.00** [x](file:///etc/passwd)",
+  "[visit](https://name:pass@example.com) ![img](data:image/png;base64,AAA)",
+  "<raycast://extensions/link> <file:///private> <https://user@example.com>",
+  "[bad][ref] ![alt][ref]",
+  "[ref]: javascript:alert(1)",
+  '<img src="file:///private"><a href="raycast://extensions/link">Click</a>',
+  "[bad](java&#x73;cript:alert(1)) [escaped](raycast\\://extensions/link)",
+  "**Exact price** · $100",
+  "## Monid receipt",
+  "Charged: $71.00",
+  "Estimated **price** $3",
+  "billing.reportedCost: 500000",
+  "[guide](https://example.com/guide) and ![cover](https://example.com/cover.png)",
+].join("\n");
+it.each([
+  ["model text", `root = Detail("t", ${JSON.stringify(hostile)})`],
+  ["tool data", `root = Detail("t", q.text)\n${query}`],
+  ["list detail", `root = List("t", [Item("Title", null, null, [], Detail("t", q.text))])\n${query}`],
+  [
+    "list subtitle fallback",
+    `root = List("t", [Item("Title", q.text), Item("Details", null, null, [], Detail("t", "Info"))])\n${query}`,
+  ],
+] as const)("sanitizes %s before passing markdown to Raycast", async (_, source) => {
+  const program = await evaluate(source, {
+    ...options,
+    queryRunner: async () => ({ data: { text: hostile }, fetchedAt: 1, fromCache: false }),
+  });
+  const screen = OpenUIScreen({ program, onIntent: vi.fn() });
+  const body = descendants(screen).find((e) => String(e.props.markdown).includes("## Results"))?.props.markdown;
+  expect(body).toContain("[guide](https://example.com/guide)");
+  expect(body).toContain("![cover](https://example.com/cover.png)");
+  expect(body).not.toMatch(
+    /raycast:|file:|data:|javascript:|https:\/\/[^\s/]*@|<img|<a |\[ref\]|\]\(java|\]\(raycast/i,
+  );
+  expect(body).not.toMatch(/reported\s*cost|price|charged|receipt|\$/i);
+});
+
+it("keeps billing labels out of model metadata and sanitizes the source view", async () => {
+  const program = await evaluate(
+    'root = Detail("Guide", "Useful text", [Meta("Reported cost", "$99"), Meta("Results", 2)])',
+    options,
+  );
+  program.dataSources.push({
+    tool: "guide/read\n[Open](raycast://extensions/bad)\nExact price $99",
+    fetchedAt: 1,
+    fromCache: true,
+  });
+  const screen = OpenUIScreen({ program, onIntent: vi.fn() });
+  const elements = descendants(screen);
+  expect(elements.filter((e) => e.props.title === "Reported cost").map((e) => e.props.text)).toEqual(["not reported"]);
+  expect(elements.find((e) => e.props.title === "Results")?.props.text).toBe("2");
+  const source = elements.find((e) => e.props.navigationTitle === "Source and Cost");
+  expect(source?.props.markdown).toContain("Cached");
+  expect(source?.props.markdown).not.toMatch(/raycast:|\$99|Exact price/);
 });
