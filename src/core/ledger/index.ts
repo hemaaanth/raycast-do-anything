@@ -29,6 +29,15 @@ function sum(receipts: Receipt[]) {
   return receipts.reduce((amount, row) => (row.source === "live" ? amount + (row.reportedCostMicros ?? 0) : amount), 0);
 }
 
+/** A run that would push today's spend past the daily limit. Nothing was run or charged. */
+export class DailyLimitError extends Error {
+  readonly code = "DAILY_LIMIT";
+  constructor() {
+    super("This run would exceed the daily spending limit.");
+    this.name = "DailyLimitError";
+  }
+}
+
 export class Ledger {
   private syncing?: Promise<void>;
   constructor(
@@ -82,6 +91,18 @@ export class Ledger {
     const ids = new Set(receipts.filter((item) => item.source === "live").map((item) => item.runId));
     for (const { pending } of holds) if (pending && !ids.has(pending.runId)) receipts.push(pending);
     return receipts.sort((a, b) => b.finishedAt - a.finishedAt);
+  }
+  /**
+   * Today's spend as SpendGuard.check counts it: reported live charges, the cap of runs Monid has not
+   * reported, and open holds. Screens use it to warn before Confirm; the guard still decides.
+   */
+  async committedToday(now = Date.now()) {
+    let total = 0;
+    for (const row of await rows<Receipt>(this.kv, prefix))
+      if (row.source === "live" && day(row.startedAt) === day(now))
+        total += row.reportedCostMicros ?? row.maxCostMicros;
+    for (const row of await rows<Hold>(this.kv, hold)) if (day(row.startedAt) === day(now)) total += row.maxCostMicros;
+    return total;
   }
   /** Totals include only reported live charges. Day boundaries use UTC run start times. */
   async totalToday(now = Date.now()) {
@@ -160,7 +181,7 @@ export class SpendGuard {
         (total + maxCostMicros > this.dailyCapMicros ||
           (pinDailyCapMicros !== undefined && pinTotal + maxCostMicros > pinDailyCapMicros))
       )
-        throw new Error("This run would exceed the daily spending limit.");
+        throw new DailyLimitError();
       const reservation = existing ?? { ...request, startedAt: now };
       if (!existing) await this.kv.set(hold + id, reservation);
       return reservation;

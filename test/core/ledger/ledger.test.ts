@@ -69,3 +69,16 @@ it("does not invent or round costs", () => {
   expect(parseUsd("")).toBe(0);
   for (const value of ["-1", "1.0000001", "NaN", "1e9"]) expect(() => parseUsd(value)).toThrow();
 });
+it("committedToday is the number the guard checks, and the guard throws a typed DailyLimitError", async () => {
+  const kv = new MemoryKV();
+  const guard = new SpendGuard(kv, 1000);
+  await new Ledger(kv).append({ ...receipt, runId: "unreported", reportedCostMicros: null, maxCostMicros: 300 });
+  await new Ledger(kv).append({ ...receipt, runId: "reported", reportedCostMicros: 200 });
+  await guard.check({ ...reserve, id: "open", maxCostMicros: 100 });
+  const committed = await new Ledger(kv).committedToday();
+  expect(committed).toBe(600);
+  await expect(guard.check({ ...reserve, id: "over", maxCostMicros: 1000 - committed + 1 })).rejects.toMatchObject({
+    code: "DAILY_LIMIT",
+  });
+  await expect(guard.check({ ...reserve, id: "fits", maxCostMicros: 1000 - committed })).resolves.toBeTruthy();
+});
