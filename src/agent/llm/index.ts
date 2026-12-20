@@ -5,6 +5,7 @@ import { replay } from "./replay";
 import { NoLLMError } from "./errors";
 export { NoLLMError, replay };
 
+/** @throws NoLLMError (NO_LLM) synchronously when the requested provider is unavailable. */
 export function pickProvider(p: AgentPreferences, canAccessAI: boolean): LLM {
   const provider = p.llmProvider || "auto";
   const accepts = (name: string) => provider === "auto" || provider === name;

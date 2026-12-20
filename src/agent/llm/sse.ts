@@ -1,3 +1,4 @@
+import { ProviderError } from "./errors";
 import { Readable } from "node:stream";
 import { createInterface } from "node:readline";
 
@@ -8,7 +9,13 @@ export async function* streamText(url: string, headers: Record<string, string>, 
     body: JSON.stringify({ ...body, stream: true }),
     signal,
     redirect: "error",
+  }).catch(() => {
+    signal.throwIfAborted();
+    throw new ProviderError("PROVIDER_DOWN");
   });
+  if (response.status === 401 || response.status === 403) throw new ProviderError("AUTH");
+  if (response.status === 429) throw new ProviderError("RATE_LIMITED");
+  if (response.status >= 500) throw new ProviderError("PROVIDER_DOWN");
   if (!response.ok || !response.body)
     throw new Error(`AI request failed (HTTP ${response.status}). Check your provider, key and model.`);
   const input = Readable.from(response.body);
@@ -23,14 +30,17 @@ export async function* streamText(url: string, headers: Record<string, string>, 
       data = [];
       if (payload === "[DONE]") return;
       const event = JSON.parse(payload);
-      if (event.error || event.type === "error") throw new Error("The AI provider stopped the response.");
+      if (event.error || event.type === "error") throw new ProviderError("PROVIDER_DOWN");
       if (event.type === "message_stop") return;
       const text = event.delta?.type === "text_delta" ? event.delta.text : event.choices?.[0]?.delta?.content;
       if (typeof text === "string" && text) yield text;
     }
-    throw new Error("The AI response ended early. Try again.");
+  } catch {
+    signal.throwIfAborted();
+    throw new ProviderError("PROVIDER_DOWN");
   } finally {
     lines.close();
     input.destroy();
   }
+  throw new ProviderError("PROVIDER_DOWN");
 }

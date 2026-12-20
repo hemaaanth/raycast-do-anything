@@ -70,7 +70,9 @@ it("uses compatible chat completions and the selected model", async () => {
 });
 it("never treats an interrupted response as a complete action", async () => {
   stubStream('data: {"choices":[{"delta":{"content":"abc"}}]}\n\n');
-  await expect(collect(pickProvider({ openaiApiKey: "test" }, false).stream(request))).rejects.toThrow("ended early");
+  await expect(collect(pickProvider({ openaiApiKey: "test" }, false).stream(request))).rejects.toMatchObject({
+    code: "PROVIDER_DOWN",
+  });
 });
 it("never silently chooses a recording or a different explicit provider", () => {
   for (const preferences of [
@@ -85,3 +87,27 @@ async function collect(stream: AsyncIterable<string>) {
   for await (const chunk of stream) chunks.push(chunk);
   return chunks;
 }
+
+it.each([
+  [401, "AUTH"],
+  [403, "AUTH"],
+  [429, "RATE_LIMITED"],
+  [500, "PROVIDER_DOWN"],
+  [529, "PROVIDER_DOWN"],
+] as const)("classifies provider HTTP %s", async (status, code) => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status }));
+  await expect(collect(pickProvider({ anthropicApiKey: "test" }, false).stream(request))).rejects.toMatchObject({
+    code,
+  });
+});
+it("reports an overloaded provider mid-stream", async () => {
+  stubStream('data: {"type":"error","error":{"type":"overloaded_error"}}\n\n');
+  await expect(collect(pickProvider({ anthropicApiKey: "test" }, false).stream(request))).rejects.toMatchObject({
+    code: "PROVIDER_DOWN",
+    message: "The AI provider has a problem. Try again.",
+  });
+});
+it("exposes the synchronous provider setup error from the public API", async () => {
+  const api = await import("../../src/agent");
+  expect(() => api.pickProvider({}, false)).toThrow(api.NoLLMError);
+});
