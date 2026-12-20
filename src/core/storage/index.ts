@@ -20,25 +20,73 @@ export class MemoryKV implements KV {
   }
 }
 
-/** A widget and a command can run in separate processes. Never steal a slow writer's lock. */
-export async function withLock<T>(dir: string, operation: () => Promise<T>) {
-  const lock = join(dir, "spend.lock");
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const until = Date.now() + 2000;
-  while (true) {
-    try {
-      await mkdir(lock);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (Date.now() >= until) throw new Error("The spending ledger is busy. Try again shortly.");
-      await sleep(25);
+const lockLifetimeMs = 10000;
+function dead(pid: number) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return true;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
+async function clearAbandonedLock(lock: string) {
+  try {
+    const [marker] = await readdir(lock);
+    if (!marker) return; // An empty directory can already be replaced by rename.
+    const path = join(lock, marker);
+    const { pid, timestamp } = JSON.parse(await readFile(path, "utf8"));
+    if (dead(pid) || Date.now() - timestamp > lockLifetimeMs) {
+      // Only unlink the generation we observed. A new owner has a different filename.
+      await rm(path, { force: true });
     }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+/** Only local state changes belong here. Never hold the lock across a network call. */
+export async function withLock<T>(dir: string, operation: () => Promise<T>) {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const lock = join(dir, "spend.lock");
+  const token = randomUUID();
+  const candidate = join(dir, ".spend-" + token);
+  const marker = token + ".json";
+  await mkdir(candidate, { mode: 0o700 });
+  const until = Date.now() + 2000;
+  try {
+    await writeFile(join(candidate, marker), JSON.stringify({ pid: process.pid, timestamp: Date.now() }));
+    while (true) {
+      try {
+        // POSIX rename replaces an empty directory atomically, never a populated lock.
+        await rename(candidate, lock);
+        break;
+      } catch (error) {
+        if (!["EEXIST", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+        if (Date.now() >= until) throw new Error("The spending ledger is busy. Try again shortly.");
+        await clearAbandonedLock(lock);
+        await sleep(25);
+      }
+    }
+  } catch (error) {
+    await rm(candidate, { recursive: true, force: true });
+    throw error;
   }
   try {
     return await operation();
   } finally {
+    await releaseLock(lock, marker);
+  }
+}
+
+async function releaseLock(lock: string, marker: string) {
+  await rm(join(lock, marker), { force: true });
+  try {
     await rmdir(lock);
+  } catch (error) {
+    // The next writer can acquire immediately after we remove our marker.
+    if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
   }
 }
 
