@@ -22,3 +22,8 @@ The lost-response tests simulate paged run history using the recorded AgentMail
 run as a template. The `items` and `cursor` fields come from `listRuns` and
 `formatRunsList` in `@monid-ai/cli@0.2.0`. The Monid [list runs documentation](https://monid.ai/docs/api-reference/runs/list-runs.md)
 describes newest-first ordering and exact tag filtering. No live history was fetched.
+
+`tagged-runs.json` models the fields the coordinator verified on 2026-12-20
+with `GET /v1/runs?tag=raycast-do-anything&limit=2`. It uses a fixture ID,
+timestamps from the free list run and the confirmed inbox price and charge.
+Summaries have no idempotency key or output. Fetch the run by ID for output.

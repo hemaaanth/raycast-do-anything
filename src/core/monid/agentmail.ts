@@ -64,46 +64,61 @@ const visibilityWindowMs = 120_000;
 const purchaseIdentity = { provider, endpoint: "/create-inboxes" };
 const newInbox = z.object({ email: z.email() });
 const bindingKey = "monid:agentmail:owner:v1";
-const bindingSchema = z.object({ ownerEmail: z.email(), inboxId: z.email() });
+const bindingSchema = z.object({ ownerEmail: z.email(), inboxId: z.email(), createdRunId: z.string().optional() });
 const listSchema = z.object({
   count: z.number().int().nonnegative(),
   inboxes: z.array(z.object({ inboxId: z.string(), state: z.string().optional() })),
 });
 
-async function saveInbox(kv: KV, ownerEmail: string, inboxId: string): Promise<OwnerInboxResult["state"]> {
-  await kv.set(bindingKey, { ownerEmail, inboxId });
+async function saveInbox(
+  kv: KV,
+  ownerEmail: string,
+  inboxId: string,
+  createdRunId?: string,
+): Promise<OwnerInboxResult["state"]> {
+  await kv.set(bindingKey, { ownerEmail, inboxId, createdRunId });
   return { status: "ready", inboxId };
 }
 
 async function recoverPurchase(
   { client, kv, signal }: OwnerEmailOptions,
   owner: string,
-  purchase: Awaited<ReturnType<SpendGuard["check"]>>,
+  purchase: Awaited<ReturnType<SpendGuard["check"]>> | Receipt,
 ): Promise<OwnerEmailState | undefined> {
   const guard = new SpendGuard(kv, 0);
-  const runId = await client.findRun(purchaseIdentity, purchase.id, purchase.startedAt, { signal });
+  const settled = "runId" in purchase;
+  const runId = settled
+    ? purchase.runId
+    : (purchase.pending?.runId ?? (await client.findRun(purchaseIdentity, purchase.startedAt, { signal })));
   if (!runId) {
+    if (settled) throw new MonidError("INVALID_RESPONSE");
     if (Date.now() - purchase.startedAt < visibilityWindowMs) return { status: "pending_inbox" };
     await guard.releaseUntracked(purchase);
     return;
   }
   let run;
+  let successful = true;
   try {
     run = await client.getRun(runId, { signal, identity: purchaseIdentity });
   } catch (error) {
     if (!(error instanceof MonidError) || !error.run) throw error;
-    await guard.settle(purchase, receiptFor(error.run, purchase.maxCostMicros, purchase.startedAt));
-    return;
+    successful = false;
+    run = error.run;
   }
   const receipt = receiptFor(run, purchase.maxCostMicros, purchase.startedAt);
   if (isPending(run)) {
-    await guard.recordPending(purchase, receipt);
+    if (!settled) await guard.recordPending(purchase, receipt);
     return { status: "pending_inbox" };
   }
-  await guard.settle(purchase, receipt);
+  if (!settled) await guard.settle(purchase, receipt);
+  if (run.status !== "COMPLETED") return;
   const created = newInbox.safeParse(run.output);
-  if (!created.success) throw new Error("Monid completed inbox creation. Check Monid Receipts before retrying.");
-  return saveInbox(kv, owner, created.data.email);
+  if (successful && created.success) return saveInbox(kv, owner, created.data.email, run.runId);
+  // Missing output can lag completion too. Keep the original observation time
+  // across launches when the provider omits its completion timestamp.
+  const reported = Date.parse(run.completedAt ?? "");
+  const completedAt = Number.isFinite(reported) ? reported : settled ? purchase.finishedAt : receipt.finishedAt;
+  if (Date.now() - completedAt < visibilityWindowMs) return { status: "pending_inbox" };
 }
 
 export const ensureOwnerEmail: AgentMailApi["ensureOwnerEmail"] = async ({ client, kv, ownerEmail, signal }) => {
@@ -112,13 +127,12 @@ export const ensureOwnerEmail: AgentMailApi["ensureOwnerEmail"] = async ({ clien
     await kv.remove(bindingKey);
     return { status: "needs_owner_email" };
   }
-  const ledger = new Ledger(kv, client);
+  const ledger = new Ledger(kv);
   const purchase = ownerInboxQuery().tool;
-  let outstanding = await ledger.reservation(purchase);
+  const outstanding = await ledger.reservation(purchase);
   if (outstanding?.pending) {
-    await ledger.reconcile(signal);
-    outstanding = await ledger.reservation(purchase);
-    if (outstanding?.pending) return { status: "pending_inbox" };
+    const recovered = await recoverPurchase({ client, kv, signal }, owner, outstanding);
+    if (recovered) return recovered;
   }
   const endpoint = "/list-inboxes";
   const list = await client.inspect(provider, endpoint, { signal });
@@ -152,16 +166,32 @@ export const ensureOwnerEmail: AgentMailApi["ensureOwnerEmail"] = async ({ clien
   );
   const selected = usable.find((item) => item.inboxId === saved.data?.inboxId) ?? usable[0];
   if (selected) {
-    const state = await saveInbox(kv, owner, selected.inboxId);
+    const state = await saveInbox(
+      kv,
+      owner,
+      selected.inboxId,
+      saved.data?.inboxId === selected.inboxId ? saved.data.createdRunId : undefined,
+    );
     if (outstanding) await guard.releaseUntracked(outstanding);
     return state;
   }
   await kv.remove(bindingKey);
   // An unavailable inbox is not permission to purchase another one.
   if (parsed.data.count) throw new Error("An AgentMail inbox already exists but is unavailable.");
-  if (outstanding) {
-    const recovered = await recoverPurchase({ client, kv, signal }, owner, outstanding);
-    if (recovered) return recovered;
+  if (!outstanding?.pending) {
+    // Receipts and widget refreshes can settle a purchase before setup runs.
+    const previous = outstanding ?? (await ledger.latestCompleted(purchase));
+    if (previous) {
+      if (
+        "runId" in previous &&
+        saved.data?.createdRunId === previous.runId &&
+        saved.data.ownerEmail === owner &&
+        Date.now() - previous.finishedAt < visibilityWindowMs
+      )
+        return saveInbox(kv, owner, saved.data.inboxId, previous.runId);
+      const recovered = await recoverPurchase({ client, kv, signal }, owner, previous);
+      if (recovered) return recovered;
+    }
   }
   if (await ledger.hasReservation(purchase)) return { status: "pending_inbox" };
   const create = await client.inspect(provider, "/create-inboxes", { signal });
@@ -173,6 +203,7 @@ async function createInbox(options: OwnerInboxOptions): Promise<OwnerInboxResult
   const { client, kv, ownerEmail, signal, dailyCapMicros, confirmation } = options;
   const query = ownerInboxQuery();
   const { maxCostMicros, idempotencyKey } = confirmation;
+  const checked = await new Ledger(kv).latestCompleted(query.tool);
   const state = await ensureOwnerEmail({ client, kv, ownerEmail, signal });
   if (state.status === "pending_inbox") throw new InboxPendingError();
   if (state.status === "needs_owner_email") throw new Error("Set your owner email first.");
@@ -188,7 +219,7 @@ async function createInbox(options: OwnerInboxOptions): Promise<OwnerInboxResult
       fingerprint: query.tool,
     },
     undefined,
-    () => new InboxPendingError(),
+    { checkedRunId: checked?.runId, conflict: () => new InboxPendingError() },
   );
   const { run, receipt } = await runReserved(
     client,
@@ -198,8 +229,8 @@ async function createInbox(options: OwnerInboxOptions): Promise<OwnerInboxResult
     { signal },
   );
   const result = newInbox.safeParse(run.output);
-  if (!result.success) throw new Error("Could not verify the new inbox. Check Monid Receipts before retrying.");
-  return { state: await saveInbox(kv, ownerEmail.trim().toLowerCase(), result.data.email), receipt };
+  if (!result.success) throw new InboxPendingError();
+  return { state: await saveInbox(kv, ownerEmail.trim().toLowerCase(), result.data.email, run.runId), receipt };
 }
 
 // Share a double submit in-process. The same key also deduplicates retries at Monid.

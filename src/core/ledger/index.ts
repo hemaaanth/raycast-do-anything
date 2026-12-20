@@ -26,6 +26,12 @@ async function rows<T>(kv: KV, keyPrefix: string) {
   const values = await Promise.all(keys.map((key) => kv.get<T>(key)));
   return values.filter((row): row is Awaited<T> => row !== undefined);
 }
+function latestCompleted(receipts: Receipt[], tool: string) {
+  return receipts
+    .filter((row) => row.source === "live" && row.status === "COMPLETED" && row.provider + row.endpoint === tool)
+    .sort((a, b) => b.startedAt - a.startedAt || b.finishedAt - a.finishedAt)
+    .at(0);
+}
 function sum(receipts: Receipt[]) {
   return receipts.reduce((amount, row) => (row.source === "live" ? amount + (row.reportedCostMicros ?? 0) : amount), 0);
 }
@@ -69,6 +75,9 @@ export class Ledger {
     };
     for (let index = 0; index < open.length && !combined.aborted; index += 4)
       await Promise.all(open.slice(index, index + 4).map(update));
+  }
+  async latestCompleted(tool: string) {
+    return latestCompleted(await rows<Receipt>(this.kv, prefix), tool);
   }
   async reservation(fingerprint: string) {
     return (await rows<Hold>(this.kv, hold)).find((row) => row.fingerprint === fingerprint);
@@ -140,7 +149,11 @@ export class SpendGuard {
     assertMicros(dailyCapMicros);
   }
   /** Check and reserve in the same critical section. Retries share their original hold. */
-  async check(request: Reservation, pinDailyCapMicros?: number, conflict?: () => Error) {
+  async check(
+    request: Reservation,
+    pinDailyCapMicros?: number,
+    purchase?: { checkedRunId?: string; conflict: () => Error },
+  ) {
     const { mode, maxCostMicros, pinId } = request;
     assertMicros(maxCostMicros);
     if (mode === "preview") throw new Error("Previews use saved results only.");
@@ -151,10 +164,10 @@ export class SpendGuard {
       const now = Date.now();
       const reservations = await rows<Hold>(this.kv, hold);
       // Check for an in-flight resource purchase under the same lock as the new reservation.
-      if (conflict && reservations.some((row) => row.fingerprint === request.fingerprint)) throw conflict();
+      if (purchase && reservations.some((row) => row.fingerprint === request.fingerprint)) throw purchase.conflict();
       // A fresh confirmation retries the same single-resource purchase after a lost response.
       const retryKey = retry + request.fingerprint;
-      const previousId = conflict ? await this.kv.get<string>(retryKey) : undefined;
+      const previousId = purchase ? await this.kv.get<string>(retryKey) : undefined;
       const id = previousId ?? request.id;
       const existing = reservations.find((row) => row.id === id);
       if (
@@ -168,6 +181,9 @@ export class SpendGuard {
         throw new Error("This approval has changed or expired. Confirm again.");
       if (existing?.pending) throw new Error("This run is pending. Check Monid Receipts.");
       const receipts = await rows<Receipt>(this.kv, prefix);
+      // A different worker may have finished a purchase during our free preflight.
+      if (purchase && latestCompleted(receipts, request.fingerprint)?.runId !== purchase.checkedRunId)
+        throw purchase.conflict();
       let total = 0,
         pinTotal = 0;
       for (const row of receipts) {

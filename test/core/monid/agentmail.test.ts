@@ -13,6 +13,7 @@ import list from "../fixtures/i-agentmail-list-inboxes.json";
 import create from "../fixtures/i-agentmail-create-inbox.json";
 import send from "../fixtures/i-agentmail-send.json";
 import finished from "../fixtures/r0-agentmail-list-inboxes.json";
+import tagged from "../fixtures/tagged-runs.json";
 import cards from "../fixtures/d2-email.json";
 
 const ownerEmail = "owner@example.com";
@@ -341,7 +342,12 @@ it("finds an unacknowledged running purchase on the next tagged page and never s
     cost: null,
   };
   listInboxes();
-  reply({ items: [{ ...finished, createdAt }], cursor: "next" }, { items: [run] }, run, run);
+  reply(
+    { items: [{ ...finished, createdAt }], cursor: "next" },
+    { items: [{ ...tagged.items[0], createdAt, runId: run.runId, status: run.status, completedAt: null }] },
+    run,
+    run,
+  );
   expect(await ensureOwnerEmail(options)).toEqual({ status: "pending_inbox" });
   await expect(createOwnerInbox(retry)).rejects.toMatchObject({ code: "INBOX_PENDING" });
   expect(
@@ -383,4 +389,98 @@ it("keeps the reservation when history cannot be verified after the window", asy
   } finally {
     clock.mockRestore();
   }
+});
+
+async function pendingCreation() {
+  const fixture = setup();
+  const { listInboxes, reply, fetch, options, calls } = fixture;
+  options.dailyCapMicros = 3_000_000;
+  const running = { runId: "c1", status: "RUNNING" };
+  listInboxes();
+  reply(create);
+  fetch.mockResolvedValueOnce(Response.json(running, { status: 202, headers: { "Retry-After": "60" } }));
+  await expect(createOwnerInbox(options)).rejects.toMatchObject({ code: "TIMEOUT", runId: "c1" });
+  reply(running);
+  expect(await ensureOwnerEmail(options)).toEqual({ status: "pending_inbox" });
+  const completed = {
+    ...tagged.items[0],
+    runId: running.runId,
+    completedAt: new Date().toISOString(),
+    output: { email: inboxId },
+  };
+  const retry = { ...options, confirmation: { ...approved, idempotencyKey: "second" } };
+  return { ...fixture, completed, retry, purchases: () => calls().filter((row) => row.endpoint === create.endpoint) };
+}
+
+it("binds a completed pending run during inbox list lag and prevents a second paid POST", async () => {
+  const { options, reply, listInboxes, completed, retry, purchases } = await pendingCreation();
+  reply(completed);
+  expect(await ensureOwnerEmail(options)).toEqual(ready);
+  listInboxes();
+  expect(await createOwnerInbox(retry)).toEqual({ state: ready });
+  expect(purchases()).toHaveLength(1);
+  expect(await new Ledger(options.kv).totalToday()).toBe(approved.maxCostMicros);
+});
+
+it("recovers the create output even if another screen reconciles the receipt first", async () => {
+  const { options, reply, listInboxes, completed, retry, purchases } = await pendingCreation();
+  reply(completed);
+  await new Ledger(options.kv, options.client).reconcile();
+  listInboxes();
+  reply(completed);
+  expect(await createOwnerInbox(retry)).toEqual({ state: ready });
+  expect(purchases()).toHaveLength(1);
+});
+
+it("requires both an empty list and an empty completed run after the visibility window", async () => {
+  const { options, reply, listInboxes, completed, retry, purchases } = await pendingCreation();
+  const empty = { ...completed, output: {} };
+  reply(empty);
+  expect(await ensureOwnerEmail(options)).toEqual({ status: "pending_inbox" });
+  listInboxes();
+  reply(empty);
+  await expect(createOwnerInbox(retry)).rejects.toMatchObject({ code: "INBOX_PENDING" });
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 121_000);
+  try {
+    listInboxes();
+    reply(empty, create);
+    expect(await ensureOwnerEmail(options)).toMatchObject({ status: "needs_inbox" });
+    listInboxes();
+    reply(completed);
+    expect(await createOwnerInbox(retry)).toEqual({ state: ready });
+    expect(purchases()).toHaveLength(1);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("does not repeat a synchronous purchase if the list is empty and the run still has the inbox", async () => {
+  const { options, reply, listInboxes, calls } = setup();
+  options.dailyCapMicros = 3_000_000;
+  const run = { ...tagged.items[0], output: { email: inboxId }, completedAt: new Date().toISOString() };
+  listInboxes();
+  reply(create, run);
+  expect((await createOwnerInbox(options)).state).toEqual(ready);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 121_000);
+  try {
+    listInboxes();
+    reply(run);
+    expect(await createOwnerInbox({ ...options, confirmation: { ...approved, idempotencyKey: "second" } })).toEqual({
+      state: ready,
+    });
+    expect(calls().filter((row) => row.endpoint === create.endpoint)).toHaveLength(1);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("excludes older tagged creates even one millisecond beyond the clock allowance", async () => {
+  const { options, reply, fetch } = setup();
+  const identity = { provider: create.provider, endpoint: create.endpoint };
+  const row = tagged.items[0];
+  const created = Date.parse(row.createdAt);
+  reply(tagged, tagged);
+  expect(await options.client.findRun(identity, created + 5001)).toBeUndefined();
+  expect(await options.client.findRun(identity, created + 5000)).toBe(row.runId);
+  expect(fetch).toHaveBeenCalledTimes(2);
 });

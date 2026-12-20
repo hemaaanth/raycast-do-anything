@@ -1,0 +1,28 @@
+{
+  "items": [
+    {
+      "runId": "fixture-create",
+      "provider": "agentmail",
+      "endpoint": "/create-inboxes",
+      "status": "COMPLETED",
+      "tag": "raycast-do-anything",
+      "createdAt": "2026-12-20T21:56:08.654Z",
+      "completedAt": "2026-12-20T21:56:09.525Z",
+      "cost": {
+        "value": 1,
+        "currency": "USD"
+      },
+      "price": {
+        "type": "PER_CALL",
+        "amount": {
+          "value": 1,
+          "currency": "USD"
+        }
+      },
+      "resultCount": 1,
+      "billedUnits": 1,
+      "startedAt": "2026-12-20T21:56:08.654Z"
+    }
+  ],
+  "cursor": "next"
+}

@@ -100,8 +100,7 @@ const runPage = z.object({
       provider: z.string(),
       endpoint: z.string(),
       createdAt: z.iso.datetime({ offset: true }),
-      tag: z.string().optional(),
-      idempotencyKey: z.string().optional(),
+      tag: z.string(),
     }),
   ),
   cursor: z.string().nullish(),
@@ -231,7 +230,7 @@ export class MonidClient {
     ).value;
   }
   /** Tagged runs are newest first. Never treat an incomplete search as an empty history. */
-  async findRun(identity: Identity, key: string, startedAt: number, options: Options = {}) {
+  async findRun(identity: Identity, startedAt: number, options: Options = {}) {
     const params = new URLSearchParams({ tag });
     const deadline = Date.now() + (options.timeoutMs ?? 5000);
     // Allow a small difference between the device and server clocks.
@@ -245,13 +244,8 @@ export class MonidClient {
         timeoutMs,
       });
       for (const row of page.items) {
-        if (row.provider !== identity.provider || row.endpoint !== identity.endpoint) continue;
-        if (
-          row.idempotencyKey
-            ? row.idempotencyKey === key
-            : (!row.tag || row.tag === tag) && Date.parse(row.createdAt) >= earliest
-        )
-          return row.runId;
+        if (row.tag !== tag || row.provider !== identity.provider || row.endpoint !== identity.endpoint) continue;
+        if (Date.parse(row.createdAt) >= earliest) return row.runId;
       }
       if (!page.cursor || page.items.some((row) => Date.parse(row.createdAt) < earliest)) return;
       if (seen.has(page.cursor)) throw new MonidError("INVALID_RESPONSE");
