@@ -34,12 +34,22 @@
       "name": "do-anything",
       "title": "Do Anything",
       "description": "Ask a question or use selected text with Monid tools",
+      "icon": "icon.png",
       "mode": "view"
+    },
+    {
+      "name": "ask-about-selection",
+      "title": "Ask About Selection",
+      "subtitle": "Do Anything",
+      "description": "Use the selected text as context for a request",
+      "icon": "icon.png",
+      "mode": "no-view"
     },
     {
       "name": "receipts",
       "title": "Monid Receipts",
       "description": "Review tool runs and reported charges",
+      "icon": "icon.png",
       "mode": "view"
     }
   ],
