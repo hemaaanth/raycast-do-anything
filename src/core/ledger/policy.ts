@@ -59,7 +59,7 @@ function checkFields(value: unknown, root: unknown, owner: Owner) {
 }
 
 /** Returns true for an action requiring interactive approval. Refuse ambiguous destinations. */
-export function assertSendPolicy(tool: ToolDescriptor, input: ToolInput, owner: Owner, approvedSpace?: string) {
+export function assertSendPolicy(tool: ToolDescriptor, input: ToolInput, owner: Owner) {
   const body = input.body && typeof input.body === "object" ? (input.body as ToolInput) : input;
   const action =
     isAction(tool) ||
@@ -68,9 +68,8 @@ export function assertSendPolicy(tool: ToolDescriptor, input: ToolInput, owner: 
   if (!action) return false;
   checkFields(input, body, owner);
   if (tool.provider === "photon" && tool.endpoint === "/messages/send") {
-    if (!approvedSpace || body.spaceId !== approvedSpace || "telegram" in body)
-      throw new Error("This conversation has no verified owner assignment.");
-    return true;
+    if (!body.content) throw new Error("Provide iMessage content.");
+    return true; // Routing is supplied only by ownerMessageInput.
   }
   if ("spaceId" in body) throw new Error("This conversation has no verified owner assignment.");
   if (/^\/(?:create-inboxes|provision-numbers)$/.test(tool.endpoint)) return true;

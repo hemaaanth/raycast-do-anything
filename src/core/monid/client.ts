@@ -97,7 +97,7 @@ export type RunRequest = {
   idempotencyKey: string;
 };
 const pending = (run: MonidRun) => ["READY", "RUNNING", "STOPPING"].includes(run.status);
-function readRun(data: unknown, status: number): MonidRun {
+function readRun(data: unknown, status: number, retryAfterMs?: number): MonidRun {
   const run = runSchema.parse(data);
   if (run.status === "BLOCKED") throw new MonidError("BLOCKED", run);
   if (run.status === "TIMED_OUT") throw new MonidError("TIMEOUT", run);
@@ -109,7 +109,7 @@ function readRun(data: unknown, status: number): MonidRun {
     (httpStatus != null && (httpStatus < 200 || httpStatus >= 300)) ||
     error != null
   )
-    throw new MonidError("UPSTREAM", run);
+    throw new MonidError("UPSTREAM", run, retryAfterMs, run.providerResponse?.httpStatus ?? status);
   return run;
 }
 
@@ -125,7 +125,7 @@ export class MonidClient {
 
   private async request<T>(
     path: string,
-    parse: (data: unknown, status: number) => T,
+    parse: (data: unknown, status: number, retryAfterMs?: number) => T,
     options: Options,
     body?: unknown,
     key?: string,
@@ -171,7 +171,7 @@ export class MonidClient {
           path === "run" && [400, 401, 402, 403, 404, 422, 429].includes(res.status),
         );
       }
-      return { value: parse(data, res.status), retryAfterMs };
+      return { value: parse(data, res.status, retryAfterMs), retryAfterMs };
     } catch (err) {
       if (err instanceof MonidError) throw err;
       if (signal.aborted) throw new MonidError(options.signal?.aborted ? "ABORTED" : "TIMEOUT");
@@ -208,8 +208,8 @@ export class MonidClient {
   private poll(id: string, options: Options) {
     return this.request(
       "runs/" + encodeURIComponent(id),
-      (data, status) => {
-        const run = readRun(data, status);
+      (data, status, retryAfterMs) => {
+        const run = readRun(data, status, retryAfterMs);
         if (run.runId !== id) throw new MonidError("INVALID_RESPONSE");
         return run;
       },

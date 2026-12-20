@@ -9,7 +9,6 @@ import maps from "../fixtures/i-maps.json";
 import mail from "../fixtures/i-agentmail-send.json";
 import sms from "../fixtures/i-agentline-send.json";
 import photon from "../fixtures/i-photon-send.json";
-import assign from "../fixtures/i-photon-assign-create.json";
 
 const ownerEmail = "owner@example.com";
 const kvSetup = () => {
@@ -158,29 +157,4 @@ it("refuses additional, nested, unknown and unowned recipients", async () => {
       assertSendPolicy(tool, { body: { to: ownerEmail }, queryParams: { to: "other@example.com" } }, options),
     ).toThrow();
   }
-});
-it("only binds a Photon space after a confirmed owner assignment", async () => {
-  const options = kvSetup();
-  const query = { tool: assign.provider + assign.endpoint, args: { body: { handle: "OWNER@example.com" } } };
-  const message = { tool: photon.provider + photon.endpoint, args: { body: { spaceId: "fixture-space" } } };
-  const approved = (q: typeof query | typeof message) =>
-    createQueryRunner({ ...options, confirmation: { query: q, idempotencyKey: q.tool, maxCostMicros: 0 } });
-  options.fetch
-    .mockResolvedValueOnce(Response.json(photon))
-    .mockResolvedValueOnce(Response.json(assign))
-    .mockResolvedValueOnce(Response.json(assign))
-    .mockResolvedValueOnce(
-      Response.json({
-        ...finished,
-        endpoint: assign.endpoint,
-        output: { handle: ownerEmail, spaceId: "fixture-space" },
-      }),
-    )
-    .mockResolvedValueOnce(Response.json(photon))
-    .mockResolvedValueOnce(Response.json({ ...finished, endpoint: photon.endpoint, runId: "fixture-send" }));
-  await expect(approved(message)(message, interactive)).rejects.toThrow(/verified/);
-  await expect(createQueryRunner(options)(query, interactive)).rejects.toThrow(/confirmation/);
-  await approved(query)(query, interactive);
-  await approved(message)(message, interactive);
-  expect(await new Ledger(options.kv).list()).toHaveLength(2);
 });

@@ -5,12 +5,14 @@ import {
   type Query,
   type QueryRunner,
   type QueryResult,
-  type Receipt,
   type ToolDescriptor,
   type ToolInput,
 } from "../contracts";
-import { SpendGuard, assertSendPolicy, isAction, maxCostFor, ownerIdentity, type Owner } from "../ledger";
-import { MonidClient, MonidError, type MonidRun } from "./client";
+import { SpendGuard, assertSendPolicy, isAction, maxCostFor, type Owner } from "../ledger";
+import { MonidClient, MonidError } from "./client";
+import { runReserved } from "./execute";
+import { ownerMessageInput } from "./photon";
+export { receiptFor } from "./execute";
 
 export interface Confirmation {
   query: Query;
@@ -44,29 +46,6 @@ function fingerprint(query: Query) {
       : v,
   );
   return createHash("sha256").update(json).digest("hex");
-}
-
-export function receiptFor(run: MonidRun, maxCostMicros: number, startedAt: number): Receipt {
-  const reported = run.billing?.reportedCost;
-  const reportedCostMicros =
-    reported?.currency === "USD" &&
-    reported.unit === "MICRO_DOLLAR" &&
-    Number.isSafeInteger(reported.value) &&
-    reported.value >= 0
-      ? reported.value
-      : null;
-  return {
-    runId: run.runId,
-    provider: run.provider,
-    endpoint: run.endpoint,
-    status: run.status,
-    reportedCostMicros,
-    maxCostMicros,
-    startedAt,
-    finishedAt: Date.now(),
-    source: "live",
-    resources: run.resources,
-  };
 }
 
 function validateBounds(tool: ToolDescriptor, args: ToolInput, maxResults?: number) {
@@ -124,14 +103,19 @@ export function createQueryRunner(options: RunnerOptions): QueryRunner {
       return { signal, timeoutMs };
     };
     const tool = await client.inspect(provider, endpoint, requestOptions());
-    const input = query.args;
-    const body = (input.body ?? input) as ToolInput;
-    const spaceId = typeof body.spaceId === "string" ? body.spaceId : undefined;
-    const spaceKey = (id: string) => "monid:photon:" + id;
-    const approvedSpace = spaceId && ownerIdentity(await kv.get(spaceKey(spaceId)), options) ? spaceId : undefined;
-    const action = assertSendPolicy(tool, input, options, approvedSpace);
-    if (action && (mode !== "interactive" || !confirmation)) throw blocked;
+    let input = query.args;
     const price = classifyPrice(tool.price);
+    if (provider === "photon" && ["/assignments/create", "/users/create", "/spaces/create"].includes(endpoint))
+      throw new Error("Use the iMessage setup screen to connect your own number.");
+    const message = provider === "photon" && endpoint === "/messages/send";
+    if (message) {
+      if (mode !== "interactive" || !confirmation) throw blocked;
+      if (price.kind !== "exact" || price.amountMicros !== 0)
+        throw new Error("iMessage is available only when Monid reports a free call.");
+      input = await ownerMessageInput(kv, options.ownerPhone?.trim() || options.ownerEmail, input);
+    }
+    const action = message || assertSendPolicy(tool, input, options);
+    if (action && (mode !== "interactive" || !confirmation)) throw blocked;
     if (mode === "widget-refresh" && (price.kind !== "exact" || price.amountMicros !== pin?.maxCostMicros))
       return cached(new Error("The refresh price changed. Review the pin again."));
     const maxCostMicros = maxCostFor(tool.price, confirmation?.maxResults);
@@ -148,36 +132,28 @@ export function createQueryRunner(options: RunnerOptions): QueryRunner {
     let reservation;
     try {
       reservation = await guard.check(
-        { mode, id: idempotencyKey, fingerprint: hash, maxCostMicros, pinId: refresh ? pin?.id : undefined },
+        {
+          mode,
+          id: idempotencyKey,
+          fingerprint: fingerprint({ tool: query.tool, args: input }),
+          maxCostMicros,
+          pinId: refresh ? pin?.id : undefined,
+        },
         refresh ? pin?.dailyCapMicros : undefined,
       );
     } catch (error) {
       if (refresh && error instanceof Error) return cached(error);
       throw error;
     }
-    let run: MonidRun;
-    try {
-      run = await client.run({ provider, endpoint, input, maxCostMicros, idempotencyKey }, requestOptions());
-    } catch (error) {
-      if (error instanceof MonidError && error.run) {
-        error.receipt = receiptFor(error.run, maxCostMicros, reservation.startedAt);
-        await guard.settle(reservation, error.receipt);
-      } else if (error instanceof MonidError && error.rejectedPost) {
-        await guard.settle(reservation);
-      }
-      // A lost response is not proof the run failed. Retain its hold for an idempotent retry.
-      throw error;
-    }
-    const receipt = receiptFor(run, maxCostMicros, reservation.startedAt);
-    await guard.settle(reservation, receipt);
+    const { run, receipt } = await runReserved(
+      client,
+      guard,
+      reservation,
+      { provider, endpoint, input, maxCostMicros, idempotencyKey },
+      requestOptions(),
+    );
     const result = { data: run.output, fetchedAt: receipt.finishedAt, fromCache: false, receipt };
     if (!action) await kv.set(cacheKey, result);
-    if (provider === "photon" && endpoint === "/assignments/create" && action && confirmation) {
-      const output = run.output as ToolInput | undefined;
-      const owner = ownerIdentity(body.handle, options);
-      if (owner && typeof output?.spaceId === "string" && ownerIdentity(output.handle, options) === owner)
-        await kv.set(spaceKey(output.spaceId), owner);
-    }
     return result;
   };
 }
