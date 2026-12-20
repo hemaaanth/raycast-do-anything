@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { Ledger, SpendGuard, ownerIdentity } from "../ledger";
+import { Ledger, SpendGuard, ownerIdentity, SendPolicyError } from "../ledger";
 import { runReserved } from "./execute";
 import {
   classifyPrice,
@@ -199,18 +199,19 @@ const limits = z.object({
 
 export async function ownerEmailInput(kv: KV, ownerEmail: string | undefined, tool: ToolDescriptor, input: ToolInput) {
   const content = z.strictObject({ body: z.strictObject({ subject: z.string(), text: z.string() }) }).safeParse(input);
-  if (!content.success) throw new Error("Provide only body.subject and body.text. Email routing comes from setup.");
+  if (!content.success)
+    throw new SendPolicyError("Provide only body.subject and body.text. Email routing comes from setup.");
   const schema = limits.safeParse(tool.inputSchema);
-  if (!schema.success) throw new Error("Could not verify the email length limits.");
+  if (!schema.success) throw new SendPolicyError("Could not verify the email length limits.");
   const { subject, text } = content.data.body;
   const fields = schema.data.properties.body.properties;
   if (!subject.trim() || /[\r\n]/.test(subject) || [...subject].length > fields.subject.maxLength)
-    throw new Error(`Use a single-line subject of 1 to ${fields.subject.maxLength} characters.`);
+    throw new SendPolicyError(`Use a single-line subject of 1 to ${fields.subject.maxLength} characters.`);
   if (!text.trim() || [...text].length > fields.text.maxLength)
-    throw new Error(`Use plain text of 1 to ${fields.text.maxLength} characters.`);
+    throw new SendPolicyError(`Use plain text of 1 to ${fields.text.maxLength} characters.`);
   const saved = bindingSchema.safeParse(await kv.get(bindingKey));
   const owner = ownerIdentity(ownerEmail, { ownerEmail });
   if (!saved.success || saved.data.ownerEmail !== owner)
-    throw new Error("Complete email setup for your current owner address first.");
+    throw new SendPolicyError("Complete email setup for your current owner address first.");
   return { body: { subject, text, to: ownerEmail!.trim(), inboxId: saved.data.inboxId } };
 }

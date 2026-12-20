@@ -8,7 +8,16 @@ import {
   type ToolDescriptor,
   type ToolInput,
 } from "../contracts";
-import { Ledger, SpendGuard, assertSendPolicy, ownerRouting, isAction, maxCostFor, type Owner } from "../ledger";
+import {
+  Ledger,
+  SpendGuard,
+  assertSendPolicy,
+  checkContacts,
+  ownerRouting,
+  isAction,
+  maxCostFor,
+  type Owner,
+} from "../ledger";
 import { MonidClient, MonidError } from "./client";
 import { runReserved } from "./execute";
 import { ownerEmailInput } from "./agentmail";
@@ -133,6 +142,7 @@ export function createQueryRunner(options: RunnerOptions): QueryRunner {
       if (mode !== "interactive" || !confirmation) throw blocked;
       if (price.kind !== "exact" || price.amountMicros !== 0)
         throw new Error("iMessage is available only when Monid reports a free call.");
+      checkContacts(input, options);
       input = await ownerMessageInput(kv, options.ownerPhone || options.ownerEmail, input);
     }
     const action = message || assertSendPolicy(tool, input, options);
