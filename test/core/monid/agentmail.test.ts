@@ -1,0 +1,233 @@
+import { expect, it, vi } from "vitest";
+import {
+  createOwnerInbox,
+  ensureOwnerEmail,
+  ownerInboxQuery,
+  MonidClient,
+  createQueryRunner,
+} from "../../../src/core/monid";
+import { Ledger } from "../../../src/core/ledger";
+import { MemoryKV } from "../../../src/core/storage";
+import type { ToolInput } from "../../../src/core/contracts";
+import list from "../fixtures/i-agentmail-list-inboxes.json";
+import create from "../fixtures/i-agentmail-create-inbox.json";
+import send from "../fixtures/i-agentmail-send.json";
+import finished from "../fixtures/r0-agentmail-list-inboxes.json";
+import cards from "../fixtures/d2-email.json";
+
+const ownerEmail = "owner@example.com";
+const inboxId = "sender@example.com";
+const ready = { status: "ready", inboxId };
+const approved = { query: ownerInboxQuery(), maxCostMicros: 1_000_000, idempotencyKey: "setup-review" };
+const body = { subject: "Report", text: "Plain text" };
+const interactive = { mode: "interactive" } as const;
+const inbox = { inboxId, state: "ACTIVE" };
+const other = { inboxId: "another@example.com", state: "ACTIVE" };
+
+// Model populated lists and paid replies using the inspect summaries and the captured free run.
+function setup() {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => {
+    throw new Error("Unexpected request");
+  });
+  const kv = new MemoryKV();
+  const client = new MonidClient({ apiKey: "fixture", fetch });
+  const options = { client, kv, ownerEmail, confirmation: approved, dailyCapMicros: 1_001_000 };
+  let seq = 0;
+  function reply(...values: unknown[]) {
+    for (const v of values) fetch.mockResolvedValueOnce(Response.json(v));
+  }
+  function listInboxes(...inboxes: (typeof inbox)[]) {
+    reply(list, { ...finished, runId: "list-" + ++seq, output: { count: inboxes.length, inboxes } });
+  }
+  function calls() {
+    return fetch.mock.calls
+      .filter(([url]) => String(url).endsWith("/run"))
+      .map(([, init]) => ({
+        ...JSON.parse(String(init?.body)),
+        key: new Headers(init?.headers).get("idempotency-key"),
+      }));
+  }
+  function email(args: ToolInput = { body }, maxResults: number | undefined = 1) {
+    const query = { tool: "agentmail/send-messages", args };
+    const confirmation = { query, maxCostMicros: 1000, maxResults, idempotencyKey: "send-review" };
+    return { query, confirmation, run: createQueryRunner({ ...options, confirmation }) };
+  }
+  return { options, fetch, reply, calls, listInboxes, email };
+}
+
+it("needs an owner first, then uses the current inspect price and a zero-cost read", async () => {
+  const { options, fetch, reply, calls } = setup();
+  expect(await ensureOwnerEmail({ ...options, ownerEmail: undefined })).toEqual({ status: "needs_owner_email" });
+  expect(fetch).not.toHaveBeenCalled();
+  reply(list, finished, { ...create, price: { ...create.price, amount: { value: 0.125, currency: "USD" } } });
+  expect(await ensureOwnerEmail(options)).toEqual({
+    status: "needs_inbox",
+    price: { kind: "exact", amountMicros: 125000 },
+  });
+  expect(calls()).toMatchObject([{ endpoint: list.endpoint, maxCost: 0 }]);
+  expect(await new Ledger(options.kv).list()).toMatchObject([{ reportedCostMicros: 0 }]);
+});
+it("remembers an active inbox across reordering, drops stale bindings and never buys a second inbox", async () => {
+  const { options, listInboxes, reply, calls, email } = setup();
+  listInboxes(inbox, other);
+  expect(await ensureOwnerEmail(options)).toEqual(ready);
+  listInboxes(other, inbox);
+  expect(await ensureOwnerEmail(options)).toEqual(ready);
+  listInboxes(other);
+  expect(await ensureOwnerEmail(options)).toEqual({ status: "ready", inboxId: other.inboxId });
+  listInboxes();
+  reply(create, send);
+  expect(await ensureOwnerEmail(options)).toMatchObject({ status: "needs_inbox" });
+  const { run, query } = email();
+  await expect(run(query, interactive)).rejects.toThrow(/email setup/);
+  listInboxes({ ...inbox, state: "RELEASED" });
+  await expect(createOwnerInbox(options)).rejects.toThrow(/unavailable/);
+  expect(calls().every((c) => c.endpoint === list.endpoint)).toBe(true);
+});
+it("skips payment if an inbox appears after confirmation", async () => {
+  const { options, listInboxes, reply, calls } = setup();
+  listInboxes();
+  reply(create);
+  expect(await ensureOwnerEmail(options)).toMatchObject({ status: "needs_inbox" });
+  listInboxes(inbox);
+  expect(await createOwnerInbox(options)).toEqual({ state: ready });
+  expect(calls().map((c) => c.maxCost)).toEqual([0, 0]);
+});
+it("charges once across double submission and records the reported charge independently of price", async () => {
+  const { options, listInboxes, reply, calls } = setup();
+  listInboxes();
+  reply(create, {
+    ...finished,
+    runId: "purchase",
+    endpoint: create.endpoint,
+    price: create.price,
+    output: { email: inboxId },
+    billing: { reportedCost: { ...finished.billing.reportedCost, value: 999999 } },
+  });
+  const [a, b] = await Promise.all([createOwnerInbox(options), createOwnerInbox(options)]);
+  expect(a).toEqual(b);
+  expect(a).toMatchObject({ state: ready, receipt: { maxCostMicros: 1000000, reportedCostMicros: 999999 } });
+  listInboxes(inbox);
+  expect(await createOwnerInbox(options)).toEqual({ state: ready });
+  expect(calls().filter((c) => c.endpoint === create.endpoint)).toMatchObject([
+    {
+      key: approved.idempotencyKey,
+      input: { body: { displayName: "Do Anything" } },
+      maxCost: create.price.amount.value,
+    },
+  ]);
+  expect(await new Ledger(options.kv).totalToday()).toBe(999999);
+});
+it("refuses a changed confirmation, new price, or insufficient cap", async () => {
+  const { options, listInboxes, reply, calls } = setup();
+  await expect(
+    createOwnerInbox({
+      ...options,
+      confirmation: { ...approved, query: { ...approved.query, args: { body: { username: "someone" } } } },
+    }),
+  ).rejects.toThrow(/Confirm/);
+  listInboxes();
+  reply({ ...create, price: list.price });
+  await expect(createOwnerInbox(options)).rejects.toThrow(/price changed/);
+  listInboxes();
+  reply(create);
+  await expect(createOwnerInbox({ ...options, dailyCapMicros: 999999 })).rejects.toThrow(/daily/);
+  expect(calls().map((c) => c.endpoint)).toEqual([list.endpoint, list.endpoint]);
+});
+it("never treats a failed, paid, or malformed lookup as permission to create", async () => {
+  const { options, reply, calls } = setup();
+  reply({ ...list, price: create.price });
+  await expect(createOwnerInbox(options)).rejects.toThrow(/free inbox/);
+  reply(list, { ...finished, output: { count: 1, inboxes: [] } });
+  await expect(createOwnerInbox(options)).rejects.toThrow(/verify/);
+  expect(calls()).toHaveLength(1);
+});
+it("routes only approved content to the owner and charges for one result", async () => {
+  const { options, listInboxes, reply, calls, email } = setup();
+  listInboxes(inbox);
+  await ensureOwnerEmail(options);
+  const { run, query } = email();
+  reply(send, {
+    ...finished,
+    runId: "email",
+    endpoint: send.endpoint,
+    price: send.price,
+    billing: null,
+    cost: null,
+    output: {},
+  });
+  const result = await run(query, interactive);
+  expect(result.receipt).toMatchObject({ reportedCostMicros: null, maxCostMicros: 1000 });
+  expect(calls()[1]).toMatchObject({ key: "send-review", endpoint: send.endpoint, maxCost: send.price.amount.value });
+  expect(calls()[1].input).toEqual({ body: { ...body, to: ownerEmail, inboxId } });
+  await expect(run(query, { mode: "preview" })).rejects.toThrow(/confirmation/);
+});
+it("requires readiness, confirmation, interactive mode and exactly one result", async () => {
+  const { options, listInboxes, reply, calls, email } = setup();
+  const { run, query, confirmation } = email();
+  reply(send);
+  await expect(run(query, interactive)).rejects.toThrow(/setup/);
+  listInboxes(inbox);
+  await ensureOwnerEmail(options);
+  reply(send, send, send, send, send);
+  await expect(
+    createQueryRunner({ ...options, ownerEmail: "changed@example.com", confirmation })(query, interactive),
+  ).rejects.toThrow(/setup/);
+  await expect(createQueryRunner({ ...options, confirmation: undefined })(query, interactive)).rejects.toThrow(
+    /confirmation/,
+  );
+  await expect(
+    createQueryRunner({ ...options, confirmation: { ...confirmation, maxResults: undefined } })(query, interactive),
+  ).rejects.toThrow(/maxResults/);
+  await expect(email({ body }, 2).run(query, interactive)).rejects.toThrow(/maxResults/);
+  await expect(
+    createQueryRunner({
+      ...options,
+      confirmation,
+      pin: { query, id: "pin", maxCostMicros: 1000, dailyCapMicros: 1000 },
+    })(query, { mode: "widget-refresh" }),
+  ).rejects.toThrow(/confirmation/);
+  expect(calls()).toHaveLength(1);
+});
+it.each(["to", "inboxId", "cc", "bcc", "replyTo", "html", "attachments", "labels", "headers"])(
+  "refuses caller-supplied %s",
+  async (field) => {
+    const { options, listInboxes, reply, calls, email } = setup();
+    listInboxes(inbox);
+    await ensureOwnerEmail(options);
+    const { run, query } = email({ body: { ...body, [field]: field === "inboxId" ? inboxId : ownerEmail } });
+    reply(send);
+    await expect(run(query, interactive)).rejects.toThrow(/only body/);
+    expect(calls()).toHaveLength(1);
+  },
+);
+it("enforces both live schema lengths and rejects header injection", async () => {
+  const { options, listInboxes, reply, calls, email } = setup();
+  listInboxes(inbox);
+  await ensureOwnerEmail(options);
+  for (const fields of [
+    { subject: "s".repeat(999) },
+    { text: "t".repeat(400001) },
+    { subject: "ok\r\nBcc: other@example.com" },
+  ]) {
+    const { run, query } = email({ body: { ...body, ...fields } });
+    reply(send);
+    await expect(run(query, interactive)).rejects.toThrow(/characters/);
+  }
+  expect(calls()).toHaveLength(1);
+});
+it("blocks generic creation, draft sends and paid reads while allowing free reads", async () => {
+  const { options, reply, calls } = setup();
+  const draft = cards.items.find((card) => card.provider === "agentmail" && card.endpoint.startsWith("/send-drafts"))!;
+  for (const tool of [create, { ...send, endpoint: draft.endpoint }, { ...list, price: create.price }]) {
+    const query = { tool: tool.provider + tool.endpoint, args: approved.query.args };
+    reply(tool);
+    await expect(
+      createQueryRunner({ ...options, confirmation: { ...approved, query } })(query, interactive),
+    ).rejects.toThrow(/email setup/);
+  }
+  reply(list, finished);
+  const read = createQueryRunner({ ...options, confirmation: undefined });
+  expect((await read({ tool: "agentmail/list-inboxes", args: {} }, interactive)).data).toEqual(finished.output);
+  expect(calls()).toHaveLength(1);
+});

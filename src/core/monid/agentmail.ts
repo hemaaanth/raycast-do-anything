@@ -1,4 +1,17 @@
-import type { KV, PriceClassification, Query, Receipt } from "../contracts";
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { z } from "zod";
+import { SpendGuard, ownerIdentity } from "../ledger";
+import { runReserved } from "./execute";
+import {
+  classifyPrice,
+  type KV,
+  type PriceClassification,
+  type Query,
+  type Receipt,
+  type ToolDescriptor,
+  type ToolInput,
+} from "../contracts";
 import type { MonidClient } from "./client";
 import type { Confirmation } from "./runner";
 
@@ -34,4 +47,149 @@ export interface AgentMailApi {
 /** Use this exact query when constructing the inbox confirmation. */
 export function ownerInboxQuery(): Query {
   return { tool: "agentmail/create-inboxes", args: { body: { displayName: "Do Anything" } } };
+}
+
+const provider = "agentmail";
+const bindingKey = "monid:agentmail:owner:v1";
+const bindingSchema = z.object({ ownerEmail: z.email(), inboxId: z.email() });
+const listSchema = z.object({
+  count: z.number().int().nonnegative(),
+  inboxes: z.array(z.object({ inboxId: z.string(), state: z.string().optional() })),
+});
+
+async function saveInbox(kv: KV, ownerEmail: string, inboxId: string): Promise<OwnerInboxResult["state"]> {
+  await kv.set(bindingKey, { ownerEmail, inboxId });
+  return { status: "ready", inboxId };
+}
+
+export const ensureOwnerEmail: AgentMailApi["ensureOwnerEmail"] = async ({ client, kv, ownerEmail, signal }) => {
+  const owner = ownerIdentity(ownerEmail, { ownerEmail });
+  if (!owner || !z.email().safeParse(owner).success) {
+    await kv.remove(bindingKey);
+    return { status: "needs_owner_email" };
+  }
+  const endpoint = "/list-inboxes";
+  const list = await client.inspect(provider, endpoint, { signal });
+  const price = classifyPrice(list.price);
+  if (list.method !== "GET" || price.kind !== "exact" || price.amountMicros !== 0)
+    throw new Error("AgentMail must report a free inbox lookup.");
+  const guard = new SpendGuard(kv, 0);
+  const idempotencyKey = randomUUID();
+  const reservation = await guard.check({
+    mode: "interactive",
+    id: idempotencyKey,
+    maxCostMicros: 0,
+    fingerprint: provider + endpoint,
+  });
+  const { run } = await runReserved(
+    client,
+    guard,
+    reservation,
+    { provider, endpoint, input: {}, maxCostMicros: 0, idempotencyKey },
+    { signal },
+  );
+  const parsed = listSchema.safeParse(run.output);
+  if (!parsed.success || parsed.data.count !== parsed.data.inboxes.length) {
+    await kv.remove(bindingKey);
+    throw new Error("Could not verify the AgentMail inbox list.");
+  }
+  const saved = bindingSchema.safeParse(await kv.get(bindingKey));
+  const usable = parsed.data.inboxes.filter(
+    ({ inboxId, state }) =>
+      z.email().safeParse(inboxId).success && (state === undefined || state.toUpperCase() === "ACTIVE"),
+  );
+  const selected = usable.find((item) => item.inboxId === saved.data?.inboxId) ?? usable[0];
+  if (selected) return saveInbox(kv, owner, selected.inboxId);
+  await kv.remove(bindingKey);
+  // An unavailable inbox is not permission to purchase another one.
+  if (parsed.data.count) throw new Error("An AgentMail inbox already exists but is unavailable.");
+  const create = await client.inspect(provider, "/create-inboxes", { signal });
+  if (create.method !== "POST") throw new Error("Could not verify inbox creation.");
+  return { status: "needs_inbox", price: classifyPrice(create.price) };
+};
+
+async function createInbox(options: OwnerInboxOptions): Promise<OwnerInboxResult> {
+  const { client, kv, ownerEmail, signal, dailyCapMicros, confirmation } = options;
+  const query = ownerInboxQuery();
+  const { maxCostMicros, idempotencyKey } = confirmation;
+  const state = await ensureOwnerEmail({ client, kv, ownerEmail, signal });
+  if (state.status === "needs_owner_email") throw new Error("Set your owner email first.");
+  if (state.status === "ready") return { state };
+  if (state.price.kind !== "exact" || state.price.amountMicros !== maxCostMicros)
+    throw new Error("The inbox price changed. Confirm the exact price again.");
+  const guard = new SpendGuard(kv, dailyCapMicros);
+  const reservation = await guard.check({
+    mode: "interactive",
+    id: idempotencyKey,
+    maxCostMicros,
+    fingerprint: query.tool,
+  });
+  const { run, receipt } = await runReserved(
+    client,
+    guard,
+    reservation,
+    { provider, endpoint: "/create-inboxes", input: query.args, maxCostMicros, idempotencyKey },
+    { signal },
+  );
+  const result = z.object({ email: z.email() }).safeParse(run.output);
+  if (!result.success) throw new Error("Could not verify the new inbox. Check Monid Receipts before retrying.");
+  return { state: await saveInbox(kv, ownerEmail.trim().toLowerCase(), result.data.email), receipt };
+}
+
+// Share a double submit in-process. The same key also deduplicates retries at Monid.
+const creating = new WeakMap<KV, { key: string; task: Promise<OwnerInboxResult> }>();
+export const createOwnerInbox: AgentMailApi["createOwnerInbox"] = async (options) => {
+  const { confirmation, kv } = options;
+  if (
+    !confirmation ||
+    !isDeepStrictEqual(confirmation.query, ownerInboxQuery()) ||
+    typeof confirmation.idempotencyKey !== "string" ||
+    !/^[!-~]{1,128}$/.test(confirmation.idempotencyKey)
+  )
+    throw new Error("Confirm the Do Anything inbox first.");
+  const key = JSON.stringify([
+    confirmation.idempotencyKey,
+    options.ownerEmail,
+    confirmation.maxCostMicros,
+    options.dailyCapMicros,
+  ]);
+  const pending = creating.get(kv);
+  if (pending) {
+    if (pending.key !== key) throw new Error("Inbox setup is already in progress.");
+    return pending.task;
+  }
+  const task = createInbox({ ...options, confirmation: structuredClone(confirmation) }).finally(() =>
+    creating.delete(kv),
+  );
+  creating.set(kv, { key, task });
+  return task;
+};
+
+const limits = z.object({
+  properties: z.object({
+    body: z.object({
+      properties: z.object({
+        subject: z.object({ maxLength: z.number().int().positive() }),
+        text: z.object({ maxLength: z.number().int().positive() }),
+      }),
+    }),
+  }),
+});
+
+export async function ownerEmailInput(kv: KV, ownerEmail: string | undefined, tool: ToolDescriptor, input: ToolInput) {
+  const content = z.strictObject({ body: z.strictObject({ subject: z.string(), text: z.string() }) }).safeParse(input);
+  if (!content.success) throw new Error("Provide only body.subject and body.text. Email routing comes from setup.");
+  const schema = limits.safeParse(tool.inputSchema);
+  if (!schema.success) throw new Error("Could not verify the email length limits.");
+  const { subject, text } = content.data.body;
+  const fields = schema.data.properties.body.properties;
+  if (!subject.trim() || /[\r\n]/.test(subject) || [...subject].length > fields.subject.maxLength)
+    throw new Error(`Use a single-line subject of 1 to ${fields.subject.maxLength} characters.`);
+  if (!text.trim() || [...text].length > fields.text.maxLength)
+    throw new Error(`Use plain text of 1 to ${fields.text.maxLength} characters.`);
+  const saved = bindingSchema.safeParse(await kv.get(bindingKey));
+  const owner = ownerIdentity(ownerEmail, { ownerEmail });
+  if (!saved.success || saved.data.ownerEmail !== owner)
+    throw new Error("Complete email setup for your current owner address first.");
+  return { body: { subject, text, to: owner, inboxId: saved.data.inboxId } };
 }

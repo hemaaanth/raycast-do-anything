@@ -11,6 +11,7 @@ import {
 import { SpendGuard, assertSendPolicy, isAction, maxCostFor, type Owner } from "../ledger";
 import { MonidClient, MonidError } from "./client";
 import { runReserved } from "./execute";
+import { ownerEmailInput } from "./agentmail";
 import { ownerMessageInput } from "./photon";
 export { receiptFor } from "./execute";
 
@@ -111,6 +112,21 @@ export function createQueryRunner(options: RunnerOptions): QueryRunner {
     const price = classifyPrice(tool.price);
     if (provider === "photon" && ["/assignments/create", "/users/create", "/spaces/create"].includes(endpoint))
       throw new Error("Use the iMessage setup screen to connect your own number.");
+    if (provider === "agentmail") {
+      if (endpoint === "/send-messages") {
+        if (mode !== "interactive" || !confirmation) throw blocked;
+        if (tool.method !== "POST" || price.kind !== "estimate" || confirmation.maxResults !== 1)
+          throw new Error("Confirm a single per-result email with maxResults set to 1.");
+        input = await ownerEmailInput(kv, options.ownerEmail, tool, input);
+      } else if (
+        endpoint === "/create-inboxes" ||
+        tool.method !== "GET" ||
+        price.kind !== "exact" ||
+        price.amountMicros !== 0
+      ) {
+        throw new Error("Use email setup to create an inbox. Only free AgentMail reads and owner email are supported.");
+      }
+    }
     const message = provider === "photon" && endpoint === "/messages/send";
     if (message) {
       if (mode !== "interactive" || !confirmation) throw blocked;
@@ -132,7 +148,8 @@ export function createQueryRunner(options: RunnerOptions): QueryRunner {
     }
     const refresh = mode === "widget-refresh";
     const idempotencyKey = refresh || !confirmation ? randomUUID() : confirmation.idempotencyKey;
-    if (!/^[!-~]{1,128}$/.test(idempotencyKey)) throw new Error("Invalid confirmation key.");
+    if (typeof idempotencyKey !== "string" || !/^[!-~]{1,128}$/.test(idempotencyKey))
+      throw new Error("Invalid confirmation key.");
     let reservation;
     try {
       reservation = await guard.check(

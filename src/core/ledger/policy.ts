@@ -67,6 +67,16 @@ export function assertSendPolicy(tool: ToolDescriptor, input: ToolInput, owner: 
       /^(?:send|text|place a call|deliver|mail|call|notify|dial)\b/i.test(tool.title + " " + tool.description));
   if (!action) return false;
   checkFields(input, body, owner);
+  // Before confirmation the agent submits content only. Core supplies routing at execution.
+  if (
+    tool.provider === "agentmail" &&
+    tool.endpoint === "/send-messages" &&
+    typeof body.subject === "string" &&
+    typeof body.text === "string" &&
+    Object.keys(body).length === 2 &&
+    ownerIdentity(owner.ownerEmail, owner)
+  )
+    return true;
   if (tool.provider === "photon" && tool.endpoint === "/messages/send") {
     if (!body.content) throw new Error("Provide iMessage content.");
     return true; // Routing is supplied only by ownerMessageInput.

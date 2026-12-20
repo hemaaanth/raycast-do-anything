@@ -123,21 +123,6 @@ it("enforces single-page pricing", async () => {
     ),
   ).rejects.toThrow(/one page/);
 });
-it("requires a confirmed bound for per-result mail and never refreshes sends", async () => {
-  const options = kvSetup();
-  const query = { tool: mail.provider + mail.endpoint, args: { body: { to: ownerEmail } } };
-  const confirm = { ...confirmation, query, maxCostMicros: 1000 };
-  const runner = createQueryRunner({ ...options, pin: { ...pin, query }, confirmation: confirm });
-  await expect(runner(query, preview)).rejects.toThrow(/confirmation/);
-  for (let i = 0; i < 3; i++) options.fetch.mockResolvedValueOnce(Response.json(mail));
-  await expect(runner(query, widget)).rejects.toThrow(/confirmation/);
-  await expect(runner(query, interactive)).rejects.toThrow(/maximum result count/);
-  options.fetch.mockResolvedValueOnce(
-    Response.json({ ...finished, provider: mail.provider, endpoint: mail.endpoint, price: mail.price }),
-  );
-  await createQueryRunner({ ...options, confirmation: { ...confirm, maxResults: 1 } })(query, interactive);
-  expect(options.fetch).toHaveBeenCalledTimes(4);
-});
 it("refuses additional, nested, unknown and unowned recipients", async () => {
   const options = kvSetup();
   for (const fixture of [sms, mail, photon]) {

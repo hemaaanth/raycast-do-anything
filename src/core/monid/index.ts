@@ -7,4 +7,13 @@ export {
   type OwnerAssignmentOptions,
   type OwnerImessageState,
 } from "./photon";
-export * from "./agentmail";
+export {
+  ensureOwnerEmail,
+  createOwnerInbox,
+  ownerInboxQuery,
+  type OwnerEmailOptions,
+  type OwnerInboxOptions,
+  type OwnerEmailState,
+  type OwnerInboxResult,
+  type AgentMailApi,
+} from "./agentmail";
