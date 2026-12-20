@@ -9,7 +9,9 @@ import { addRecent, buildRequest, examples, loadRecents, rememberRequest, select
 import { ConfirmController } from "../../src/ui/confirm";
 import { pinMath, pinPrice, refreshesPerDay } from "../../src/ui/pinPlan";
 import { planRun } from "../../src/ui/plan";
+import { NoLLMError, pickProvider } from "../../src/agent";
 import { inboxDoneCopy, inboxPlan } from "../../src/ui/email";
+import { agentErrorEvent, errorAction, errorTitle } from "../../src/ui/errors";
 import { daySubtitle, groupByDay, spendSubtitle } from "../../src/ui/receipts";
 import { initialSession, sessionReducer, sessionView, type SessionState } from "../../src/ui/session";
 import { setupState } from "../../src/ui/setup";
@@ -444,5 +446,32 @@ describe("pending runs", () => {
 
   it("counts pending runs apart from charges", () => {
     expect(daySubtitle([receipt(), pending])).toBe("2 runs · $0.00095 charged · 1 pending");
+  });
+});
+
+describe("agent errors", () => {
+  it("shows the NO_LLM setup screen when no provider can start", () => {
+    let thrown: unknown;
+    try {
+      pickProvider({ llmProvider: "openai" }, false);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(NoLLMError);
+    const event = agentErrorEvent(thrown);
+    expect(event.code).toBe("NO_LLM");
+    expect(errorAction(event.code)).toBe("preferences");
+    expect(errorTitle(event.code)).toBe("Choose an AI provider");
+  });
+
+  it("gives each typed error one clear action", () => {
+    expect(errorAction("AUTH")).toBe("preferences");
+    for (const code of ["RATE_LIMITED", "PROVIDER_DOWN", "MALFORMED_OUTPUT"]) {
+      expect(errorAction(code)).toBe("retry");
+      expect(errorTitle(code)).not.toBe("Could not finish this request");
+    }
+    expect(errorAction("OWNER_EMAIL_SETUP")).toBe("email");
+    expect(errorAction("OWNER_IMESSAGE_SETUP")).toBe("imessage");
+    expect(errorAction("NO_FUNDS")).toBe("wallet");
   });
 });

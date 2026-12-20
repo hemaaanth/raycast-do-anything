@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { startAgent } from "../agent";
 import type { AgentRequest, AgentSession } from "../agent/types";
+import { agentErrorEvent } from "./errors";
 import { initialSession, sessionReducer } from "./session";
 import type { Services } from "./services";
 
@@ -15,7 +16,7 @@ export function useAgentSession(services: Services, request: AgentRequest) {
     try {
       current = startAgent(request, services.agentDeps());
     } catch (error) {
-      dispatch({ type: "event", event: { type: "error", code: errorCode(error), message: errorMessage(error) } });
+      dispatch({ type: "event", event: agentErrorEvent(error) });
       return;
     }
     session.current = current;
@@ -26,8 +27,7 @@ export function useAgentSession(services: Services, request: AgentRequest) {
           dispatch({ type: "event", event });
         }
       } catch (error) {
-        if (!stopped)
-          dispatch({ type: "event", event: { type: "error", code: errorCode(error), message: errorMessage(error) } });
+        if (!stopped) dispatch({ type: "event", event: agentErrorEvent(error) });
       }
     })();
     return () => {
@@ -53,13 +53,4 @@ export function useAgentSession(services: Services, request: AgentRequest) {
   }, []);
 
   return { state, decide, answer, cancel };
-}
-
-function errorCode(error: unknown) {
-  if (error && typeof error === "object" && "code" in error && typeof error.code === "string") return error.code;
-  return error instanceof Error && error.name !== "Error" ? error.name : "AGENT";
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : "Something went wrong.";
 }

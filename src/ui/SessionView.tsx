@@ -16,6 +16,7 @@ import { formatMicros } from "../core/ledger";
 import { AnswerView } from "./AnswerView";
 import { ConfirmView } from "./ConfirmView";
 import { OwnerSetupView } from "./OwnerSetupView";
+import { errorAction, errorTitle } from "./errors";
 import { OwnerEmailSetupView } from "./OwnerEmailSetupView";
 import { isAgentMailSend } from "./plan";
 import { ReceiptView } from "./ReceiptView";
@@ -31,9 +32,6 @@ interface Props {
   request: AgentRequest;
   replay: boolean;
 }
-
-const noFunds = new Set(["NO_FUNDS", "WALLET_INSUFFICIENT_FUNDS"]);
-const setupCodes = new Set(["NO_LLM", "NoLLMError", "BAD_KEY"]);
 
 /** One agent turn: steps while it works, then Confirm, Ask, Answer or Receipt. */
 export function SessionView({ services, request, replay: replayPref }: Props) {
@@ -89,9 +87,9 @@ export function SessionView({ services, request, replay: replayPref }: Props) {
     case "receipt":
       return <ReceiptView receipt={view.receipt} actions={<Action title="Done" icon={Icon.Check} onAction={pop} />} />;
     case "error":
-      if (noFunds.has(view.code)) return <WalletEmptyView />;
+      if (errorAction(view.code) === "wallet") return <WalletEmptyView />;
       // Email needs a one-time setup. Show it in place; "Send Email Now" runs this request again.
-      if (view.code === "OWNER_EMAIL_SETUP")
+      if (errorAction(view.code) === "email")
         return <OwnerEmailSetupView services={services} request={request} replay={replay} />;
       return (
         <List navigationTitle={replay ? "Replay · Do Anything" : "Do Anything"}>
@@ -101,9 +99,9 @@ export function SessionView({ services, request, replay: replayPref }: Props) {
             description={view.message}
             actions={
               <ActionPanel>
-                {setupCodes.has(view.code) ? (
+                {errorAction(view.code) === "preferences" ? (
                   <Action title="Open Extension Preferences" icon={Icon.Gear} onAction={openExtensionPreferences} />
-                ) : view.code === "OWNER_IMESSAGE_SETUP" ? (
+                ) : errorAction(view.code) === "imessage" ? (
                   <Action.Push
                     title="Connect Messages"
                     icon={Icon.Message}
@@ -116,7 +114,7 @@ export function SessionView({ services, request, replay: replayPref }: Props) {
                     target={<SessionView services={services} request={request} replay={replayPref} />}
                   />
                 )}
-                {setupCodes.has(view.code) ? null : (
+                {errorAction(view.code) === "preferences" ? null : (
                   <Action.CopyToClipboard title="Copy Error" content={`${view.code}: ${view.message}`} />
                 )}
               </ActionPanel>
@@ -146,31 +144,6 @@ export function SessionView({ services, request, replay: replayPref }: Props) {
 }
 
 /** Show a charge only when Monid reported one. */
-export function errorTitle(code: string) {
-  switch (code) {
-    case "NO_LLM":
-    case "NoLLMError":
-      return "Choose an AI provider";
-    case "OWNER_IMESSAGE_SETUP":
-      return "Connect your iMessage first";
-    case "OWNER_EMAIL_SETUP":
-      return "Set up email first";
-    case "TIMEOUT":
-      return "This took too long";
-    case "RUN_LIMIT":
-      return "Too many tool runs";
-    case "DECLINED":
-      return "Cancelled. Nothing was run.";
-    case "UNSUPPORTED":
-      return "No tool with a supported price";
-    case "RATE_LIMIT":
-      return "Monid is busy";
-    case "BAD_KEY":
-      return "Check your Monid API key";
-    default:
-      return "Could not finish this request";
-  }
-}
 
 export function stepIcon(status: StepEvent["status"]) {
   switch (status) {
