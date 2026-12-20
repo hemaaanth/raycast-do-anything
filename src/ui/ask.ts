@@ -37,6 +37,35 @@ export function matchesSearch(text: string, search: string) {
   return !query || text.toLowerCase().includes(query);
 }
 
+/** The agent reads at most this much selected text. Longer text is cut here so the launch context stays small. */
+export const maxSelection = 8000;
+
+/** Trimmed, capped selected text, or undefined when there is none. */
+export function cleanSelection(text: unknown): string | undefined {
+  if (typeof text !== "string") return undefined;
+  return text.trim().slice(0, maxSelection).trim() || undefined;
+}
+
+/** What "Ask About Selection" hands to "Do Anything" through launchContext. Never logged or stored. */
+export interface SelectionContext {
+  selection?: string;
+  /** Set when the command found no selected text, so Do Anything can say so. */
+  noSelection?: boolean;
+}
+
+export function selectionContext(text: unknown): SelectionContext {
+  const selection = cleanSelection(text);
+  return selection ? { selection } : { noSelection: true };
+}
+
+/** Read the selection Do Anything was opened with. Anything else in the context is ignored. */
+export function launchSelection(context: unknown): { selection?: string; noSelection: boolean } {
+  if (!context || typeof context !== "object") return { noSelection: false };
+  const value = context as SelectionContext;
+  const selection = cleanSelection(value.selection);
+  return { selection, noSelection: !selection && value.noSelection === true };
+}
+
 export function selectionLabel(selection: string) {
   return `Use selection: ${truncate(selection.replace(/\s+/g, " ").trim(), 80)}`;
 }

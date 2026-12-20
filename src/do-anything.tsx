@@ -1,6 +1,7 @@
 import {
   Action,
   ActionPanel,
+  Clipboard,
   Color,
   Detail,
   Icon,
@@ -8,7 +9,6 @@ import {
   LaunchType,
   List,
   Toast,
-  getSelectedText,
   launchCommand,
   openExtensionPreferences,
   showToast,
@@ -20,13 +20,16 @@ import type { PinRecord, PinSlot } from "./pins/store";
 import { AnswerView } from "./ui/AnswerView";
 import {
   buildRequest,
+  cleanSelection,
   examples,
   howToPin,
+  launchSelection,
   loadRecents,
   matchesSearch,
   plainTextBlock,
   rememberRequest,
   selectionLabel,
+  type SelectionContext,
 } from "./ui/ask";
 import { OwnerEmailSetupView } from "./ui/OwnerEmailSetupView";
 import { OwnerSetupView } from "./ui/OwnerSetupView";
@@ -34,19 +37,24 @@ import { currentSetup, services as makeServices, type Services } from "./ui/serv
 import { SessionView } from "./ui/SessionView";
 import { SetupView } from "./ui/SetupView";
 
-type Launch = LaunchProps<{ launchContext?: { pinId?: string } }>;
+type Launch = LaunchProps<{ launchContext?: { pinId?: string } & SelectionContext }>;
 
+/**
+ * Opening this view never reads the selection: in an open view, getSelectedText() can copy through the
+ * front app and hide the Raycast window. "Ask About Selection" reads it first and passes it in launchContext.
+ */
 export default function Command(props: Launch) {
   const setup = useMemo(currentSetup, []);
+  const launched = useMemo(() => launchSelection(props.launchContext), [props.launchContext]);
   if (setup.kind !== "ready") return <SetupView state={setup} />;
-  return <Ask pinId={props.launchContext?.pinId} />;
+  return <Ask pinId={props.launchContext?.pinId} launched={launched} />;
 }
 
-function Ask({ pinId }: { pinId?: string }) {
+function Ask({ pinId, launched }: { pinId?: string; launched: ReturnType<typeof launchSelection> }) {
   const services = useMemo(makeServices, []);
   const { push } = useNavigation();
   const [search, setSearch] = useState("");
-  const [selection, setSelection] = useState<string>();
+  const [selection, setSelection] = useState<string | undefined>(launched.selection);
   const [useSelection, setUseSelection] = useState(true);
   const [recents, setRecents] = useState<string[]>([]);
   const [pins, setPins] = useState<{ slot: PinSlot; record?: PinRecord }[]>([]);
@@ -55,33 +63,38 @@ function Ask({ pinId }: { pinId?: string }) {
 
   useEffect(() => {
     let live = true;
-    // Selected text is optional. Raycast throws when nothing is selected, so fail quietly.
-    const selected = getSelectedText()
-      .then((text) => text.trim() || undefined)
-      .catch(() => undefined);
-    void Promise.all([
-      selected,
-      loadRecents(services.kv).catch(() => []),
-      services.pins.listPins().catch(() => []),
-    ]).then(([text, recent, saved]) => {
-      if (!live) return;
-      setSelection(text);
-      setRecents(recent);
-      setPins(([1, 2, 3] as const).map((slot) => ({ slot, record: saved.find((pin) => pin.slot === slot)?.record })));
-      const target = pinId ? saved.find((pin) => pin.record.id === pinId)?.record : undefined;
-      if (target) setOpenPin(target);
-      else if (pinId)
-        void showToast({
-          style: Toast.Style.Failure,
-          title: "Pinned answer not found",
-          message: "It may have been replaced.",
-        });
-      setLoading(false);
-    });
+    void Promise.all([loadRecents(services.kv).catch(() => []), services.pins.listPins().catch(() => [])]).then(
+      ([recent, saved]) => {
+        if (!live) return;
+        setRecents(recent);
+        setPins(([1, 2, 3] as const).map((slot) => ({ slot, record: saved.find((pin) => pin.slot === slot)?.record })));
+        const target = pinId ? saved.find((pin) => pin.record.id === pinId)?.record : undefined;
+        if (target) setOpenPin(target);
+        else if (pinId)
+          void showToast({
+            style: Toast.Style.Failure,
+            title: "Pinned answer not found",
+            message: "It may have been replaced.",
+          });
+        setLoading(false);
+      },
+    );
     return () => {
       live = false;
     };
   }, [services, pinId]);
+
+  useEffect(() => {
+    if (launched.noSelection) void showToast({ style: Toast.Style.Failure, title: "No text selected" });
+  }, [launched]);
+
+  // The clipboard can be read without moving focus, so this is safe inside the open view.
+  const useClipboard = async () => {
+    const text = cleanSelection(await Clipboard.readText().catch(() => undefined));
+    if (!text) return void showToast({ style: Toast.Style.Failure, title: "Clipboard has no text" });
+    setSelection(text);
+    setUseSelection(true);
+  };
 
   // A widget opened this command for one pin: show that answer directly.
   if (openPin) return <PinnedAnswerView services={services} pin={openPin} />;
@@ -149,16 +162,24 @@ function Ask({ pinId }: { pinId?: string }) {
                   <Action title="Ask About Selection" icon={Icon.ArrowRight} onAction={() => run("", true)} />
                 )}
                 {toggle}
-                <Action.Push
-                  title="Show Selection"
-                  icon={Icon.Eye}
-                  target={<SelectionView text={selection} />}
-                />
+                <Action.Push title="Show Selection" icon={Icon.Eye} target={<SelectionView text={selection} />} />
                 {more}
               </ActionPanel>
             }
           />
-        ) : null}
+        ) : typed ? null : (
+          <List.Item
+            icon={Icon.Text}
+            title="Ask About Selected Text"
+            subtitle="Select text in any app, then run Ask About Selection"
+            actions={
+              <ActionPanel>
+                <Action title="Use Clipboard Text" icon={Icon.Clipboard} onAction={useClipboard} />
+                {more}
+              </ActionPanel>
+            }
+          />
+        )}
       </List.Section>
       {firstRun ? (
         <List.Section title="Try">
@@ -278,11 +299,7 @@ function MoreActions({ services }: { services: Services }) {
         shortcut={{ modifiers: ["cmd", "shift"], key: "r" }}
         onAction={() => launchCommand({ name: "receipts", type: LaunchType.UserInitiated })}
       />
-      <Action.Push
-        title="Connect Email"
-        icon={Icon.Envelope}
-        target={<OwnerEmailSetupView services={services} />}
-      />
+      <Action.Push title="Connect Email" icon={Icon.Envelope} target={<OwnerEmailSetupView services={services} />} />
       <Action.Push title="Connect Messages" icon={Icon.Message} target={<OwnerSetupView services={services} />} />
       <Action title="Open Extension Preferences" icon={Icon.Gear} onAction={openExtensionPreferences} />
     </ActionPanel.Section>
