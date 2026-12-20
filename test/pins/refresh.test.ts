@@ -101,23 +101,26 @@ it("keeps the saved tile when a paid query has no approval", async () => {
   expect(options.fetch).not.toHaveBeenCalled();
 });
 
-it("stores the approved run's receipt and totals today's reported charges", async () => {
-  const kv = new MemoryKV();
-  const pin = saved(await fromFixture(weather), approved());
-  await new PinStore(kv).savePin(1, pin);
-  const receipt = receiptForPin(pin, cap - 1);
-  await new Ledger(kv).append({ ...receipt, runId: "unknown-cost", reportedCostMicros: null });
-  const runner = vi.fn<QueryRunner>(async () => {
-    await new Ledger(kv).append(receipt);
-    return { data: { label: "Live weather" }, fetchedAt: now(), fromCache: false, receipt };
-  });
-  const makeQueryRunner = vi.fn(() => runner);
-  const result = await refreshPin(1, { ...config, kv, makeQueryRunner });
-  expect(result.error).toBeUndefined();
-  expect(makeQueryRunner).toHaveBeenCalledWith(expect.objectContaining({ maxCostMicros: cap, dailyCapMicros: cap }));
-  expect((await new PinStore(kv).getPin(1))?.last?.receipts).toEqual([receipt]);
-  expect(result.spend).toEqual({ reportedMicros: cap - 1, hasUnreported: true });
-});
+it.each([config, preview])(
+  "stores the approved run's receipt and totals today's reported charges in $mode",
+  async (context) => {
+    const kv = new MemoryKV();
+    const pin = saved(await fromFixture(weather), approved());
+    await new PinStore(kv).savePin(1, pin);
+    const receipt = receiptForPin(pin, cap - 1);
+    await new Ledger(kv).append({ ...receipt, runId: "unknown-cost", reportedCostMicros: null });
+    const runner = vi.fn<QueryRunner>(async () => {
+      await new Ledger(kv).append(receipt);
+      return { data: { label: "Live weather" }, fetchedAt: now(), fromCache: false, receipt };
+    });
+    const makeQueryRunner = vi.fn(() => runner);
+    const result = await refreshPin(1, { ...context, kv, makeQueryRunner });
+    expect(result.error).toBeUndefined();
+    expect(makeQueryRunner).toHaveBeenCalledWith(expect.objectContaining({ maxCostMicros: cap, dailyCapMicros: cap }));
+    expect((await new PinStore(kv).getPin(1))?.last?.receipts).toEqual([receipt]);
+    expect(result.spend).toEqual({ reportedMicros: cap - 1, hasUnreported: true });
+  },
+);
 
 it("keeps the saved spec when live inspect reports a changed price", async () => {
   const kv = new MemoryKV();

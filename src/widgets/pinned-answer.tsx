@@ -102,6 +102,12 @@ export function PinnedAnswer({ slot }: { slot: PinSlot }) {
     .join(" · ");
   const spec = withFreshness(pin.last.spec, freshness);
   return (
-    <OpenUITile spec={spec} actions={actions} isLoading={isLoading} error={spec.items.length ? undefined : error} />
+    <OpenUITile
+      spec={spec}
+      actions={actions}
+      isLoading={isLoading}
+      error={spec.items.length ? undefined : error}
+      emptySubtitle={freshness}
+    />
   );
 }
