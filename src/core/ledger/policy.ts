@@ -1,0 +1,82 @@
+import type { ToolDescriptor, ToolInput } from "../contracts";
+
+export interface Owner {
+  ownerEmail?: string;
+  ownerPhone?: string;
+}
+
+export function isAction(tool: Pick<ToolDescriptor, "endpoint" | "method" | "categories">) {
+  if (tool.method === "GET") return false;
+  return (
+    tool.categories?.some((c) => ["agentic-email", "agentic-phone", "agentic-messaging"].includes(c)) ||
+    /^\/(?:send-|place-|create-|provision-|messages\/send|assignments\/|spaces\/create|letters\/)/i.test(
+      tool.endpoint,
+    ) ||
+    /(?:^|[/-])(?:send|sms|email|call|calls|dial|deliver|notify|message|messages|invite|reply|forward|post|publish|buy|purchase|order|create|provision|delete|release|update)(?:[/-]|$)/i.test(
+      tool.endpoint,
+    )
+  );
+}
+
+export function ownerIdentity(value: unknown, owner: Owner) {
+  if (typeof value !== "string") return;
+  const normalized = value.trim().toLowerCase();
+  if (
+    /^[a-z0-9.!$%&'*+_=^-]+@[a-z0-9.-]+\.[a-z]+$/.test(normalized) &&
+    normalized === owner.ownerEmail?.trim().toLowerCase()
+  )
+    return normalized;
+  if (/^\+[1-9]\d{1,14}$/.test(value) && value === owner.ownerPhone?.trim()) return value;
+}
+
+function checkFields(value: unknown, root: unknown, owner: Owner) {
+  if (value === null || typeof value !== "object") return;
+  for (const [key, item] of Object.entries(value)) {
+    const field = key.toLowerCase().replace(/[_-]/g, "");
+    if (
+      [
+        "cc",
+        "bcc",
+        "replyto",
+        "headers",
+        "recipient",
+        "recipients",
+        "destination",
+        "participantids",
+        "tonumber",
+        "toemail",
+        "phone",
+        "email",
+      ].includes(field)
+    )
+      throw new Error("Remove additional recipients and routing fields.");
+    if (field === "to" || field === "handle") {
+      if (value !== root || key !== field || !ownerIdentity(item, owner))
+        throw new Error("Messages can only go to your configured email or phone.");
+    }
+    checkFields(item, root, owner);
+  }
+}
+
+/** Returns true for an action requiring interactive approval. Refuse ambiguous destinations. */
+export function assertSendPolicy(tool: ToolDescriptor, input: ToolInput, owner: Owner, approvedSpace?: string) {
+  const body = input.body && typeof input.body === "object" ? (input.body as ToolInput) : input;
+  const action =
+    isAction(tool) ||
+    (tool.method !== "GET" &&
+      /^(?:send|text|place a call|deliver|mail|call|notify|dial)\b/i.test(tool.title + " " + tool.description));
+  if (!action) return false;
+  checkFields(input, body, owner);
+  if (tool.provider === "photon" && tool.endpoint === "/messages/send") {
+    if (!approvedSpace || body.spaceId !== approvedSpace || "telegram" in body)
+      throw new Error("This conversation has no verified owner assignment.");
+    return true;
+  }
+  if ("spaceId" in body) throw new Error("This conversation has no verified owner assignment.");
+  if (/^\/(?:create-inboxes|provision-numbers)$/.test(tool.endpoint)) return true;
+  if (tool.endpoint === "/assignments/create" && !ownerIdentity(body.handle, owner))
+    throw new Error("Use your own iMessage handle.");
+  if (!ownerIdentity(body.to, owner) && !ownerIdentity(body.handle, owner))
+    throw new Error("Cannot verify the recipient of this action.");
+  return true;
+}

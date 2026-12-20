@@ -22,6 +22,7 @@ export class MonidError extends Error {
     readonly run?: MonidRun,
     readonly retryAfterMs?: number,
     readonly httpStatus?: number,
+    readonly rejectedPost = false,
   ) {
     super(messages[code]);
     this.name = "MonidError";
@@ -162,7 +163,13 @@ export class MonidClient {
                   : res.status >= 500
                     ? "UPSTREAM"
                     : "REQUEST";
-        throw new MonidError(code, undefined, retryAfterMs, res.status);
+        throw new MonidError(
+          code,
+          undefined,
+          retryAfterMs,
+          res.status,
+          path === "run" && [400, 401, 402, 403, 404, 422, 429].includes(res.status),
+        );
       }
       return { value: parse(data, res.status), retryAfterMs };
     } catch (err) {
