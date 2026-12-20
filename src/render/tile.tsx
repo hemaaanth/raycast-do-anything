@@ -6,16 +6,17 @@ interface Props {
   spec: WidgetSpec;
   actions?: ReactElement;
   error?: string;
+  emptySubtitle?: string;
   isLoading?: boolean;
 }
 
-export function OpenUITile({ spec, actions, error, isLoading = spec.isLoading }: Props) {
+export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoading = spec.isLoading }: Props) {
   const label = (title: string) => (spec.replay ? "Replay · " + title : title);
   const shared = { actions, isLoading: !error && isLoading };
   const entries = error ? [] : spec.items;
   const first = entries[0];
   const emptyTitle = label(error ? "Couldn’t refresh" : "No results");
-  const empty = <Widget.EmptyState title={emptyTitle} subtitle={error} />;
+  const empty = <Widget.EmptyState title={emptyTitle} subtitle={emptySubtitle} />;
   const props = entries.map(({ title, id, url }) => ({
     id,
     title: label(title),
@@ -77,7 +78,11 @@ export function OpenUITile({ spec, actions, error, isLoading = spec.isLoading }:
       );
     case "Status":
       return (
-        <Widget.Status {...shared} title={first ? label(first.title) : emptyTitle} subtitle={first?.value ?? error} />
+        <Widget.Status
+          {...shared}
+          title={first ? label(first.title) : emptyTitle}
+          subtitle={first?.value ?? emptySubtitle}
+        />
       );
   }
 }
