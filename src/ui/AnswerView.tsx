@@ -1,0 +1,175 @@
+import { Action, Clipboard, Form, ActionPanel, Icon, Keyboard, open, showHUD, useNavigation } from "@raycast/api";
+import { useEffect, useMemo, useState } from "react";
+import type { QueryResult, QueryRunner, Receipt, ToolDescriptor } from "../core/contracts";
+import type { Message } from "../agent/types";
+import { evaluate, type EvaluatedProgram } from "../openui";
+import { OpenUIScreen } from "../render";
+import { answerMarkdown, followUpHistory, routeIntent } from "./answer";
+import { PinForm } from "./PinForm";
+import { ReceiptView } from "./ReceiptView";
+import { RunToolScreen } from "./RunToolScreen";
+import type { Services } from "./services";
+import { SessionView } from "./SessionView";
+
+export interface AnswerProps {
+  services: Services;
+  request: string;
+  programText: string;
+  tools: ToolDescriptor[];
+  seed?: Record<string, QueryResult>;
+  replay: boolean;
+  history?: Message[];
+  receipts?: Receipt[];
+}
+
+const empty: EvaluatedProgram = {
+  root: null,
+  queries: [],
+  dataSources: [],
+  isLoading: true,
+  replay: false,
+  warnings: [],
+};
+
+/** The rendered answer. Queries without a saved result run free or return the last saved data; nothing paid runs here. */
+export function AnswerView(props: AnswerProps) {
+  const { services, programText, tools, seed, replay } = props;
+  const { push } = useNavigation();
+  const [program, setProgram] = useState<EvaluatedProgram>({ ...empty, replay });
+  const [error, setError] = useState<string>();
+
+  const runner: QueryRunner = useMemo(
+    () =>
+      replay
+        ? async () => {
+            throw new Error("Replay shows saved data only.");
+          }
+        : services.runner(),
+    [replay],
+  );
+
+  useEffect(() => {
+    const abort = new AbortController();
+    evaluate(programText, {
+      mode: "interactive",
+      signal: abort.signal,
+      queryRunner: runner,
+      tools,
+      seed,
+      replay,
+    })
+      .then((next) => {
+        if (abort.signal.aborted) return;
+        setProgram(next);
+        setError(undefined);
+      })
+      .catch((reason: Error) => {
+        if (abort.signal.aborted) return;
+        setError(reason.message);
+      });
+    return () => abort.abort();
+  }, [programText]);
+
+  const title = String(program.root?.props.title ?? "") || props.request;
+  const receipts = [
+    ...(props.receipts ?? []),
+    ...program.dataSources.flatMap(({ receipt }) => (receipt && !props.receipts?.includes(receipt) ? [receipt] : [])),
+  ];
+  const latest = receipts.at(-1);
+  const history = followUpHistory(props.history, props.request, programText);
+  const followUp = (text: string) =>
+    push(<SessionView services={services} request={{ request: text, history }} replay={replay} />);
+  const pin = () =>
+    push(<PinForm services={services} title={title} programText={programText} tools={tools} program={program} />);
+
+  const onIntent = (intent: Parameters<typeof routeIntent>[0]) =>
+    routeIntent(intent, {
+      openUrl: (url) => void open(url),
+      copy: (text) => void Clipboard.copy(text).then(() => showHUD("Copied")),
+      followUp,
+      pin,
+      runTool: (run) =>
+        push(
+          <RunToolScreen
+            services={services}
+            provider={run.provider}
+            endpoint={run.endpoint}
+            input={run.input}
+            replay={replay}
+          />,
+        ),
+    });
+
+  const ready = !error && !!program.root;
+  const appActions = (
+    <>
+      {ready && (
+        <Action title="Pin to Root Search" icon={Icon.Pin} shortcut={Keyboard.Shortcut.Common.Pin} onAction={pin} />
+      )}
+      {
+        <Action.Push
+          title="Ask Follow-Up"
+          icon={Icon.Bubble}
+          shortcut={{ modifiers: ["cmd"], key: "f" }}
+          target={<FollowUpForm onSubmit={followUp} />}
+        />
+      }
+      {latest && (
+        <Action.Push
+          title="Show Receipt"
+          icon={Icon.Receipt}
+          shortcut={{ modifiers: ["cmd", "shift"], key: "r" }}
+          target={<ReceiptView receipt={latest} />}
+        />
+      )}
+      {ready && (
+        <Action.CopyToClipboard
+          title="Copy as Markdown"
+          icon={Icon.Document}
+          shortcut={{ modifiers: ["cmd", "shift"], key: "m" }}
+          content={answerMarkdown(program.root)}
+        />
+      )}
+    </>
+  );
+
+  return (
+    <OpenUIScreen
+      program={program}
+      onIntent={onIntent}
+      isLoading={program.isLoading}
+      error={error}
+      appActions={appActions}
+    />
+  );
+}
+
+/** A short form for the next question. The answer so far goes along as history. */
+export function FollowUpForm({ onSubmit }: { onSubmit: (text: string) => void }) {
+  const [error, setError] = useState<string>();
+  return (
+    <Form
+      navigationTitle="Ask Follow-Up"
+      actions={
+        <ActionPanel>
+          <Action.SubmitForm
+            title="Ask"
+            icon={Icon.ArrowRight}
+            onSubmit={({ text }: { text: string }) => {
+              if (!text.trim()) return setError("Type a question.");
+              onSubmit(text.trim());
+            }}
+          />
+        </ActionPanel>
+      }
+    >
+      <Form.TextArea
+        id="text"
+        title="Follow-Up"
+        placeholder="What next?"
+        error={error}
+        onChange={() => setError(undefined)}
+      />
+    </Form>
+  );
+}

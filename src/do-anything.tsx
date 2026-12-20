@@ -1,9 +1,254 @@
-import { List } from "@raycast/api";
+import {
+  Action,
+  ActionPanel,
+  Color,
+  Icon,
+  Keyboard,
+  LaunchType,
+  List,
+  Toast,
+  getSelectedText,
+  launchCommand,
+  openExtensionPreferences,
+  showToast,
+  useNavigation,
+  type LaunchProps,
+} from "@raycast/api";
+import { useEffect, useMemo, useState } from "react";
+import type { PinRecord, PinSlot } from "./pins/store";
+import { AnswerView } from "./ui/AnswerView";
+import { buildRequest, examples, loadRecents, matchesSearch, rememberRequest, selectionLabel } from "./ui/ask";
+import { OwnerSetupView } from "./ui/OwnerSetupView";
+import { currentSetup, services as makeServices, type Services } from "./ui/services";
+import { SessionView } from "./ui/SessionView";
+import { SetupView } from "./ui/SetupView";
 
-export default function Command() {
+type Launch = LaunchProps<{ launchContext?: { pinId?: string } }>;
+
+export default function Command(props: Launch) {
+  const setup = useMemo(currentSetup, []);
+  if (setup.kind !== "ready") return <SetupView state={setup} />;
+  return <Ask replay={setup.replay} pinId={props.launchContext?.pinId} />;
+}
+
+const replayTag = { tag: { value: "Replay", color: Color.Purple } };
+
+function Ask({ replay, pinId }: { replay: boolean; pinId?: string }) {
+  const services = useMemo(makeServices, []);
+  const { push } = useNavigation();
+  const [search, setSearch] = useState("");
+  const [selection, setSelection] = useState<string>();
+  const [useSelection, setUseSelection] = useState(true);
+  const [recents, setRecents] = useState<string[]>([]);
+  const [pins, setPins] = useState<{ slot: PinSlot; record?: PinRecord }[]>([]);
+  const [openPin, setOpenPin] = useState<PinRecord>();
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let live = true;
+    // Selected text is optional. Raycast throws when nothing is selected, so fail quietly.
+    const selected = getSelectedText()
+      .then((text) => text.trim() || undefined)
+      .catch(() => undefined);
+    void Promise.all([
+      selected,
+      loadRecents(services.kv).catch(() => []),
+      services.pins.listPins().catch(() => []),
+    ]).then(([text, recent, saved]) => {
+      if (!live) return;
+      setSelection(text);
+      setRecents(recent);
+      setPins(([1, 2, 3] as const).map((slot) => ({ slot, record: saved.find((pin) => pin.slot === slot)?.record })));
+      const target = pinId ? saved.find((pin) => pin.record.id === pinId)?.record : undefined;
+      if (target) setOpenPin(target);
+      else if (pinId)
+        void showToast({
+          style: Toast.Style.Failure,
+          title: "Pinned answer not found",
+          message: "It may have been replaced.",
+        });
+      setLoading(false);
+    });
+    return () => {
+      live = false;
+    };
+  }, [services, pinId]);
+
+  // A widget opened this command for one pin: show that answer directly.
+  if (openPin) return <PinnedAnswerView services={services} pin={openPin} replay={replay} />;
+
+  const run = (text: string, withSelection = useSelection) => {
+    const request = buildRequest(text, selection, withSelection);
+    if (!request) return;
+    if (text.trim()) {
+      setRecents((list) =>
+        [text.trim(), ...list.filter((item) => item.toLowerCase() !== text.trim().toLowerCase())].slice(0, 5),
+      );
+      void rememberRequest(services.kv, text).catch(() => undefined);
+    }
+    push(<SessionView services={services} request={request} replay={replay} />);
+  };
+
+  const more = <MoreActions services={services} />;
+  const toggle = selection ? (
+    <Action
+      title={useSelection ? "Stop Using Selection" : "Use Selection"}
+      icon={useSelection ? Icon.Circle : Icon.CheckCircle}
+      shortcut={{ modifiers: ["cmd"], key: "t" }}
+      onAction={() => setUseSelection((value) => !value)}
+    />
+  ) : null;
+  const typed = search.trim();
+  const shownRecents = recents.filter((item) => matchesSearch(item, search) && item !== typed);
+  const filled = pins.filter((pin) => pin.record);
+  const firstRun = !loading && !recents.length && !filled.length && !typed;
+  const accessories = replay ? [replayTag] : [];
+
   return (
-    <List searchBarPlaceholder="What would you like to do?">
-      <List.EmptyView title="Ask a question" description="Type a request or select text in another app." />
+    <List
+      isLoading={loading}
+      filtering={false}
+      searchText={search}
+      onSearchTextChange={setSearch}
+      searchBarPlaceholder="What would you like to do?"
+      navigationTitle={replay ? "Do Anything · Replay" : "Do Anything"}
+    >
+      <List.Section>
+        {typed ? (
+          <List.Item
+            icon={{ source: Icon.Stars, tintColor: Color.Blue }}
+            title={typed}
+            subtitle={selection && useSelection ? "With selected text" : undefined}
+            accessories={accessories}
+            actions={
+              <ActionPanel>
+                <Action title="Run Request" icon={Icon.ArrowRight} onAction={() => run(typed)} />
+                {toggle}
+                {more}
+              </ActionPanel>
+            }
+          />
+        ) : null}
+        {selection ? (
+          <List.Item
+            icon={useSelection ? { source: Icon.CheckCircle, tintColor: Color.Green } : Icon.Circle}
+            title={selectionLabel(selection)}
+            subtitle={useSelection ? undefined : "Off"}
+            accessories={accessories}
+            actions={
+              <ActionPanel>
+                {typed ? (
+                  <Action title="Run Request" icon={Icon.ArrowRight} onAction={() => run(typed)} />
+                ) : (
+                  <Action title="Ask About Selection" icon={Icon.ArrowRight} onAction={() => run("", true)} />
+                )}
+                {toggle}
+                {more}
+              </ActionPanel>
+            }
+          />
+        ) : null}
+      </List.Section>
+      {firstRun ? (
+        <List.Section title="Try">
+          {examples.map((example) => (
+            <List.Item
+              key={example.title}
+              icon={Icon.LightBulb}
+              title={example.title}
+              accessories={[{ text: example.tool }, ...accessories]}
+              actions={
+                <ActionPanel>
+                  <Action title="Run Example" icon={Icon.ArrowRight} onAction={() => run(example.title, false)} />
+                  <Action title="Edit Example" icon={Icon.Pencil} onAction={() => setSearch(example.title)} />
+                  {more}
+                </ActionPanel>
+              }
+            />
+          ))}
+        </List.Section>
+      ) : null}
+      {shownRecents.length ? (
+        <List.Section title="Recent">
+          {shownRecents.map((text) => (
+            <List.Item
+              key={text}
+              icon={Icon.Clock}
+              title={text}
+              accessories={accessories}
+              actions={
+                <ActionPanel>
+                  <Action title="Run Again" icon={Icon.ArrowRight} onAction={() => run(text, false)} />
+                  <Action
+                    title="Edit Request"
+                    icon={Icon.Pencil}
+                    shortcut={Keyboard.Shortcut.Common.Edit}
+                    onAction={() => setSearch(text)}
+                  />
+                  {more}
+                </ActionPanel>
+              }
+            />
+          ))}
+        </List.Section>
+      ) : null}
+      {!typed && pins.length ? (
+        <List.Section title="Pinned Answers">
+          {pins.map(({ slot, record }) => (
+            <List.Item
+              key={slot}
+              icon={record ? { source: Icon.Pin, tintColor: Color.Orange } : Icon.PinDisabled}
+              title={record ? record.title : `Slot ${slot} is empty`}
+              subtitle={`Pinned Answer ${slot}`}
+              accessories={
+                record ? [{ text: record.paid ? "Paid refresh" : "Free refresh" }, ...accessories] : accessories
+              }
+              actions={
+                record ? (
+                  <ActionPanel>
+                    <Action
+                      title="Open Pinned Answer"
+                      icon={Icon.ArrowRight}
+                      onAction={() => push(<PinnedAnswerView services={services} pin={record} replay={replay} />)}
+                    />
+                    {more}
+                  </ActionPanel>
+                ) : (
+                  <ActionPanel>{more}</ActionPanel>
+                )
+              }
+            />
+          ))}
+        </List.Section>
+      ) : null}
     </List>
+  );
+}
+
+function PinnedAnswerView({ services, pin, replay }: { services: Services; pin: PinRecord; replay: boolean }) {
+  return (
+    <AnswerView
+      services={services}
+      request={pin.title}
+      programText={pin.programText}
+      tools={pin.tools}
+      replay={replay}
+      receipts={pin.last?.receipts}
+    />
+  );
+}
+
+function MoreActions({ services }: { services: Services }) {
+  return (
+    <ActionPanel.Section>
+      <Action
+        title="Show Receipts"
+        icon={Icon.Receipt}
+        shortcut={{ modifiers: ["cmd", "shift"], key: "r" }}
+        onAction={() => launchCommand({ name: "receipts", type: LaunchType.UserInitiated })}
+      />
+      <Action.Push title="Connect Messages" icon={Icon.Message} target={<OwnerSetupView services={services} />} />
+      <Action title="Open Extension Preferences" icon={Icon.Gear} onAction={openExtensionPreferences} />
+    </ActionPanel.Section>
   );
 }

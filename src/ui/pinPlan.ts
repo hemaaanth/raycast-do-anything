@@ -1,0 +1,46 @@
+// Price math for pinning an answer. Pure, so the Pin screen rules are testable.
+import { classifyPrice, type Query, type ToolDescriptor } from "../core/contracts";
+import { formatMicros } from "../core/ledger";
+
+export const refreshChoices = [
+  { seconds: 900, title: "Every 15 minutes" },
+  { seconds: 1800, title: "Every 30 minutes" },
+  { seconds: 3600, title: "Every hour" },
+  { seconds: 14_400, title: "Every 4 hours" },
+  { seconds: 86_400, title: "Once a day" },
+] as const;
+
+export type PinPrice =
+  { kind: "free" } | { kind: "paid"; perRefreshMicros: number } | { kind: "refused"; reason: string };
+
+/** Paid pins need an exact price for every query. Per-result prices cannot refresh unattended. */
+export function pinPrice(queries: Query[], tools: readonly ToolDescriptor[]): PinPrice {
+  const byId = new Map(tools.map((tool) => [tool.provider + tool.endpoint, tool]));
+  let total = 0;
+  for (const query of queries) {
+    const price = classifyPrice(byId.get(query.tool)?.price);
+    if (price.kind === "estimate")
+      return {
+        kind: "refused",
+        reason: "This answer uses a per-result price, so it cannot refresh on its own. You can still open it here.",
+      };
+    if (price.kind !== "exact")
+      return { kind: "refused", reason: "Monid did not give a fixed price for this answer, so it cannot refresh." };
+    total += price.amountMicros;
+  }
+  return total > 0 ? { kind: "paid", perRefreshMicros: total } : { kind: "free" };
+}
+
+export function refreshesPerDay(intervalSeconds: number) {
+  return Math.floor(86_400 / intervalSeconds);
+}
+
+/** The most this pin can spend in a day at the chosen interval. */
+export function dailyMaxMicros(perRefreshMicros: number, intervalSeconds: number) {
+  return perRefreshMicros * refreshesPerDay(intervalSeconds);
+}
+
+export function pinMath(perRefreshMicros: number, intervalSeconds: number) {
+  const count = refreshesPerDay(intervalSeconds);
+  return `${formatMicros(perRefreshMicros)} per refresh × ${count} refresh${count === 1 ? "" : "es"} a day = up to ${formatMicros(dailyMaxMicros(perRefreshMicros, intervalSeconds))} a day`;
+}

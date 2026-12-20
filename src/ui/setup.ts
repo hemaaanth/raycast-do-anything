@@ -30,13 +30,10 @@ export function setupState(prefs: Preferences, monidKey: string, canUseRaycastAI
   if (provider === "replay") return { kind: "ready", replay: true, dailyCapMicros };
   if (!monidKey.trim()) return { kind: "missing-monid" };
   const anthropic = !!prefs.anthropicApiKey?.trim();
-  const openai = !!prefs.openaiBaseUrl?.trim() && !!prefs.openaiApiKey?.trim();
+  // The OpenAI base URL is optional; the agent defaults to api.openai.com.
+  const openai = !!prefs.openaiApiKey?.trim();
   if (provider === "anthropic" && !anthropic) return { kind: "missing-llm", preference: "Anthropic API Key" };
-  if (provider === "openai" && !openai)
-    return {
-      kind: "missing-llm",
-      preference: prefs.openaiBaseUrl?.trim() ? "OpenAI API Key" : "OpenAI Base URL",
-    };
+  if (provider === "openai" && !openai) return { kind: "missing-llm", preference: "OpenAI API Key" };
   if (provider === "raycast" && !canUseRaycastAI) return { kind: "missing-llm", preference: "AI Provider" };
   if (provider === "auto" && !anthropic && !openai && !canUseRaycastAI)
     return { kind: "missing-llm", preference: "AI Provider" };

@@ -79,12 +79,12 @@ export type SessionView =
   | { screen: "working" }
   | { screen: "confirm"; event: ConfirmEvent; running: boolean }
   | { screen: "ask"; event: AskEvent }
-  | { screen: "answer"; streaming: boolean }
+  | { screen: "answer" }
   | { screen: "receipt"; receipt: Receipt }
   | { screen: "error"; code: string; message: string }
   | { screen: "declined" };
 
-/** One clear path: a pending decision first, then the newest answer, then the run's receipt. */
+/** One clear path: a pending decision first, then the newest answer, then the finished run's receipt. */
 export function sessionView(state: SessionState): SessionView {
   const { confirm } = state;
   const confirmReceipt = confirm && state.receipts.find((r) => r.at > confirm.at);
@@ -93,10 +93,10 @@ export function sessionView(state: SessionState): SessionView {
     return { screen: "confirm", event: confirm, running: true };
   if (state.ask) return { screen: "ask", event: state.ask };
   const programIsNewest = state.program && (!confirmReceipt || state.program.at > confirmReceipt.at);
-  if (programIsNewest) return { screen: "answer", streaming: false };
-  if (confirmReceipt) return { screen: "receipt", receipt: confirmReceipt };
+  if (programIsNewest) return { screen: "answer" };
+  // A finished run with no answer after it ends on its receipt. Until then the steps keep showing.
+  if (confirmReceipt && (state.done || state.error)) return { screen: "receipt", receipt: confirmReceipt };
   if (state.error) return { screen: "error", ...state.error };
-  if (state.draft) return { screen: "answer", streaming: true };
   if (confirm?.decision === "declined" && state.done) return { screen: "declined" };
   return { screen: "working" };
 }
