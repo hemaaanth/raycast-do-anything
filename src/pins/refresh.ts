@@ -1,9 +1,10 @@
 import { classifyPrice, type KV, type QueryRunner } from "../core/contracts";
+import { Ledger } from "../core/ledger";
 import type { PinApproval } from "../core/monid";
 import { evaluate, queryKey } from "../openui";
 import { toWidgetSpec } from "../render/spec";
 import { planPin } from "./program";
-import { PinStore, type PinRecord, type PinSlot } from "./store";
+import { pinInterval, PinStore, type PinRecord, type PinSlot } from "./store";
 
 const timeoutMs = 25_000;
 
@@ -19,6 +20,7 @@ interface RefreshOptions {
 export interface PinRefresh {
   pin?: PinRecord;
   error?: string;
+  spend?: { reportedMicros: number | null; hasUnreported: boolean };
 }
 
 export async function refreshPin(
@@ -30,6 +32,7 @@ export async function refreshPin(
   const combined = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
   const timer = setTimeout(() => deadline.abort(new Error("Refresh timed out.")), timeoutMs);
   let pin: PinRecord | undefined;
+  let spend: PinRefresh["spend"];
   const startedAt = now();
 
   let onAbort: () => void = () => undefined;
@@ -39,18 +42,37 @@ export async function refreshPin(
     else combined.addEventListener("abort", onAbort, { once: true });
   });
 
+  async function todaySpend(id: string) {
+    const date = new Date(now()).toISOString().slice(0, 10);
+    const receipts = (await new Ledger(kv).list()).filter(
+      (receipt) =>
+        receipt.source === "live" && receipt.pinId === id && new Date(receipt.startedAt).toISOString().startsWith(date),
+    );
+    const amounts = receipts.flatMap((receipt) =>
+      receipt.reportedCostMicros === null ? [] : [receipt.reportedCostMicros],
+    );
+    return {
+      reportedMicros: amounts.length ? amounts.reduce((sum, value) => sum + value, 0) : null,
+      hasUnreported: receipts.length > amounts.length,
+    };
+  }
+
   async function run(): Promise<PinRefresh> {
     pin = await store.getPin(slot);
     combined.throwIfAborted();
     onCached?.(pin);
     if (!pin || pin.last?.spec.replay) return { pin };
+    if (pin.paid) spend = await todaySpend(pin.id);
+    if (pin.last && startedAt - pin.last.fetchedAt < pinInterval(pin) * 1000) {
+      return { pin, spend, error: pin.last.error };
+    }
     const { parsed, tools, queries } = await planPin(pin);
-    if (!queries.length) return { pin };
+    if (!queries.length) return { pin, spend };
     const approvals = new Map<string, PinApproval>();
     let total = 0;
     for (const query of queries) {
       const price = classifyPrice(tools.get(query.tool)?.price);
-      if (price.kind !== "exact") return { pin, error: "This price cannot refresh." };
+      if (price.kind !== "exact") return { pin, spend, error: "This price cannot refresh." };
       total += price.amountMicros;
       approvals.set(queryKey(query), {
         query,
@@ -60,27 +82,27 @@ export async function refreshPin(
       });
     }
     if (total > 0 && (!pin.paid || total > pin.paid.perRefreshMaxMicros || total > pin.paid.dailyCapMicros)) {
-      return { pin, error: "Refresh needs approval." };
+      return { pin, spend, error: "Refresh needs approval." };
     }
-    if (total > 0 && mode === "preview") return { pin, error: "Paid refresh available from Actions." };
 
     const current = pin;
     if (!(await store.claimRefresh(slot, current.id, startedAt, combined))) {
       pin = await store.getPin(slot);
-      return { pin, error: pin?.last?.error };
+      return { pin, spend, error: pin?.last?.error };
     }
 
     try {
       const program = await evaluate(parsed, {
         tools: current.tools,
-        mode: "widget-refresh",
+        // A scheduled refresh uses the stored approval in either Raycast launch context.
+        mode: mode === "preview" ? "widget-refresh" : mode,
         signal: combined,
         queryRunner: async (query, context) => {
           const approval = approvals.get(queryKey(query));
           if (!approval) throw new Error("This query was not approved for refresh.");
           context.signal?.throwIfAborted();
           const result = await makeQueryRunner(approval)(query, context);
-          if (result.fromCache) throw new Error("Using the last saved result.");
+          if (result.fromCache) throw new Error(result.cacheReason ?? "Using the last saved result.");
           return result;
         },
       });
@@ -91,20 +113,22 @@ export async function refreshPin(
         receipts: program.dataSources.flatMap(({ receipt }) => (receipt ? [receipt] : [])),
       };
       pin = await store.finishRefresh(slot, current.id, startedAt, last, combined);
-      return { pin };
+      if (pin?.paid) spend = await todaySpend(pin.id);
+      return { pin, spend };
     } catch (error) {
       combined.throwIfAborted();
       const message = error instanceof Error ? error.message : "Couldn’t refresh.";
       const last = current.last && { ...current.last, error: message };
       pin = await store.finishRefresh(slot, current.id, startedAt, last, combined);
-      return { pin, error: message };
+      if (pin?.paid) spend = await todaySpend(pin.id);
+      return { pin, spend, error: message };
     }
   }
 
   try {
     return await Promise.race([run(), stopped]);
   } catch (error) {
-    return { pin, error: error instanceof Error ? error.message : "Couldn’t refresh." };
+    return { pin, spend, error: error instanceof Error ? error.message : "Couldn’t refresh." };
   } finally {
     clearTimeout(timer);
     combined.removeEventListener("abort", onAbort);

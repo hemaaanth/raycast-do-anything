@@ -1,6 +1,6 @@
 import { Action, ActionPanel, Icon, LaunchType, Widget, getPreferenceValues, launchCommand } from "@raycast/api";
 import { useEffect, useState } from "react";
-import { parseUsd } from "../core/ledger";
+import { formatMicros, parseUsd } from "../core/ledger";
 import { createQueryRunner, MonidClient, type PinApproval } from "../core/monid";
 import { getMonidApiKey, raycastKV } from "../core/storage/raycast";
 import { refreshPin, type PinRefresh } from "../pins/refresh";
@@ -51,7 +51,7 @@ export function PinnedAnswer({ slot }: { slot: PinSlot }) {
     void refreshPin(slot, {
       kv: raycastKV,
       makeQueryRunner,
-      mode: "preview",
+      mode: "widget-refresh",
       signal: controller.signal,
       onCached: (pin) => setResult({ pin, error: pin?.last?.error }),
     }).then((next) => {
@@ -62,7 +62,7 @@ export function PinnedAnswer({ slot }: { slot: PinSlot }) {
     return () => controller.abort();
   }, [slot]);
 
-  const { pin, error } = result;
+  const { pin, error, spend } = result;
   const actions = pin ? (
     <ActionPanel>
       <Action
@@ -72,18 +72,6 @@ export function PinnedAnswer({ slot }: { slot: PinSlot }) {
           launchCommand({ name: "do-anything", type: LaunchType.UserInitiated, context: { pinId: pin.id } })
         }
       />
-      {pin.paid && !pin.last?.spec.replay ? (
-        <Action
-          title="Refresh Approved Pin"
-          icon={Icon.ArrowClockwise}
-          onAction={async () => {
-            setLoading(true);
-            const next = await refreshPin(slot, { kv: raycastKV, makeQueryRunner, mode: "widget-refresh" });
-            setResult(next);
-            setLoading(false);
-          }}
-        />
-      ) : null}
     </ActionPanel>
   ) : undefined;
 
@@ -98,7 +86,20 @@ export function PinnedAnswer({ slot }: { slot: PinSlot }) {
     );
   }
 
-  const freshness = [error && "Stale", age(pin.last.fetchedAt)].filter(Boolean).join(" · ");
+  const reason = error?.includes("price changed")
+    ? "Price changed. Open to approve again."
+    : error?.includes("daily spending limit")
+      ? "Daily limit reached."
+      : error;
+  const cost = spend && `Today ${formatMicros(spend.reportedMicros)}`;
+  const freshness = [
+    reason,
+    age(pin.last.fetchedAt),
+    cost,
+    spend?.hasUnreported && spend.reportedMicros !== null && "Some charges not reported",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const spec = withFreshness(pin.last.spec, freshness);
   return (
     <OpenUITile spec={spec} actions={actions} isLoading={isLoading} error={spec.items.length ? undefined : error} />

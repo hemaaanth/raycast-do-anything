@@ -2,6 +2,7 @@ import type { KV, Receipt, SharedKV, ToolDescriptor } from "../core/contracts";
 import type { WidgetSpec } from "../render/spec";
 import { planPin } from "./program";
 
+export const paidPinMinIntervalSeconds = 900;
 export const pinSlots = [1, 2, 3] as const;
 export type PinSlot = (typeof pinSlots)[number];
 
@@ -76,6 +77,10 @@ function isPin(value: unknown): value is PinRecord {
   );
 }
 
+export function pinInterval(pin: PinRecord) {
+  return Math.max(pin.intervalSeconds, pin.paid ? paidPinMinIntervalSeconds : 10);
+}
+
 interface StoredPin extends PinRecord {
   refresh?: { startedAt: number; pending: boolean };
 }
@@ -88,7 +93,8 @@ export class PinStore {
   async savePin(slot: PinSlot, record: PinRecord): Promise<void> {
     if (!isPin(record)) throw new Error("Invalid pin.");
     await planPin(record);
-    await this.exclusive(() => this.kv.set(keyFor(slot), record));
+    const intervalSeconds = pinInterval(record);
+    await this.exclusive(() => this.kv.set(keyFor(slot), { ...record, intervalSeconds }));
   }
 
   getPin(slot: PinSlot): Promise<PinRecord | undefined> {
@@ -118,7 +124,7 @@ export class PinStore {
       const pin = await this.read(slot);
       if (pin?.id !== id) return false;
       const previous = Math.max(pin.last?.fetchedAt ?? -Infinity, pin.refresh?.startedAt ?? -Infinity);
-      const interval = Math.max(pin.intervalSeconds * 1000, pin.refresh?.pending ? 25_000 : 0);
+      const interval = Math.max(pinInterval(pin) * 1000, pin.refresh?.pending ? 25_000 : 0);
       if (startedAt - previous < interval) return false;
       signal.throwIfAborted();
       await this.kv.set<StoredPin>(keyFor(slot), { ...pin, refresh: { startedAt, pending: true } });
