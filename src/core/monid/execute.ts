@@ -1,22 +1,26 @@
-import type { Receipt } from "../contracts";
+import { usdMicros, type Receipt } from "../contracts";
 import type { SpendGuard } from "../ledger";
 import { MonidClient, MonidError, type MonidRun, type RunRequest } from "./client";
 
 export function receiptFor(run: MonidRun, maxCostMicros: number, startedAt: number): Receipt {
   const reported = run.billing?.reportedCost;
+  // The poll endpoint may report only cost, in dollars, even for a billed run.
   const reportedCostMicros =
-    reported?.currency === "USD" &&
-    reported.unit === "MICRO_DOLLAR" &&
-    Number.isSafeInteger(reported.value) &&
-    reported.value >= 0
-      ? reported.value
-      : null;
+    reported == null
+      ? usdMicros(run.cost)
+      : reported?.currency === "USD" &&
+          reported.unit === "MICRO_DOLLAR" &&
+          Number.isSafeInteger(reported.value) &&
+          reported.value >= 0
+        ? reported.value
+        : null;
   return {
     runId: run.runId,
     provider: run.provider,
     endpoint: run.endpoint,
     status: run.status,
     reportedCostMicros,
+    costSource: reportedCostMicros === null ? null : reported ? "billing.reportedCost" : "cost",
     maxCostMicros,
     startedAt,
     finishedAt: Date.now(),

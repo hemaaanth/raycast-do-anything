@@ -26,8 +26,9 @@ export interface Receipt {
   provider: string;
   endpoint: string;
   status: RunStatus;
-  /** Only from billing.reportedCost. Missing charges must display as "not reported". */
+  /** Monid-reported run charge. Missing charges must display as "not reported". */
   reportedCostMicros: number | null;
+  costSource?: "billing.reportedCost" | "cost" | null;
   maxCostMicros: number;
   startedAt: number;
   finishedAt: number;
@@ -75,15 +76,18 @@ export interface KV {
 export type PriceClassification =
   { kind: "exact"; amountMicros: number } | { kind: "estimate"; unitPriceMicros: number } | { kind: "unsupported" };
 
-/** Refuse sub-micro precision instead of rounding a cap up or down. */
+/** Reject values that cannot round-trip through integer millionths of USD. */
+export function usdMicros(amount?: { value: number; currency: string } | null): number | null {
+  if (amount?.currency !== "USD") return null;
+  const micros = Math.round(amount.value * 1_000_000);
+  return Number.isSafeInteger(micros) && micros >= 0 && micros / 1_000_000 === amount.value ? micros : null;
+}
+
 export function classifyPrice(price: ToolPrice | null | undefined): PriceClassification {
-  if (price?.amount?.currency === "USD") {
-    const value = price.amount.value;
-    const micros = Math.round(value * 1_000_000);
-    if (Number.isSafeInteger(micros) && micros >= 0 && micros / 1_000_000 === value) {
-      if (price.type === "PER_CALL") return { kind: "exact", amountMicros: micros };
-      if (price.type === "PER_RESULT") return { kind: "estimate", unitPriceMicros: micros };
-    }
+  const micros = usdMicros(price?.amount);
+  if (micros !== null) {
+    if (price?.type === "PER_CALL") return { kind: "exact", amountMicros: micros };
+    if (price?.type === "PER_RESULT") return { kind: "estimate", unitPriceMicros: micros };
   }
   return { kind: "unsupported" };
 }

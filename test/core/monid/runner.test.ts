@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { createQueryRunner, MonidClient, receiptFor } from "../../../src/core/monid";
 import { Ledger, assertSendPolicy } from "../../../src/core/ledger";
 import { MemoryKV } from "../../../src/core/storage";
+import polled from "../fixtures/get-weather-charge.json";
 import finished from "../fixtures/r0-photon-platforms-list.json";
 import free from "../fixtures/i-photon-platforms-list.json";
 import weather from "../fixtures/i-weather.json";
@@ -31,6 +32,7 @@ const result = {
   endpoint: weather.endpoint,
   price: weather.price,
   billing: undefined,
+  cost: undefined,
 };
 
 it("never contacts Monid on preview, including misses", async () => {
@@ -40,12 +42,12 @@ it("never contacts Monid on preview, including misses", async () => {
   await expect(runner(query, widget)).rejects.toThrow(/Approve/);
   expect(options.fetch).not.toHaveBeenCalled();
 });
-it("serves canonical cache hits and keeps missing billing null even with top-level cost", async () => {
+it("serves canonical cache hits and leaves unreported charges null", async () => {
   const options = kvSetup();
   options.fetch.mockResolvedValueOnce(Response.json(weather)).mockResolvedValueOnce(Response.json(result));
   const runner = createQueryRunner({ ...options, confirmation });
   const live = await runner(query, interactive);
-  expect(live.receipt?.reportedCostMicros).toBeNull();
+  expect(live.receipt).toMatchObject({ reportedCostMicros: null, costSource: null });
   expect(await runner({ ...query, args: { body: { place: "London", days: 2 } } }, preview)).toEqual({
     ...live,
     fromCache: true,
@@ -156,5 +158,31 @@ it("refuses additional, nested, unknown and unowned recipients", async () => {
     expect(() =>
       assertSendPolicy(tool, { body: { to: ownerEmail }, queryParams: { to: "other@example.com" } }, options),
     ).toThrow();
+  }
+});
+
+it("uses USD cost on a polled run with null billing and settles the reported amount", async () => {
+  const options = kvSetup();
+  const accepted = { ...result, status: "RUNNING", output: undefined, providerResponse: undefined };
+  options.fetch
+    .mockResolvedValueOnce(Response.json(weather))
+    .mockResolvedValueOnce(Response.json(accepted, { status: 202, headers: { "Retry-After": "0" } }))
+    .mockResolvedValueOnce(Response.json({ ...result, ...polled }));
+  const live = await createQueryRunner({ ...options, confirmation })(query, interactive);
+  expect(options.fetch.mock.calls[2][1]?.method).toBe("GET");
+  expect(live.receipt).toMatchObject({ reportedCostMicros: 950, costSource: "cost" });
+  expect(await new Ledger(options.kv).totalToday()).toBe(950);
+});
+it("prefers reported zero and rejects non-USD or fractional micros", () => {
+  const run = { ...finished, status: "COMPLETED" as const, cost: polled.cost };
+  expect(receiptFor(run, 950, 0)).toMatchObject({ reportedCostMicros: 0, costSource: "billing.reportedCost" });
+  for (const cost of [
+    { currency: "EUR", value: 1 },
+    { currency: "USD", value: 0.0000001 },
+  ]) {
+    expect(receiptFor({ ...run, billing: null, cost }, 950, 0)).toMatchObject({
+      reportedCostMicros: null,
+      costSource: null,
+    });
   }
 });

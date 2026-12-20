@@ -79,6 +79,7 @@ const runSchema = z.looseObject({
     "TIMED_OUT",
   ] satisfies RunStatus[]),
   providerResponse: z.object({ httpStatus: z.number().optional(), error: z.unknown().optional() }).optional(),
+  cost: z.object({ value: z.number(), currency: z.string() }).nullish(),
   billing: z
     .object({ reportedCost: z.object({ value: z.number(), currency: z.string(), unit: z.string() }).nullish() })
     .nullish(),

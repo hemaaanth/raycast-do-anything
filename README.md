@@ -42,3 +42,9 @@ npm run cli -- run crawl4ai /open-meteo/forecast \
   Unknown charges hold their full reservation for the day. Receipt totals include reported charges only.
 - Run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build` locally.
   The tests use captured response fixtures and injected fetch functions.
+
+Receipts use Monid’s `billing.reportedCost` in millionths of USD. When that field
+is absent or null, the [run record](https://monid.ai/docs/api-reference/runs/get-a-run.md)
+can still supply `cost` in USD. The receipt records the source in `costSource`.
+If neither field reports a charge, the receipt says “not reported”.
+Wallet balances can take a few seconds to reflect a finished run.

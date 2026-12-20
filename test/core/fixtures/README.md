@@ -1,4 +1,4 @@
-These are free API captures from 2026-12-20, copied from the coordinator's
+The d2, i, r0 and wallet files are free API captures from 2026-12-20, copied from the coordinator's
 `fixtures/monid-live-shapes` branch. The workspace ID is redacted.
 
 - d2 – POST /v1/discover/endpoints with q and limit
@@ -12,3 +12,8 @@ and [poll schema](https://monid.ai/docs/api-reference/runs/get-a-run.md).
 The published @monid-ai/cli 0.2.0 still uses /v1/discover with results.
 Here we use the [current route](https://monid.ai/docs/api-reference/discover/semantic-endpoint-search-ranked-cards.md)
 with items. Inspect wraps separate input schemas for body, queryParams and pathParams.
+
+`get-weather-charge.json` contains only the billing fields observed by the
+coordinator in a live GET /v1/runs/{runId} for the weather endpoint on
+2026-12-20. This paid check ran on the owner's Mac. The polling test uses
+those fields with the captured run envelope to simulate the asynchronous path.
