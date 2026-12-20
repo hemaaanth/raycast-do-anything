@@ -1,6 +1,6 @@
-import { isAction } from "../core/ledger/policy";
-import { evaluate as expression, evaluateRoot } from "@openuidev/lang-core";
-import type { Query, QueryResult } from "../core/contracts";
+import { isAction, assertSendPolicy } from "../core/ledger/policy";
+import { evaluate as expression, evaluateRoot, isElementNode } from "@openuidev/lang-core";
+import type { Query, QueryResult, ToolDescriptor } from "../core/contracts";
 import { library } from "./library";
 import { bounded, parseProgram } from "./parse";
 import { OpenUIError, type ParsedProgram, type EvaluateOptions, type EvaluatedProgram } from "./types";
@@ -18,22 +18,41 @@ export function queryKey(query: Query): string {
   });
 }
 
+function requiresConfirmation(tool: ToolDescriptor | string) {
+  const endpoint = typeof tool === "string" ? tool.slice(tool.indexOf("/")) : tool.endpoint;
+  if (/\/(?:transfer|submit|book)(?:[-_/]|$)/i.test(endpoint)) return true;
+  if (typeof tool === "string") return isAction({ endpoint });
+  if (/^(DELETE|PATCH|PUT)$/i.test(tool.method ?? "")) return true;
+  // An action may throw when there is no approved recipient. Queries have none.
+  try {
+    return assertSendPolicy(tool, {}, {});
+  } catch {
+    return true;
+  }
+}
+
 export async function evaluate(program: string | ParsedProgram, options: EvaluateOptions): Promise<EvaluatedProgram> {
-  const { parsed, sources, streaming } = typeof program === "string" ? parseProgram(program, options) : program;
+  const input = typeof program === "string" ? parseProgram(program, options) : program;
+  const { parsed, sources } = input;
+  const streaming = input.streaming || options.streaming === true;
   const { mode, signal, seed, queryRunner, tools } = options;
-  const bound = new Map<string, Parameters<typeof isAction>[0]>(
-    tools.map((t) =>
-      typeof t === "string"
-        ? ([t, { endpoint: t.slice(t.indexOf("/")), method: undefined }] as const)
-        : ([t.provider + t.endpoint, t] as const),
-    ),
-  );
+  const bound = new Map(tools.map((t) => [typeof t === "string" ? t : t.provider + t.endpoint, t]));
   const values = new Map<string, unknown>();
   const ctx = {
     getState: (name: string) => parsed.stateDeclarations[name],
     resolveRef: (name: string) => values.get(name),
   };
   const referenced = sources?.components[parsed.root?.componentId ?? "root"]?.queries ?? [];
+  const tile = parsed.root?.props.tile;
+  if (
+    !streaming &&
+    referenced.length &&
+    isElementNode(tile) &&
+    tile.componentId &&
+    !sources?.components[tile.componentId]?.queries.length
+  ) {
+    throw new OpenUIError("INVALID", "Bind the tile to the result query so it can refresh.");
+  }
   // Validate the whole plan before handing even the first query to the caller.
   const plan = bounded(() => {
     const queries = new Map<string, { query: Query; names: string[] }>();
@@ -41,11 +60,7 @@ export async function evaluate(program: string | ParsedProgram, options: Evaluat
       if (!complete && streaming) continue;
       const tool = toolAST?.k === "Str" && bound.get(toolAST.v);
       if (!tool) throw new OpenUIError("UNBOUND", "The answer requested a tool that is not connected.");
-      if (
-        isAction(tool) ||
-        /^(DELETE|PATCH|PUT)$/i.test(tool.method ?? "") ||
-        /\/(?:transfer|submit|book)(?:[-_/]|$)/i.test(tool.endpoint)
-      )
+      if (requiresConfirmation(tool))
         throw new OpenUIError("INVALID", "This tool needs confirmation. Use a Run action instead.");
       if (!referenced.includes(statementId)) continue;
       if (waitFor?.length || argsAST?.k !== "Obj")

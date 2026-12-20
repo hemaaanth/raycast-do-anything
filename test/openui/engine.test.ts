@@ -96,3 +96,31 @@ it("generates local tool signatures and Raycast guidance", () => {
   for (const text of [tool, "## Edit Mode", "tile = Tile(", "Field("]) expect(prompt).toContain(text);
   expect(prompt).not.toMatch(/openui:config|use realistic mock|Mutation\(/);
 });
+
+it("cannot use a send descriptor as a query even if its endpoint sounds like a read", async () => {
+  const queryRunner = vi.fn(options.queryRunner);
+  const descriptor = {
+    provider: run.provider,
+    endpoint: run.endpoint,
+    title: "Send an alert",
+    description: "",
+    inputSchema: {},
+    price: null,
+    method: "POST",
+  };
+  await expect(
+    evaluate(`root = Detail("Test",q.title)\nq = Query("${tool}",{})`, {
+      ...options,
+      tools: [descriptor],
+      queryRunner,
+    }),
+  ).rejects.toMatchObject({ code: "INVALID" });
+  expect(queryRunner).not.toHaveBeenCalled();
+});
+
+it("never executes a pre-parsed program while streaming", async () => {
+  const queryRunner = vi.fn(options.queryRunner);
+  const parsed = parseProgram(`root = Detail("Title",q.title)\nq = Query("${tool}",{})`);
+  expect((await evaluate(parsed, { ...options, streaming: true, queryRunner })).isLoading).toBe(true);
+  expect(queryRunner).not.toHaveBeenCalled();
+});

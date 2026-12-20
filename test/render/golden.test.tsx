@@ -196,3 +196,39 @@ it("keeps app actions in a second group during loading, failure and normal displ
     expect(tree(groups[1])).toContain("Show Receipt");
   }
 });
+
+it("uses new data for the same saved program and rejects a detached tile before charging", async () => {
+  const source = history("Stats", "q.count");
+  const first = toWidgetSpec(await evaluate(source, fixture));
+  const queryRunner = vi.fn(async () => ({ data: { summary: "Traffic", count: 59 }, fetchedAt: 2, fromCache: false }));
+  const second = toWidgetSpec(await evaluate(source, { ...fixture, mode: "widget-refresh", queryRunner }));
+  expect(first.items[0].value).toBe("42");
+  expect(second.items[0].value).toBe("59");
+  await expect(
+    evaluate(history("Stats", "42"), { ...fixture, mode: "widget-refresh", queryRunner }),
+  ).rejects.toMatchObject({ code: "INVALID" });
+  expect(queryRunner).toHaveBeenCalledTimes(1);
+});
+
+it("distinguishes a recorded zero charge from a missing charge", async () => {
+  const receipt = {
+    provider: run.provider,
+    endpoint: run.endpoint,
+    runId: run.runId,
+    source: "replay",
+    status: "COMPLETED",
+    reportedCostMicros: run.billing.reportedCost.value,
+    maxCostMicros: 0,
+    startedAt: Date.parse(run.createdAt),
+    finishedAt: Date.parse(run.completedAt),
+  } as const;
+  const program = await evaluate(detail, {
+    ...options,
+    queryRunner: async () => ({ ...(await options.queryRunner()), receipt }),
+  });
+  const screen = OpenUIScreen({ program, onIntent: vi.fn() });
+  const markdown = descendants(screen).at(-1)?.props.markdown;
+  expect(markdown).toContain("Replay");
+  expect(markdown).toContain("$0.00");
+  expect(markdown).toContain(run.runId);
+});
