@@ -102,7 +102,8 @@ export function buildSystemPrompt({ tools }: { tools: readonly ToolDescriptor[] 
   // The stock prompt recommends mock data and automatic mutations. Neither is valid here.
   return (
     prompt
-      .replace(/## Mutation — Write Operations[\s\S]*?## Available Tools/, "## Available Tools")
+      .replace(/## Query — Live Data Fetching[\s\S]*?(?=## Available Tools|## Hoisting)/, "")
+      .replace(/^Use these with Query.*$/gm, "")
       .replace(/^CRITICAL: .*mock data.*$/gm, "") +
     `
 Raycast rules take priority:

@@ -34,6 +34,12 @@ export async function evaluate(program: string | ParsedProgram, options: Evaluat
       if (!complete && streaming) continue;
       if (toolAST?.k !== "Str" || !bound.has(toolAST.v))
         throw new OpenUIError("UNBOUND", "The answer requested a tool that is not connected.");
+      if (
+        /\/(?:send|place|create|provision|assignments|letters|delete|update|publish|purchase|transfer|submit|book)(?:[-_/]|$)/i.test(
+          toolAST.v,
+        )
+      )
+        throw new OpenUIError("INVALID", "This tool needs confirmation. Use a Run action instead.");
       if (!referenced.includes(statementId)) continue;
       if (waitFor?.length || argsAST?.k !== "Obj")
         throw new OpenUIError("INVALID", "Use a fixed object for query input.");
