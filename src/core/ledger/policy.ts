@@ -19,14 +19,32 @@ export function isAction(tool: Pick<ToolDescriptor, "endpoint" | "method" | "cat
 }
 
 export function ownerIdentity(value: unknown, owner: Owner) {
-  if (typeof value !== "string") return;
+  if (typeof value !== "string" || /[^ -~]/.test(value)) return;
+  const email = owner.ownerEmail;
+  const phone = owner.ownerPhone;
   const normalized = value.trim().toLowerCase();
   if (
     /^[a-z0-9.!$%&'*+_=^-]+@[a-z0-9.-]+\.[a-z]+$/.test(normalized) &&
-    normalized === owner.ownerEmail?.trim().toLowerCase()
+    email &&
+    !/[^ -~]/.test(email) &&
+    normalized === email.trim().toLowerCase()
   )
     return normalized;
-  if (/^\+[1-9]\d{1,14}$/.test(value) && value === owner.ownerPhone?.trim()) return value;
+  if (/^\+[1-9]\d{1,14}$/.test(value) && phone && !/[^ -~]/.test(phone) && value === phone.trim()) return value;
+}
+
+/** Use the configured spelling on the wire, even when an ASCII comparison ignored case. */
+export function ownerRouting(input: ToolInput, owner: Owner) {
+  const body = input.body && typeof input.body === "object" ? (input.body as ToolInput) : input;
+  const routed = { ...body };
+  for (const field of ["to", "handle"]) {
+    if (!Object.hasOwn(body, field)) continue;
+    const address = ownerIdentity(body[field], owner);
+    if (!address) throw new Error("Use your configured owner address.");
+    routed[field] =
+      address.startsWith("+") && !address.includes("@") ? owner.ownerPhone!.trim() : owner.ownerEmail!.trim();
+  }
+  return body === input ? routed : { ...input, body: routed };
 }
 
 function checkFields(value: unknown, root: unknown, owner: Owner) {

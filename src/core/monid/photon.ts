@@ -70,7 +70,7 @@ function ready(binding: Binding): OwnerImessageState | undefined {
     };
 }
 
-function photonCalls({ client, kv, signal }: OwnerImessageOptions) {
+function photonCalls({ client, kv, signal, ownerHandle }: OwnerImessageOptions) {
   const guard = new SpendGuard(kv, 0);
   const end = Date.now() + 25000;
   const remaining = () => {
@@ -84,6 +84,8 @@ function photonCalls({ client, kv, signal }: OwnerImessageOptions) {
     const price = classifyPrice(tool.price);
     if (price.kind !== "exact" || price.amountMicros !== 0)
       throw new Error("iMessage setup requires a free Monid call.");
+    if (ownerHandle && body.handle && body.handle === normalize(ownerHandle))
+      body = { ...body, handle: ownerHandle.trim() };
     const request = { provider, endpoint, input: { body }, maxCostMicros: 0, idempotencyKey };
     const reservation = await guard.check({
       mode: "interactive",

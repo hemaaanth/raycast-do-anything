@@ -8,7 +8,7 @@ import {
   type ToolDescriptor,
   type ToolInput,
 } from "../contracts";
-import { SpendGuard, assertSendPolicy, isAction, maxCostFor, type Owner } from "../ledger";
+import { SpendGuard, assertSendPolicy, ownerRouting, isAction, maxCostFor, type Owner } from "../ledger";
 import { MonidClient, MonidError } from "./client";
 import { runReserved } from "./execute";
 import { ownerEmailInput } from "./agentmail";
@@ -132,10 +132,11 @@ export function createQueryRunner(options: RunnerOptions): QueryRunner {
       if (mode !== "interactive" || !confirmation) throw blocked;
       if (price.kind !== "exact" || price.amountMicros !== 0)
         throw new Error("iMessage is available only when Monid reports a free call.");
-      input = await ownerMessageInput(kv, options.ownerPhone?.trim() || options.ownerEmail, input);
+      input = await ownerMessageInput(kv, options.ownerPhone || options.ownerEmail, input);
     }
     const action = message || assertSendPolicy(tool, input, options);
     if (action && (mode !== "interactive" || !confirmation)) throw blocked;
+    if (action && !message) input = ownerRouting(input, options);
     if (mode === "widget-refresh" && (price.kind !== "exact" || price.amountMicros !== pin?.maxCostMicros))
       return cached(new Error("The refresh price changed. Review the pin again."));
     const maxCostMicros = maxCostFor(tool.price, confirmation?.maxResults);

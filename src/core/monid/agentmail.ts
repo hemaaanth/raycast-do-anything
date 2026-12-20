@@ -191,5 +191,5 @@ export async function ownerEmailInput(kv: KV, ownerEmail: string | undefined, to
   const owner = ownerIdentity(ownerEmail, { ownerEmail });
   if (!saved.success || saved.data.ownerEmail !== owner)
     throw new Error("Complete email setup for your current owner address first.");
-  return { body: { subject, text, to: owner, inboxId: saved.data.inboxId } };
+  return { body: { subject, text, to: ownerEmail!.trim(), inboxId: saved.data.inboxId } };
 }

@@ -1,0 +1,35 @@
+import { expect, it, vi } from "vitest";
+import { ownerIdentity } from "../../../src/core/ledger";
+import { MonidClient, createQueryRunner, ensureOwnerEmail, ensureOwnerImessage } from "../../../src/core/monid";
+import { MemoryKV } from "../../../src/core/storage";
+import sms from "../fixtures/i-agentline-send.json";
+import finished from "../fixtures/r0-agentmail-list-inboxes.json";
+
+it("rejects non-ASCII lookalikes before folding and sends only preference values", async () => {
+  const ownerEmail = "Kate@example.com";
+  const fake = "Kate@example.com";
+  const kv = new MemoryKV();
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  const client = new MonidClient({ apiKey: "fixture", fetch });
+  expect(ownerIdentity("kate@example.com", { ownerEmail: fake })).toBeUndefined();
+  expect(ownerIdentity("+1２025550101", { ownerPhone: "+12025550101" })).toBeUndefined();
+  expect(await ensureOwnerEmail({ kv, client, ownerEmail: fake })).toEqual({ status: "needs_owner_email" });
+  expect(await ensureOwnerImessage({ kv, client, ownerHandle: fake })).toEqual({ state: "needs_owner_handle" });
+  expect(fetch).not.toHaveBeenCalled();
+  const tool = { ...sms, provider: "fixture", endpoint: "/send-email", categories: ["agentic-email"] };
+  async function run(to: string) {
+    const query = { tool: tool.provider + tool.endpoint, args: { body: { to } } };
+    const confirmation = { query, idempotencyKey: "fixture", maxCostMicros: 20000 };
+    return createQueryRunner({ client, kv, confirmation, ownerEmail, dailyCapMicros: 20000 })(query, {
+      mode: "interactive",
+    });
+  }
+  fetch.mockResolvedValueOnce(Response.json(tool));
+  await expect(run(fake)).rejects.toThrow(/configured/);
+  expect(fetch).toHaveBeenCalledOnce();
+  fetch
+    .mockResolvedValueOnce(Response.json(tool))
+    .mockResolvedValueOnce(Response.json({ ...finished, provider: tool.provider, endpoint: tool.endpoint }));
+  await run(" kate@example.com ");
+  expect(JSON.parse(String(fetch.mock.calls[2][1]?.body)).input.body.to).toBe(ownerEmail);
+});

@@ -76,7 +76,7 @@ async function main() {
   if (!apiKey) throw new Error("Set MONID_API_KEY to use live Monid tools.");
   const client = new MonidClient({ apiKey });
   if (command === "wallet") return print(await client.walletBalance());
-  const ownerEmail = process.env.OWNER_EMAIL?.trim();
+  const ownerEmail = process.env.OWNER_EMAIL;
   const idempotencyKey = values["idempotency-key"] ?? randomUUID();
   if (command === "email-setup") {
     const state = await ensureOwnerEmail({ client, kv, ownerEmail });
