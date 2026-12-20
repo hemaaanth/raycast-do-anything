@@ -50,3 +50,32 @@ it("detects send, create and buy across camelCase and separator boundaries", () 
   expect(isAction({ endpoint: "/senderLookups" })).toBe(false);
   expect(isAction({ endpoint: "/buyerHistory" })).toBe(false);
 });
+
+it("rejects every additional generic send field and nested routing before a run", async () => {
+  const ownerEmail = "owner@example.com";
+  const tool = { ...sms, provider: "fixture", endpoint: "/send-email", categories: ["agentic-email"] };
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(tool));
+  const client = new MonidClient({ apiKey: "fixture", fetch });
+  const kv = new MemoryKV();
+  const body = { to: ownerEmail, subject: "Subject", text: "Message" };
+  const extras = ["recipientEmail", "emailAddress", "toAddress", "sendTo", "phoneNumber", "h:Reply-To", "unknown"];
+  const inputs = [
+    ...extras.map((field) => ({ body: { ...body, [field]: "untrusted" } })),
+    { body: { ...body, recipientEmail: "other@example.com" } },
+    { body: { ...body, handle: ownerEmail } },
+    { body: { ...body, content: { recipient: ownerEmail } } },
+    { body: { ...body, message: [{ to: ownerEmail }] } },
+    { body, queryParams: { forward: "untrusted" } },
+    { body, pathParams: { target: "untrusted" } },
+  ];
+  for (const args of inputs) {
+    const query = { tool: tool.provider + tool.endpoint, args };
+    const confirmation = { query, idempotencyKey: "review", maxCostMicros: 20000 };
+    await expect(
+      createQueryRunner({ client, kv, ownerEmail, confirmation, dailyCapMicros: 20000 })(query, {
+        mode: "interactive",
+      }),
+    ).rejects.toMatchObject({ name: "SendPolicyError", code: "BLOCKED" });
+  }
+  expect(fetch.mock.calls.every(([url]) => String(url).endsWith("/inspect"))).toBe(true);
+});

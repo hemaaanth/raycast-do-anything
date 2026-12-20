@@ -1,5 +1,13 @@
 import type { ToolDescriptor, ToolInput } from "../contracts";
 
+export class SendPolicyError extends Error {
+  readonly code = "BLOCKED";
+  constructor(message = "Messages can only go to your configured email or phone.") {
+    super(message);
+    this.name = "SendPolicyError";
+  }
+}
+
 export interface Owner {
   ownerEmail?: string;
   ownerPhone?: string;
@@ -49,63 +57,60 @@ export function ownerRouting(input: ToolInput, owner: Owner) {
   return body === input ? routed : { ...input, body: routed };
 }
 
-function checkFields(value: unknown, root: unknown, owner: Owner) {
-  if (value === null || typeof value !== "object") return;
-  for (const [key, item] of Object.entries(value)) {
-    const field = key.toLowerCase().replace(/[_-]/g, "");
-    if (
-      [
-        "cc",
-        "bcc",
-        "replyto",
-        "headers",
-        "recipient",
-        "recipients",
-        "destination",
-        "participantids",
-        "tonumber",
-        "toemail",
-        "phone",
-        "email",
-      ].includes(field)
-    )
-      throw new Error("Remove additional recipients and routing fields.");
-    if (field === "to" || field === "handle") {
-      if (value !== root || key !== field || !ownerIdentity(item, owner))
-        throw new Error("Messages can only go to your configured email or phone.");
-    }
-    checkFields(item, root, owner);
-  }
+const plainFields = new Set(["to", "handle", "subject", "text", "content", "message", "body"]);
+const smsFields = new Set(["to", "body", "fromNumberId", "mediaUrl"]);
+const emailFields = new Set(["to", "subject", "text", "inboxId"]);
+
+function sendBody(input: ToolInput) {
+  if (typeof input.body !== "object" || input.body === null) return input;
+  if (Array.isArray(input.body) || Object.keys(input).length !== 1)
+    throw new SendPolicyError("Send only a message body. Remove additional parameters.");
+  return input.body as ToolInput;
 }
 
-/** Returns true for an action requiring interactive approval. Refuse ambiguous destinations. */
-export function assertSendPolicy(tool: ToolDescriptor, input: ToolInput, owner: Owner) {
-  const body = input.body && typeof input.body === "object" ? (input.body as ToolInput) : input;
-  const action =
-    isAction(tool) ||
-    (tool.method !== "GET" &&
-      /^(?:send|text|place a call|deliver|mail|call|notify|dial)\b/i.test(tool.title + " " + tool.description));
-  if (!action) return false;
-  checkFields(input, body, owner);
-  // Before confirmation the agent submits content only. Core supplies routing at execution.
+function checkMessage(tool: ToolDescriptor, input: ToolInput, owner: Owner) {
+  const body = sendBody(input);
+  if (tool.provider === "photon" && tool.endpoint === "/messages/send") {
+    const content = body.content as ToolInput | undefined;
+    if (
+      Object.keys(body).length !== 1 ||
+      !content ||
+      content.type !== "text" ||
+      typeof content.text !== "string" ||
+      !["plain", "markdown"].includes(String(content.format)) ||
+      Object.keys(content).length !== 3
+    )
+      throw new SendPolicyError("Provide only plain or Markdown iMessage text.");
+    return;
+  }
+
+  const email = tool.provider === "agentmail" && tool.endpoint === "/send-messages";
+  const sms = tool.provider === "agentline" && tool.endpoint === "/send-messages";
+  const allowed = email ? emailFields : sms ? smsFields : plainFields;
+  for (const [field, value] of Object.entries(body)) {
+    if (!allowed.has(field) || typeof value !== "string")
+      throw new SendPolicyError("Remove extra fields and use plain message text.");
+  }
+  // AgentMail input is content-only at review. Core binds both routing fields at execution.
   if (
-    tool.provider === "agentmail" &&
-    tool.endpoint === "/send-messages" &&
+    email &&
     typeof body.subject === "string" &&
     typeof body.text === "string" &&
     Object.keys(body).length === 2 &&
     ownerIdentity(owner.ownerEmail, owner)
   )
-    return true;
-  if (tool.provider === "photon" && tool.endpoint === "/messages/send") {
-    if (!body.content) throw new Error("Provide iMessage content.");
-    return true; // Routing is supplied only by ownerMessageInput.
-  }
-  if ("spaceId" in body) throw new Error("This conversation has no verified owner assignment.");
-  if (/^\/(?:create-inboxes|provision-numbers)$/.test(tool.endpoint)) return true;
-  if (tool.endpoint === "/assignments/create" && !ownerIdentity(body.handle, owner))
-    throw new Error("Use your own iMessage handle.");
-  if (!ownerIdentity(body.to, owner) && !ownerIdentity(body.handle, owner))
-    throw new Error("Cannot verify the recipient of this action.");
+    return;
+  if (Object.hasOwn(body, "to") === Object.hasOwn(body, "handle") || !ownerIdentity(body.to ?? body.handle, owner))
+    throw new SendPolicyError();
+}
+
+/** Returns true for an action requiring interactive approval. Refuse ambiguous destinations. */
+export function assertSendPolicy(tool: ToolDescriptor, input: ToolInput, owner: Owner) {
+  const action =
+    isAction(tool) ||
+    (tool.method !== "GET" &&
+      /^(?:send|text|place a call|deliver|mail|call|notify|dial)\b/i.test(tool.title + " " + tool.description));
+  if (!action) return false;
+  checkMessage(tool, input, owner);
   return true;
 }
