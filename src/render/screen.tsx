@@ -1,0 +1,164 @@
+import { Detail, Form, Grid, Icon, List } from "@raycast/api";
+import type { ElementNode } from "@openuidev/lang-core";
+import { element, link, nodes, text } from "./values";
+import { panel, fieldPath, type ScreenProps } from "./actions";
+
+function metadata(value: unknown, inline = false) {
+  const Meta = inline ? List.Item.Detail.Metadata : Detail.Metadata;
+  const labels = nodes(value).filter((i) => i.typeName === "Meta");
+  if (labels.length)
+    return (
+      <Meta>
+        {labels.map(({ props }, i) => (
+          <Meta.Label key={i} title={text(props.title)} text={text(props.value) || "—"} />
+        ))}
+      </Meta>
+    );
+}
+
+function field({ props: p }: ElementNode) {
+  const id = text(p.id);
+  const shared = { id, title: text(p.title) || id };
+  switch (p.kind) {
+    case "dropdown": {
+      const choices = Array.isArray(p.choices) ? [...new Set(p.choices.map(text).filter(Boolean))] : [];
+      if (choices.length)
+        return (
+          <Form.Dropdown key={id} {...shared} defaultValue={text(p.initial) || undefined}>
+            {choices.map((c) => (
+              <Form.Dropdown.Item key={c} title={c} value={c} />
+            ))}
+          </Form.Dropdown>
+        );
+      break;
+    }
+    case "checkbox":
+      return <Form.Checkbox key={id} id={id} label={shared.title} defaultValue={p.initial === true} />;
+    case "date": {
+      const date = new Date(text(p.initial));
+      return <Form.DatePicker key={id} {...shared} defaultValue={Number.isFinite(date.getTime()) ? date : undefined} />;
+    }
+  }
+  return <Form.TextField key={id} {...shared} defaultValue={text(p.initial)} />;
+}
+
+export function OpenUIScreen(props: ScreenProps) {
+  const { program, error } = props;
+  const { root, replay, warnings } = program;
+  const p = root?.props ?? {};
+  const title = (replay ? "Replay · " : "") + (text(p.title) || "Do Anything");
+  const isLoading = !error && (props.isLoading ?? program.isLoading);
+  const shared = { navigationTitle: title, isLoading };
+  const actions = nodes(p.actions);
+  const emptyTitle = error ? "Couldn’t load answer" : isLoading ? "Building answer…" : warnings[0] || "No results";
+  const empty = { title: emptyTitle, description: error, actions: panel(props, actions) };
+  if (error || !root)
+    return (
+      <List {...shared}>
+        <List.EmptyView {...empty} />
+      </List>
+    );
+  if (root.typeName === "Detail") {
+    const markdown = text(p.markdown);
+    return (
+      <Detail
+        {...shared}
+        markdown={markdown || (isLoading ? "" : warnings[0] || "No details available")}
+        metadata={metadata(p.metadata)}
+        actions={panel(props, actions, markdown ? { type: "copy", text: markdown } : undefined)}
+      />
+    );
+  }
+  if (root.typeName === "Form") {
+    const ids = new Set<string>();
+    const fields = nodes(p.fields).filter((f) => {
+      const id = text(f.props.id);
+      if (f.typeName !== "Field" || !fieldPath(id) || ids.has(id)) return false;
+      ids.add(id);
+      return true;
+    });
+    return (
+      <Form {...shared} actions={panel(props, actions)}>
+        {fields.length ? (
+          fields.map(field)
+        ) : (
+          <Form.Description text={isLoading ? "Loading fields…" : "No input fields available"} />
+        )}
+      </Form>
+    );
+  }
+  const items = nodes(p.items);
+  const isGrid = root.typeName === "Grid";
+  const showDetail = items.some((i) =>
+    (i.typeName === "Section" ? nodes(i.props.items) : [i]).some((row) => element(row.props.detail)),
+  );
+  function row({ typeName, props: p }: ElementNode, index: number) {
+    const title = text(p.title) || "Untitled";
+    const subtitle = text(p.subtitle) || undefined;
+    const detail = element(p.detail) ? p.detail.props : undefined;
+    const local = [...nodes(p.actions), ...nodes(detail?.actions), ...actions];
+    if (isGrid) {
+      const url = link(p.url);
+      return (
+        <Grid.Item
+          key={index}
+          title={title}
+          subtitle={subtitle}
+          content={url || Icon.Image}
+          actions={panel(props, local, url ? { type: "open_url", url } : undefined)}
+        />
+      );
+    }
+    const icon = text(p.icon);
+    const accessories = Array.isArray(p.accessories)
+      ? p.accessories
+          .map(text)
+          .filter(Boolean)
+          .map((text) => ({ text }))
+      : undefined;
+    return (
+      <List.Item
+        key={index}
+        title={typeName === "Item" ? title : "Unsupported item · " + title}
+        subtitle={showDetail ? undefined : subtitle}
+        icon={Object.hasOwn(Icon, icon) ? Icon[icon as keyof typeof Icon] : link(icon)}
+        accessories={accessories}
+        actions={panel(props, local, { type: "copy", text: title })}
+        detail={
+          showDetail ? (
+            <List.Item.Detail
+              markdown={text(detail?.markdown) || subtitle || title}
+              metadata={metadata(detail?.metadata, true)}
+            />
+          ) : undefined
+        }
+      />
+    );
+  }
+  const children = items.map((node, i) => {
+    if (node.typeName !== "Section") return row(node, i);
+    const Section = isGrid ? Grid.Section : List.Section;
+    return (
+      <Section key={i} title={text(node.props.title)}>
+        {nodes(node.props.items).map(row)}
+      </Section>
+    );
+  });
+  if (isGrid)
+    return (
+      <Grid {...shared}>
+        <Grid.EmptyView {...empty} />
+        {children}
+      </Grid>
+    );
+  return (
+    <List {...shared} isShowingDetail={showDetail}>
+      <List.EmptyView {...empty} />
+      {children}
+      {!isLoading &&
+        warnings.map((warning, i) => (
+          <List.Item key={"warning" + i} title={warning} icon={Icon.ExclamationMark} actions={empty.actions} />
+        ))}
+    </List>
+  );
+}
