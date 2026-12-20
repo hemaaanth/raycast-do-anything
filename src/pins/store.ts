@@ -1,5 +1,6 @@
-import type { KV, Receipt, ToolDescriptor } from "../core/contracts";
+import type { KV, Receipt, SharedKV, ToolDescriptor } from "../core/contracts";
 import type { WidgetSpec } from "../render/spec";
+import { planPin } from "./program";
 
 export const pinSlots = [1, 2, 3] as const;
 export type PinSlot = (typeof pinSlots)[number];
@@ -75,15 +76,26 @@ function isPin(value: unknown): value is PinRecord {
   );
 }
 
+interface StoredPin extends PinRecord {
+  refresh?: { startedAt: number; pending: boolean };
+}
+
+const queues = new WeakMap<KV, Promise<void>>();
+
 export class PinStore {
   constructor(private readonly kv: KV) {}
 
   async savePin(slot: PinSlot, record: PinRecord): Promise<void> {
     if (!isPin(record)) throw new Error("Invalid pin.");
-    await this.kv.set(keyFor(slot), record);
+    await planPin(record);
+    await this.exclusive(() => this.kv.set(keyFor(slot), record));
   }
 
-  async getPin(slot: PinSlot): Promise<PinRecord | undefined> {
+  getPin(slot: PinSlot): Promise<PinRecord | undefined> {
+    return this.read(slot);
+  }
+
+  private async read(slot: PinSlot): Promise<StoredPin | undefined> {
     try {
       const record = await this.kv.get<unknown>(keyFor(slot));
       return isPin(record) ? record : undefined;
@@ -93,11 +105,48 @@ export class PinStore {
   }
 
   clearPin(slot: PinSlot): Promise<void> {
-    return this.kv.remove(keyFor(slot));
+    return this.exclusive(() => this.kv.remove(keyFor(slot)));
   }
 
   async listPins(): Promise<{ slot: PinSlot; record: PinRecord }[]> {
     const results = await Promise.all(pinSlots.map(async (slot) => ({ slot, record: await this.getPin(slot) })));
     return results.filter((result): result is { slot: PinSlot; record: PinRecord } => result.record !== undefined);
+  }
+
+  claimRefresh(slot: PinSlot, id: string, startedAt: number, signal: AbortSignal) {
+    return this.exclusive(async () => {
+      const pin = await this.read(slot);
+      if (pin?.id !== id) return false;
+      const previous = Math.max(pin.last?.fetchedAt ?? -Infinity, pin.refresh?.startedAt ?? -Infinity);
+      const interval = Math.max(pin.intervalSeconds * 1000, pin.refresh?.pending ? 25_000 : 0);
+      if (startedAt - previous < interval) return false;
+      signal.throwIfAborted();
+      await this.kv.set<StoredPin>(keyFor(slot), { ...pin, refresh: { startedAt, pending: true } });
+      return true;
+    });
+  }
+
+  finishRefresh(slot: PinSlot, id: string, startedAt: number, last: PinRecord["last"], signal: AbortSignal) {
+    return this.exclusive(async () => {
+      const pin = await this.read(slot);
+      if (pin?.id !== id || pin.refresh?.startedAt !== startedAt) return pin;
+      signal.throwIfAborted();
+      const updated: StoredPin = { ...pin, last, refresh: { startedAt, pending: false } };
+      await this.kv.set(keyFor(slot), updated);
+      return updated;
+    });
+  }
+
+  private exclusive<T>(operation: () => Promise<T>) {
+    if ("exclusive" in this.kv) return (this.kv as SharedKV).exclusive(operation);
+    const task = (queues.get(this.kv) ?? Promise.resolve()).then(operation);
+    queues.set(
+      this.kv,
+      task.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    return task;
   }
 }
