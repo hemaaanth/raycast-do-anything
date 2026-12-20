@@ -53,11 +53,11 @@ type Binding = z.infer<typeof bindingSchema>;
 function normalize(handle?: string) {
   return ownerIdentity(handle, { ownerEmail: handle, ownerPhone: handle });
 }
-async function readBinding(kv: KV, ownerHandle?: string) {
+async function readBinding(kv: KV, ownerHandle?: string, clearStale = true) {
   const saved = await kv.get(bindingKey);
   const binding = bindingSchema.safeParse(saved);
   if (binding.success && binding.data.ownerHandle === normalize(ownerHandle)) return binding.data;
-  if (saved !== undefined) await kv.remove(bindingKey);
+  if (clearStale && saved !== undefined) await kv.remove(bindingKey);
 }
 
 function ready(binding: Binding): OwnerImessageState | undefined {
@@ -68,6 +68,14 @@ function ready(binding: Binding): OwnerImessageState | undefined {
       senderId: binding.agentUserId,
       assignedPhoneNumber: binding.assignedPhoneNumber,
     };
+}
+
+/** Read-only preflight. Only setup may establish a missing space. */
+export async function readOwnerImessage(kv: KV, ownerHandle?: string): Promise<OwnerImessageState> {
+  if (!normalize(ownerHandle)) return { state: "needs_owner_handle" };
+  const binding = await readBinding(kv, ownerHandle, false);
+  if (!binding) return { state: "needs_assignment" };
+  return ready(binding) ?? { state: "waiting_for_owner_text", assignedPhoneNumber: binding.assignedPhoneNumber };
 }
 
 function photonCalls({ client, kv, signal, ownerHandle }: OwnerImessageOptions) {

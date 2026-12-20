@@ -49,7 +49,7 @@ function fingerprint(query: Query) {
   return createHash("sha256").update(json).digest("hex");
 }
 
-function validateBounds(tool: ToolDescriptor, args: ToolInput, maxResults?: number) {
+export function validateBounds(tool: ToolDescriptor, args: ToolInput, maxResults?: number) {
   const body = (args.body ?? args.queryParams ?? args) as ToolInput;
   if (
     tool.price?.type === "PER_CALL" &&
