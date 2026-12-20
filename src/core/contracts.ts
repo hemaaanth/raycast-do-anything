@@ -33,6 +33,8 @@ export interface Receipt {
   finishedAt: number;
   source: "live" | "replay";
   resources?: Record<string, unknown>[];
+  approvalId?: string;
+  pinId?: string;
 }
 
 /** Raw inspect pricing. Amount values are USD. Only PER_CALL is fixed. */
@@ -42,6 +44,9 @@ export interface ToolPrice {
   [field: string]: unknown;
 }
 export interface ToolDescriptor {
+  method?: string;
+  categories?: string[];
+  notes?: string[];
   provider: string;
   endpoint: string;
   title: string;
@@ -68,9 +73,7 @@ export interface KV {
 }
 
 export type PriceClassification =
-  | { kind: "exact"; amountMicros: number }
-  | { kind: "estimate"; unitPriceMicros: number }
-  | { kind: "unsupported" };
+  { kind: "exact"; amountMicros: number } | { kind: "estimate"; unitPriceMicros: number } | { kind: "unsupported" };
 
 /** Refuse sub-micro precision instead of rounding a cap up or down. */
 export function classifyPrice(price: ToolPrice | null | undefined): PriceClassification {
@@ -83,4 +86,9 @@ export function classifyPrice(price: ToolPrice | null | undefined): PriceClassif
     }
   }
   return { kind: "unsupported" };
+}
+
+/** Adapters shared across processes serialize ledger updates with an OS lock. */
+export interface SharedKV extends KV {
+  exclusive<T>(operation: () => Promise<T>): Promise<T>;
 }

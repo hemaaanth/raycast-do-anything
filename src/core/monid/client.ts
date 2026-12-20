@@ -32,6 +32,9 @@ const object = z.record(z.string(), z.unknown());
 const usd = z.object({ value: z.number().nonnegative(), currency: z.literal("USD") });
 const endpoint = z.looseObject({
   provider: z.string().min(1),
+  method: z.string().optional(),
+  categories: z.array(z.string()).optional(),
+  notes: z.array(z.string()).optional(),
   endpoint: z.string().startsWith("/"),
   summary: z.string().optional(),
   description: z.string().optional(),
@@ -49,6 +52,9 @@ function descriptor(item: z.infer<typeof endpoint>): ToolDescriptor {
   const amount = usd.safeParse(price?.amount);
   return {
     provider: item.provider,
+    method: item.method,
+    categories: item.categories,
+    notes: item.notes,
     endpoint: item.endpoint,
     title: item.displayName || item.description?.split(/[.;] /)[0] || item.provider + item.endpoint,
     description: item.summary || item.displayDescription || item.description || "",
