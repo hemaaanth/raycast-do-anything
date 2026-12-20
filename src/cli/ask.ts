@@ -5,15 +5,6 @@ import type { KV } from "../core/contracts";
 import { formatMicros, parseUsd } from "../core/ledger";
 import { createQueryRunner, type MonidClient } from "../core/monid";
 
-async function question(prompt: string) {
-  const reader = createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    return await reader.question(stripVTControlCharacters(prompt), { signal: AbortSignal.timeout(120000) });
-  } finally {
-    reader.close();
-  }
-}
-
 export async function ask(request: string, client: MonidClient, kv: KV, recordPath?: string) {
   const env = process.env;
   const preferences: AgentPreferences = {
@@ -42,9 +33,20 @@ export async function ask(request: string, client: MonidClient, kv: KV, recordPa
       }),
   };
   const session = recordPath ? record(recordPath, { request }, deps) : startAgent({ request }, deps);
+  // One iterator keeps lines already read from a pipe for later confirmations and form fields.
+  let reader: ReturnType<typeof createInterface> | undefined;
+  let lines: AsyncIterator<string> | undefined;
+  async function question(prompt: string): Promise<string | undefined> {
+    reader ??= createInterface({ input: process.stdin, output: process.stdout, crlfDelay: Infinity });
+    lines ??= reader[Symbol.asyncIterator]();
+    process.stdout.write(stripVTControlCharacters(prompt));
+    const line = await lines.next();
+    if (!process.stdin.isTTY) process.stdout.write("\n");
+    return line.done ? undefined : line.value;
+  }
   const receipts = [];
   try {
-    for await (const event of session.events) {
+    events: for await (const event of session.events) {
       switch (event.type) {
         case "step":
           console.log(stripVTControlCharacters([event.status, event.label, event.detail].filter(Boolean).join(" · ")));
@@ -52,7 +54,14 @@ export async function ask(request: string, client: MonidClient, kv: KV, recordPa
         case "ask_user": {
           console.log(stripVTControlCharacters(event.question));
           const values: Record<string, string> = {};
-          for (const field of event.fields) values[field.id] = await question(field.label + " > ");
+          for (const field of event.fields) {
+            const value = await question(field.label + " > ");
+            if (value === undefined) {
+              session.cancel();
+              continue events;
+            }
+            values[field.id] = value;
+          }
           session.answer(event.id, values);
           break;
         }
@@ -70,9 +79,10 @@ export async function ask(request: string, client: MonidClient, kv: KV, recordPa
             ),
           );
           const price = event.classification;
+          const quantity = event.maxResults === 1 ? "1 result" : `up to ${event.maxResults} results`;
           console.log(
             price.kind === "estimate"
-              ? `Estimated price, billed per result. ${formatMicros(price.unitPriceMicros)} each for up to ${event.maxResults} results. Actual charges can exceed the estimate.`
+              ? `Estimated price, billed per result. ${formatMicros(price.unitPriceMicros)} each for ${quantity}. Actual charges can exceed the estimate.`
               : "Exact price " + formatMicros(price.amountMicros),
           );
           console.log(
@@ -91,12 +101,14 @@ export async function ask(request: string, client: MonidClient, kv: KV, recordPa
           receipts.push({ ...event.receipt, charged: formatMicros(event.receipt.reportedCostMicros) });
           break;
         case "error":
-          console.error(stripVTControlCharacters(event.code + " · " + event.message));
+          if (event.code === "DECLINED" || event.code === "CANCELLED") console.log("Cancelled.");
+          else console.error(stripVTControlCharacters(event.code + " · " + event.message));
           process.exitCode = 1;
           break;
       }
     }
   } finally {
+    reader?.close();
     session.cancel();
     if (receipts.length) console.log(JSON.stringify(receipts, null, 2));
   }

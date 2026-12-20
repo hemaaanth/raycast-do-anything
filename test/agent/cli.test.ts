@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -55,6 +56,58 @@ it("runs the CLI with a scripted streaming provider and records a private offlin
     output.mockRestore();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  { input: "yes\nyes\n", status: 0, count: 2 },
+  { input: "yes\n", status: 1, count: 1 },
+  { input: "", status: 1, count: 0 },
+])("reads piped approvals and saves $count receipt(s) before exiting", async ({ input, status, count }) => {
+  await mkdir(".scratch", { recursive: true });
+  const dir = await mkdtemp(".scratch/ask-");
+  const path = join(dir, "run.json");
+  try {
+    const cli = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "./test/agent/ask-fetch.mjs",
+        "--import",
+        "tsx",
+        "src/cli/index.ts",
+        "ask",
+        "Email me the weather in New York for the next 3 days",
+        "--record",
+        path,
+      ],
+      {
+        input,
+        encoding: "utf8",
+        timeout: 5000,
+        env: {
+          PATH: process.env.PATH,
+          HOME: dir,
+          MONID_API_KEY: "fixture",
+          ANTHROPIC_API_KEY: "fixture",
+          OWNER_EMAIL: "owner@example.com",
+          DAILY_SPEND_CAP_USD: "0.01",
+          INBOX_READY: "1",
+          ALLOWED_ACTION: "/send-messages",
+        },
+      },
+    );
+    expect(cli.status, cli.stderr + cli.stdout).toBe(status);
+    const recording: Recording = JSON.parse(await readFile(path, "utf8"));
+    expect(recording.events.at(-1)?.type).toBe("done");
+    expect(recording.events.filter((e) => e.type === "receipt")).toHaveLength(count);
+    if (count) expect(cli.stdout).toContain("for 1 result.");
+    if (status) {
+      expect(cli.stdout).toContain("Cancelled.");
+      expect(recording.events.at(-2)).toMatchObject({ type: "error", code: "DECLINED" });
+    } else expect(cli.stdout).toContain("Email submitted");
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
