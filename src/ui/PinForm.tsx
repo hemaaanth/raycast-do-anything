@@ -7,7 +7,7 @@ import type { EvaluatedProgram } from "../openui";
 import { planPin } from "../pins/program";
 import { pinSlots, type PinRecord, type PinSlot } from "../pins/store";
 import { toWidgetSpec } from "../render/spec";
-import { dailyMaxMicros, pinMath, pinPrice, refreshChoices, type PinPrice } from "./pinPlan";
+import { dailyMaxMicros, pinMath, pinPrice, refreshChoices, widgetSummary, type PinPrice } from "./pinPlan";
 import type { Services } from "./services";
 import { truncate } from "./wording";
 
@@ -127,6 +127,7 @@ export function PinForm({ services, title, programText, tools, program }: Props)
       }
     >
       <Form.Description title="Answer" text={title} />
+      {program.root && <Form.Description title="Widget" text={widgetSummary(toWidgetSpec(program))} />}
       {replay && <Form.Description title="Replay" text="This pin shows saved Replay data and never refreshes." />}
       <Form.Dropdown id="slot" title="Slot" defaultValue="1">
         {pinSlots.map((slot) => (

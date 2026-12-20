@@ -1,6 +1,7 @@
 // Price math for pinning an answer. Pure, so the Pin screen rules are testable.
 import { classifyPrice, type Query, type ToolDescriptor } from "../core/contracts";
 import { formatMicros } from "../core/ledger";
+import type { WidgetSpec } from "../render/spec";
 
 export const refreshChoices = [
   { seconds: 900, title: "Every 15 minutes" },
@@ -43,4 +44,23 @@ export function dailyMaxMicros(perRefreshMicros: number, intervalSeconds: number
 export function pinMath(perRefreshMicros: number, intervalSeconds: number) {
   const count = refreshesPerDay(intervalSeconds);
   return `${formatMicros(perRefreshMicros)} per refresh × ${count} refresh${count === 1 ? "" : "es"} a day = up to ${formatMicros(dailyMaxMicros(perRefreshMicros, intervalSeconds))} a day`;
+}
+
+const widgetKinds: Record<WidgetSpec["kind"], string> = {
+  List: "List",
+  Stats: "Numbers",
+  Charts: "Chart",
+  Gauges: "Gauges",
+  Status: "Status",
+  Timer: "Timer",
+  Media: "Picture",
+};
+
+/** What the pinned widget will show, for example "Chart: High, Low". */
+export function widgetSummary(spec: Pick<WidgetSpec, "kind" | "items">) {
+  const kind = widgetKinds[spec.kind];
+  if (!spec.items.length) return `${kind}: nothing to show yet`;
+  const titles = spec.items.slice(0, 4).map((item) => item.title);
+  const more = spec.items.length - titles.length;
+  return `${kind}: ${titles.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 }
