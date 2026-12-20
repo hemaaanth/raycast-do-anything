@@ -85,15 +85,21 @@ export function resultLimit(input: ToolInput): number {
   return 1;
 }
 
-export function receiptCost(receipt: Pick<Receipt, "reportedCostMicros" | "source">): string {
+/** Monid has not finished these runs, so any charge is unknown. Never show a number for them. */
+export function isPending(receipt: Pick<Receipt, "status">) {
+  return receipt.status === "READY" || receipt.status === "RUNNING" || receipt.status === "STOPPING";
+}
+
+export function receiptCost(receipt: Pick<Receipt, "reportedCostMicros" | "source" | "status">): string {
+  if (isPending(receipt)) return "Pending";
   const amount = formatMicros(receipt.reportedCostMicros);
   return receipt.source === "replay" ? `${amount} (replay, nothing charged now)` : amount;
 }
 
 export const statusText: Record<Receipt["status"], string> = {
-  READY: "Queued",
-  RUNNING: "Running",
-  STOPPING: "Stopping",
+  READY: "Pending",
+  RUNNING: "Pending",
+  STOPPING: "Pending",
   COMPLETED: "Completed",
   FAILED: "Failed",
   BLOCKED: "Blocked",
@@ -191,4 +197,12 @@ export function actionSentence(
   }
   if (send.isSend) return `${truncate(tool.title, 80).replace(/\.$/, "")} with ${toolId(tool)}.`;
   return `Run ${toolId(tool)} once with the input below.`;
+}
+
+/** The toast after a confirmed run. The number comes only from the core receipt. */
+export function chargeToast(receipt: Pick<Receipt, "reportedCostMicros" | "status">) {
+  if (isPending(receipt)) return "Still running. Check Receipts for the charge";
+  return receipt.reportedCostMicros === null
+    ? "Done. Monid did not report a charge"
+    : "Charged " + formatMicros(receipt.reportedCostMicros);
 }

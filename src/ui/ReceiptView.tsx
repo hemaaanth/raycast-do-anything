@@ -2,7 +2,7 @@ import { Action, ActionPanel, Color, Detail, Icon, Keyboard, List, type Image } 
 import type { ReactNode } from "react";
 import type { Receipt } from "../core/contracts";
 import { formatMicros } from "../core/ledger";
-import { clockTime, receiptCost, statusText } from "./wording";
+import { clockTime, isPending, receiptCost, statusText } from "./wording";
 
 export function statusIcon(status: Receipt["status"]): Image.ImageLike {
   if (status === "COMPLETED") return { source: Icon.CheckCircle, tintColor: Color.Green };
@@ -27,6 +27,7 @@ function resourceText(resource: Record<string, unknown>) {
 }
 
 function seconds(receipt: Receipt) {
+  if (isPending(receipt)) return "—";
   const ms = receipt.finishedAt - receipt.startedAt;
   return ms >= 0 ? `${(ms / 1000).toFixed(1)} s` : "—";
 }
@@ -49,7 +50,7 @@ export function ReceiptMetadata({ receipt, inList }: { receipt: Receipt; inList?
       <M.Label title="Run ID" text={receipt.runId} />
       <M.Separator />
       <M.Label title="Started" text={clockTime(receipt.startedAt)} />
-      <M.Label title="Finished" text={clockTime(receipt.finishedAt)} />
+      <M.Label title="Finished" text={isPending(receipt) ? "Not yet" : clockTime(receipt.finishedAt)} />
       <M.Label title="Duration" text={seconds(receipt)} />
       {receipt.resources?.length ? (
         <>
@@ -69,6 +70,9 @@ export function receiptMarkdown(receipt: Receipt) {
   if (receipt.source === "replay") {
     lines.push("**Replay.** This is a recorded run. No request was sent and nothing was charged now.", "");
     lines.push(`The recorded charge was ${formatMicros(receipt.reportedCostMicros)}.`);
+  } else if (isPending(receipt)) {
+    lines.push("Monid has not finished this run. Its charge shows here once Monid reports it.", "");
+    lines.push(`It is capped at ${formatMicros(receipt.maxCostMicros)}.`);
   } else if (receipt.reportedCostMicros === null) {
     lines.push("Monid did not report a charge for this run.", "");
     lines.push(`It was capped at ${formatMicros(receipt.maxCostMicros)}.`);

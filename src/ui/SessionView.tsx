@@ -12,7 +12,6 @@ import {
 } from "@raycast/api";
 import { useEffect, useRef, useState } from "react";
 import type { AgentRequest } from "../agent/types";
-import type { Receipt } from "../core/contracts";
 import { formatMicros } from "../core/ledger";
 import { AnswerView } from "./AnswerView";
 import { ConfirmView } from "./ConfirmView";
@@ -25,7 +24,7 @@ import { sessionView, type AskEvent, type ConfirmEvent, type StepEvent } from ".
 import { WalletEmptyView } from "./SetupView";
 import { useAgentSession } from "./useAgentSession";
 import { useBudget } from "./useBudget";
-import { priceBlock, resultNoun, truncate } from "./wording";
+import { chargeToast, priceBlock, resultNoun, truncate } from "./wording";
 
 interface Props {
   services: Services;
@@ -147,12 +146,6 @@ export function SessionView({ services, request, replay: replayPref }: Props) {
 }
 
 /** Show a charge only when Monid reported one. */
-export function chargeToast(receipt: Pick<Receipt, "reportedCostMicros">) {
-  return receipt.reportedCostMicros === null
-    ? "Done. Monid did not report a charge"
-    : "Charged " + formatMicros(receipt.reportedCostMicros);
-}
-
 export function errorTitle(code: string) {
   switch (code) {
     case "NO_LLM":

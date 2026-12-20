@@ -1,6 +1,7 @@
 // Pure helpers for the Receipts command. Days are UTC, the same days the ledger uses for the daily limit.
 import type { Receipt } from "../core/contracts";
 import { formatMicros } from "../core/ledger";
+import { isPending } from "./wording";
 
 export interface ReceiptDay {
   key: string;
@@ -26,11 +27,18 @@ function dayTitle(key: string, now: number) {
 /** Sum only charges Monid reported on live runs. Say so when some runs had no reported charge. */
 export function daySubtitle(receipts: readonly Receipt[]) {
   const live = receipts.filter((receipt) => receipt.source === "live");
-  const total = live.reduce((sum, receipt) => sum + (receipt.reportedCostMicros ?? 0), 0);
-  const unreported = live.filter((receipt) => receipt.reportedCostMicros === null).length;
+  const pending = live.filter(isPending).length;
+  const finished = live.filter((receipt) => !isPending(receipt));
+  const total = finished.reduce((sum, receipt) => sum + (receipt.reportedCostMicros ?? 0), 0);
+  const unreported = finished.filter((receipt) => receipt.reportedCostMicros === null).length;
   const runs = `${receipts.length} ${receipts.length === 1 ? "run" : "runs"}`;
   if (!live.length) return `${runs} · Replay only`;
-  return [runs, `${formatMicros(total)} charged`, unreported ? `${unreported} not reported` : ""]
+  return [
+    runs,
+    `${formatMicros(total)} charged`,
+    unreported ? `${unreported} not reported` : "",
+    pending ? `${pending} pending` : "",
+  ]
     .filter(Boolean)
     .join(" · ");
 }

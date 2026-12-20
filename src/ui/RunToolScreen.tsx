@@ -1,7 +1,7 @@
 import { Action, ActionPanel, Color, Icon, List, Toast, showToast, useNavigation } from "@raycast/api";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Receipt, ToolInput } from "../core/contracts";
-import { formatMicros } from "../core/ledger";
+import { chargeToast } from "./wording";
 import { ConfirmController } from "./confirm";
 import { ConfirmView } from "./ConfirmView";
 import { runFailure } from "./errors";
@@ -103,7 +103,7 @@ export function RunToolScreen({ services, provider, endpoint, input, replay }: P
     if (outcome.status === "ran") {
       const r = outcome.result.receipt;
       toast.style = Toast.Style.Success;
-      toast.title = r ? `Done · ${formatMicros(r.reportedCostMicros)}` : "Done";
+      toast.title = r ? chargeToast(r) : "Done";
       if (r) setReceipt(r);
       else pop();
       return;

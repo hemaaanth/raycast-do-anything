@@ -13,7 +13,7 @@ import { inboxDoneCopy, inboxPlan } from "../../src/ui/email";
 import { daySubtitle, groupByDay, spendSubtitle } from "../../src/ui/receipts";
 import { initialSession, sessionReducer, sessionView, type SessionState } from "../../src/ui/session";
 import { setupState } from "../../src/ui/setup";
-import { priceBlock, priceFor, receiptCost, resultNoun } from "../../src/ui/wording";
+import { chargeToast, priceBlock, priceFor, receiptCost, resultNoun } from "../../src/ui/wording";
 
 const fixture = (name: string) =>
   JSON.parse(readFileSync(new URL(`../core/fixtures/${name}.json`, import.meta.url), "utf8")) as ToolDescriptor;
@@ -429,5 +429,20 @@ describe("email setup", () => {
       ok: false,
       title: "Use Email Setup",
     });
+  });
+});
+
+describe("pending runs", () => {
+  const pending = receipt({ status: "RUNNING", reportedCostMicros: 0 });
+
+  it("shows Pending and never a charge number", () => {
+    expect(receiptCost(pending)).toBe("Pending");
+    expect(chargeToast(pending)).not.toMatch(/\$/);
+    expect(chargeToast(receipt())).toBe("Charged $0.00095");
+    expect(chargeToast(receipt({ reportedCostMicros: null }))).toBe("Done. Monid did not report a charge");
+  });
+
+  it("counts pending runs apart from charges", () => {
+    expect(daySubtitle([receipt(), pending])).toBe("2 runs · $0.00095 charged · 1 pending");
   });
 });
