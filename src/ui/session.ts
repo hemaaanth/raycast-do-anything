@@ -42,6 +42,8 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
   }
   if (action.type === "answered") return state.ask?.id === action.id ? { ...state, ask: undefined } : state;
   const event = action.event;
+  // Program text arrives in many small pieces. Nothing shows it, so keep the same state and skip a render.
+  if (event.type === "program_delta") return state;
   const seq = state.seq + 1;
   const next = { ...state, seq };
   switch (event.type) {
@@ -96,7 +98,11 @@ export function sessionView(state: SessionState): SessionView {
   if (state.error) return { screen: "error", ...state.error };
   // Done with no answer and no error. A declined Confirm pops the screen, so this is an unexpected end.
   if (state.done && !state.cancelled)
-    return { screen: "error", code: "NO_ANSWER", message: "The request ended without an answer. Nothing more will run." };
+    return {
+      screen: "error",
+      code: "NO_ANSWER",
+      message: "The request ended without an answer. Nothing more will run.",
+    };
   return { screen: "working" };
 }
 

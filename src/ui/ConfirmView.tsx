@@ -62,10 +62,8 @@ export function ConfirmView(props: ConfirmProps) {
             title={price.kind === "exact" ? "Exact Price" : "Estimated Price"}
             text={price.short}
           />
-          <Detail.Metadata.Label
-            title="Run Cap"
-            text={price.confirmTitle.replace(/^Confirm and Run \((.*)\)$/, "$1")}
-          />
+          {/* An estimate is not a hard limit, so only an exact price shows a run cap. */}
+          {price.kind === "exact" ? <Detail.Metadata.Label title="Run Cap" text={price.short} /> : null}
           {notes.map((note, i) => (
             <Detail.Metadata.Label key={i} title={i === 0 ? "Monid Note" : ""} text={note} />
           ))}

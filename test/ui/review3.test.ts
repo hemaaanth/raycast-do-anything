@@ -7,12 +7,12 @@ import type { WidgetSpec } from "../../src/render/spec";
 import { InboxPendingError } from "../../src/core/monid/agentmail";
 import { howToPin, plainTextBlock } from "../../src/ui/ask";
 import { confirmMarkdown } from "../../src/ui/ConfirmView";
-import { inboxPendingCopy, isInboxPending } from "../../src/ui/email";
+import { inboxPendingCopy, inboxPlan, inboxSetupTitle, isInboxPending } from "../../src/ui/email";
 import { dailyLimitCopy, errorAction, errorMessage, errorTitle, overDailyLimit } from "../../src/ui/errors";
 import { ownerSetupCopy } from "../../src/ui/OwnerSetupView";
 import { firstEmptySlot, snapshotRows } from "../../src/ui/pinPlan";
 import { askFields, initialSession, sessionReducer, sessionView, type SessionState } from "../../src/ui/session";
-import { chargeToast, priceFor, resultNoun } from "../../src/ui/wording";
+import { chargeToast, isEmailSend, priceBlock, priceFor, resultNoun } from "../../src/ui/wording";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const fixture = (name: string) =>
@@ -57,7 +57,14 @@ describe("review 3", () => {
       isSend: true,
       recipient: "owner@example.com",
       running: false,
-      price: { kind: "exact", title: "Exact price: $0.001", short: "$0.001", detail: "", confirmTitle: "", maxCostMicros: 1000 },
+      price: {
+        kind: "exact",
+        title: "Exact price: $0.001",
+        short: "$0.001",
+        detail: "",
+        confirmTitle: "",
+        maxCostMicros: 1000,
+      },
     } as never);
     expect(md).toContain("### Text");
     expect(md).toContain("> Hi,\n>\n> Here is the full summary.");
@@ -156,7 +163,7 @@ describe("review 3", () => {
   it("says 1 email, never 1 results", () => {
     const email = fixture("i-agentmail-send");
     const price = priceFor(email.price, 1, resultNoun(email));
-    expect(price.title).toBe("Estimated price, billed per result. $0.001 for 1 email.");
+    expect(price.title).toBe("Estimated price: $0.001 for 1 email");
     expect(price.title).not.toMatch(/1 results/);
   });
 
@@ -164,5 +171,52 @@ describe("review 3", () => {
     expect(isInboxPending(new InboxPendingError())).toBe(true);
     expect(isInboxPending(new Error("other"))).toBe(false);
     expect(inboxPendingCopy).toBe("Inbox creation is still pending. Check again in a moment.");
+  });
+});
+
+describe("review 3, cycle 2", () => {
+  it("A. words an estimate as an estimate, never as a cap", () => {
+    const email = fixture("i-agentmail-send");
+    const send = priceFor(email.price, 1, resultNoun(email), isEmailSend(email));
+    expect(send).toMatchObject({
+      kind: "estimate",
+      title: "Estimated price: $0.001 for 1 email",
+      short: "$0.001 for 1 email",
+      detail: "Monid bills per result and reports the final charge. The estimate is not a hard limit.",
+      confirmTitle: "Send Email (est. $0.001)",
+    });
+    const one = priceBlock({ kind: "estimate", unitPriceMicros: 1000 }, 1);
+    expect(one.title).toBe("Estimated price: $0.001 for 1 result");
+    const many = priceBlock({ kind: "estimate", unitPriceMicros: 1000 }, 25);
+    expect(many.title).toBe("Estimated price: $0.025 for 25 results");
+    expect(many.kind === "estimate" && many.confirmTitle).toBe("Confirm and Run (est. $0.025)");
+    for (const block of [send, one, many])
+      expect(JSON.stringify(block)).not.toMatch(/up to|capped|billed per result\./i);
+    const exact = priceBlock({ kind: "exact", amountMicros: 950 });
+    expect(exact.title).toBe("Exact price: $0.00095");
+    expect(exact.kind === "exact" && exact.confirmTitle).toBe("Confirm and Run ($0.00095)");
+    expect(isEmailSend(fixture("i-weather"))).toBe(false);
+  });
+
+  it("B. gives the ready email screen Done and Ask Do Anything", () => {
+    const view = read("src/ui/OwnerEmailSetupView.tsx");
+    expect(view).toContain('title="Done"');
+    expect(view).toContain('title="Ask Do Anything"');
+  });
+
+  it("C. keeps the same state object for program text", () => {
+    const state = run(confirmEvent);
+    const next = sessionReducer(state, {
+      type: "event",
+      event: { type: "program_delta", text: "root = " } as unknown as AgentEvent,
+    });
+    expect(next).toBe(state);
+  });
+
+  it("D. names the inbox step and its price from Monid", () => {
+    const plan = inboxPlan({ status: "needs_inbox", price: { kind: "exact", amountMicros: 1_000_000 } }, 5_000_000, 0);
+    expect(plan.ok && inboxSetupTitle(plan.price)).toBe("One-Time Setup: Create Your Email Inbox ($1.00)");
+    const other = inboxPlan({ status: "needs_inbox", price: { kind: "exact", amountMicros: 2_500_000 } }, 5_000_000, 0);
+    expect(other.ok && inboxSetupTitle(other.price)).toBe("One-Time Setup: Create Your Email Inbox ($2.50)");
   });
 });

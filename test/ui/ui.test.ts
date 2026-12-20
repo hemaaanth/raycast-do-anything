@@ -48,11 +48,11 @@ describe("price wording", () => {
 
   it("never says exact for a per-result price", () => {
     const price = priceFor(email.price, 1, resultNoun(email));
-    expect(price.title).toBe("Estimated price, billed per result. $0.001 for 1 email.");
+    expect(price.title).toBe("Estimated price: $0.001 for 1 email");
     expect(price.title.toLowerCase()).not.toContain("exact");
     expect(price.detail.toLowerCase()).not.toContain("exact");
     const many = priceBlock({ kind: "estimate", unitPriceMicros: 1000 }, 25);
-    expect(many.title).toBe("Estimated price, billed per result. $0.001 per result, up to 25 results.");
+    expect(many.title).toBe("Estimated price: $0.025 for 25 results");
     expect(many.kind === "estimate" && many.maxCostMicros).toBe(25_000);
   });
 
@@ -164,7 +164,7 @@ describe("run plan", () => {
       owner,
     );
     expect(plan).toMatchObject({ ok: true, isSend: true, recipient: "owner@example.com" });
-    expect(plan.ok && plan.price.title).toBe("Estimated price, billed per result. $0.001 for 1 email.");
+    expect(plan.ok && plan.price.title).toBe("Estimated price: $0.001 for 1 email");
   });
 
   it("refuses any other recipient", () => {
@@ -423,7 +423,7 @@ describe("email setup", () => {
   it("shows the owner as the recipient of a content-only email", () => {
     const plan = planRun(email, { body: { subject: "Forecast", text: "Sunny" } }, owner);
     expect(plan).toMatchObject({ ok: true, isSend: true, recipient: "owner@example.com" });
-    expect(plan.ok && plan.price.title).toBe("Estimated price, billed per result. $0.001 for 1 email.");
+    expect(plan.ok && plan.price.title).toBe("Estimated price: $0.001 for 1 email");
     expect(planRun(fixture("i-agentmail-create-inbox"), {}, owner)).toMatchObject({
       ok: false,
       title: "Use Email Setup",

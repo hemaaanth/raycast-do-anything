@@ -24,8 +24,13 @@ export type PriceBlock =
   | { kind: "unsupported"; title: string; detail: string };
 
 /** Price wording for a raw Monid price. "Exact" appears only for PER_CALL prices. */
-export function priceFor(price: ToolPrice | null | undefined, maxResults = 1, noun?: string): PriceBlock {
-  return priceBlock(classifyPrice(price), maxResults, price?.type, noun);
+export function priceFor(
+  price: ToolPrice | null | undefined,
+  maxResults = 1,
+  noun?: string,
+  emailSend = false,
+): PriceBlock {
+  return priceBlock(classifyPrice(price), maxResults, price?.type, noun, emailSend);
 }
 
 /** What one billed result is called. An email tool bills one result per address. */
@@ -33,7 +38,18 @@ export function resultNoun(tool: Pick<ToolDescriptor, "categories">) {
   return tool.categories?.includes("agentic-email") ? "email" : "result";
 }
 
-export function priceBlock(kind: PriceClassification, maxResults = 1, priceType?: string, noun = "result"): PriceBlock {
+/** The AgentMail send tool. Its Confirm button says what it does: Send Email. */
+export function isEmailSend(tool: Pick<ToolDescriptor, "provider" | "endpoint">) {
+  return tool.provider === "agentmail" && tool.endpoint === "/send-messages";
+}
+
+export function priceBlock(
+  kind: PriceClassification,
+  maxResults = 1,
+  priceType?: string,
+  noun = "result",
+  emailSend = false,
+): PriceBlock {
   if (kind.kind === "exact") {
     const amount = formatMicros(kind.amountMicros);
     return {
@@ -46,19 +62,17 @@ export function priceBlock(kind: PriceClassification, maxResults = 1, priceType?
     };
   }
   if (kind.kind === "estimate") {
+    // Monid bills an estimate per result and the run cap does not bind it, so never say "up to" or "capped".
     const count = Math.max(1, Math.floor(maxResults));
-    const cap = kind.unitPriceMicros * count;
-    const unit = formatMicros(kind.unitPriceMicros);
+    const total = formatMicros(kind.unitPriceMicros * count);
+    const amount = `${total} for ${count} ${noun}${count === 1 ? "" : "s"}`;
     return {
       kind: "estimate",
-      title:
-        count === 1
-          ? `Estimated price, billed per result. ${unit} for 1 ${noun}.`
-          : `Estimated price, billed per result. ${unit} per ${noun}, up to ${count} ${noun}s.`,
-      short: count === 1 ? `${unit} for 1 ${noun}` : `${unit} per ${noun}, up to ${count}`,
-      detail: `Billed per result. The run is capped at ${formatMicros(cap)}; the final charge comes from Monid.`,
-      confirmTitle: `Confirm and Run (up to ${formatMicros(cap)})`,
-      maxCostMicros: cap,
+      title: `Estimated price: ${amount}`,
+      short: amount,
+      detail: "Monid bills per result and reports the final charge. The estimate is not a hard limit.",
+      confirmTitle: emailSend ? `Send Email (est. ${total})` : `Confirm and Run (est. ${total})`,
+      maxCostMicros: kind.unitPriceMicros * count,
       maxResults: count,
     };
   }
@@ -140,7 +154,12 @@ export function quoteBlock(text: string) {
     .replace(/\r\n?/g, "\n")
     .split("\n")
     .map((line) =>
-      line.trim() ? "> " + escapeMarkdown(line).replace(/~/g, "\\~").replace(/^(\s*)([-+=]|\d+[.)])/, "$1\\$2") : ">",
+      line.trim()
+        ? "> " +
+          escapeMarkdown(line)
+            .replace(/~/g, "\\~")
+            .replace(/^(\s*)([-+=]|\d+[.)])/, "$1\\$2")
+        : ">",
     )
     .join("\n");
 }

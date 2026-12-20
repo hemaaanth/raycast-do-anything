@@ -7,6 +7,7 @@ import {
   List,
   Toast,
   openExtensionPreferences,
+  popToRoot,
   showToast,
   useNavigation,
 } from "@raycast/api";
@@ -25,7 +26,7 @@ import { ReceiptView } from "./ReceiptView";
 import type { Services } from "./services";
 import { SessionView } from "./SessionView";
 import { useBudget } from "./useBudget";
-import { inboxDoneCopy, inboxPendingCopy, inboxPlan, isInboxPending } from "./email";
+import { inboxDoneCopy, inboxPendingCopy, inboxPlan, inboxSetupTitle, isInboxPending } from "./email";
 import { escapeMarkdown } from "./wording";
 
 interface Props {
@@ -36,7 +37,7 @@ interface Props {
 
 /** One-time email setup: the owner's address, then one paid sending inbox that only writes to the owner. */
 export function OwnerEmailSetupView({ services, request }: Props) {
-  const { push } = useNavigation();
+  const { push, pop } = useNavigation();
   const [state, setState] = useState<OwnerEmailState>();
   const [error, setError] = useState<string>();
   const [checking, setChecking] = useState(true);
@@ -123,7 +124,20 @@ export function OwnerEmailSetupView({ services, request }: Props) {
               <Detail.Metadata.Label title="From Inbox" text={state.inboxId} />
             </Detail.Metadata>
           }
-          actions={<ActionPanel>{sendNow}</ActionPanel>}
+          actions={
+            <ActionPanel>
+              {sendNow ?? (
+                <>
+                  <Action title="Done" icon={Icon.Checkmark} onAction={pop} />
+                  <Action
+                    title="Ask Do Anything"
+                    icon={Icon.MagnifyingGlass}
+                    onAction={() => popToRoot({ clearSearchBar: true })}
+                  />
+                </>
+              )}
+            </ActionPanel>
+          }
         />
       );
     case "needs_inbox":
@@ -194,8 +208,7 @@ function CreateInbox(props: {
     [],
   );
   const [busy, setBusy] = useState(false);
-  if (budget.committedMicros === undefined && !busy)
-    return <List isLoading navigationTitle="Email Setup" />;
+  if (budget.committedMicros === undefined && !busy) return <List isLoading navigationTitle="Email Setup" />;
   const plan = inboxPlan(state, services.dailyCapMicros, busy ? null : budget.committedMicros);
 
   if (!plan.ok)
@@ -250,7 +263,7 @@ function CreateInbox(props: {
   };
 
   const lines = [
-    "## Set up email",
+    `## ${inboxSetupTitle(plan.price)}`,
     "",
     "Do Anything needs one sending inbox. You pay once.",
     "",

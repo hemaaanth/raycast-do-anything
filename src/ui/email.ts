@@ -43,6 +43,11 @@ export function isInboxPending(error: unknown) {
   return error instanceof InboxPendingError;
 }
 
+/** The heading of the inbox step. The price comes from Monid's inspect response. */
+export function inboxSetupTitle(price: Extract<PriceBlock, { kind: "exact" }>) {
+  return `One-Time Setup: Create Your Email Inbox (${price.short})`;
+}
+
 /** Words for the screen after the inbox step. A missing receipt means nothing was paid. */
 export function inboxDoneCopy(result: OwnerInboxResult) {
   return result.receipt

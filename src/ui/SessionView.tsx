@@ -26,7 +26,7 @@ import { askFields, sessionView, type AskEvent, type ConfirmEvent, type StepEven
 import { WalletEmptyView } from "./SetupView";
 import { useAgentSession } from "./useAgentSession";
 import { useBudget } from "./useBudget";
-import { chargeToast, priceBlock, resultNoun, truncate } from "./wording";
+import { chargeToast, isEmailSend, priceBlock, resultNoun, truncate } from "./wording";
 
 interface Props {
   services: Services;
@@ -87,8 +87,7 @@ export function SessionView({ services, request }: Props) {
       if (errorAction(view.code) === "wallet") return <WalletEmptyView />;
       if (view.code === "DAILY_LIMIT") return <DailyLimitView services={services} onCancel={pop} />;
       // Email needs a one-time setup. Show it in place; "Send Email Now" runs this request again.
-      if (errorAction(view.code) === "email")
-        return <OwnerEmailSetupView services={services} request={request} />;
+      if (errorAction(view.code) === "email") return <OwnerEmailSetupView services={services} request={request} />;
       return (
         <List navigationTitle="Do Anything">
           <List.EmptyView
@@ -201,7 +200,13 @@ function AgentConfirm(props: {
 }) {
   const { event } = props;
   const budget = useBudget(props.services);
-  const price = priceBlock(event.classification, event.maxResults ?? 1, event.tool.price?.type, resultNoun(event.tool));
+  const price = priceBlock(
+    event.classification,
+    event.maxResults ?? 1,
+    event.tool.price?.type,
+    resultNoun(event.tool),
+    isEmailSend(event.tool),
+  );
   // Never show a price that differs from the cap the agent will send.
   if (price.kind === "unsupported" || price.maxCostMicros !== event.maxCostMicros)
     return (
@@ -243,7 +248,9 @@ function AgentConfirm(props: {
     budget.committedMicros != null &&
     overDailyLimit(budget.committedMicros, event.maxCostMicros, props.services.dailyCapMicros)
   )
-    return <DailyLimitView services={props.services} committedMicros={budget.committedMicros} onCancel={props.onCancel} />;
+    return (
+      <DailyLimitView services={props.services} committedMicros={budget.committedMicros} onCancel={props.onCancel} />
+    );
   return (
     <ConfirmView
       tool={event.tool}
@@ -280,9 +287,7 @@ function AskUserForm(props: { event: AskEvent; onSubmit: (values: Record<string,
               );
               setErrors(missing);
               if (Object.keys(missing).length) return;
-              props.onSubmit(
-                Object.fromEntries(shown.map((field) => [field.id, values[field.id]?.trim() ?? ""])),
-              );
+              props.onSubmit(Object.fromEntries(shown.map((field) => [field.id, values[field.id]?.trim() ?? ""])));
             }}
           />
         </ActionPanel>
