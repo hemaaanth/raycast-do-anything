@@ -1,12 +1,19 @@
 import { expect, it, vi } from "vitest";
 import {
   startAgent,
+  screenHistory,
   replay,
   type AgentSession,
   type AgentEvent,
   type AgentDeps,
   type StreamRequest,
 } from "../../src/agent";
+import type { QueryResult, QueryRunner, Receipt } from "../../src/core/contracts";
+import * as monidApi from "../../src/core/monid";
+import inboxes from "../core/fixtures/i-agentmail-list-inboxes.json";
+import emptyInboxes from "../core/fixtures/r0-agentmail-list-inboxes.json";
+import createInbox from "../core/fixtures/i-agentmail-create-inbox.json";
+import forecast from "./fixtures/run-crawl4ai-open-meteo-forecast.json";
 import { MonidClient, createQueryRunner } from "../../src/core/monid";
 import { MemoryKV } from "../../src/core/storage";
 import { evaluate } from "../../src/openui";
@@ -32,10 +39,10 @@ const paid = { body: { place: "New York", days: 3 } };
 const paidScreen = render(`root = Detail("Forecast", q.summary)
 q = Query("${id(weather)}", {body:{days:3,place:"New York"}}, {})`);
 const ownerEmail = "owner@example.com";
-const mail = { body: { inboxId: "sender@example.com", text: "Hello" } };
+const mail = { body: { subject: "A note", text: "Hello" } };
 
 function setup(actions: (object | string)[], request = "Find available platforms") {
-  const fixtures = [free, weather, maps, email, sms, imessage, tiered];
+  const fixtures = [free, weather, maps, email, sms, imessage, tiered, createInbox, inboxes];
   const client = new MonidClient({
     apiKey: "fixture",
     fetch: async (_url, init) => {
@@ -43,7 +50,9 @@ function setup(actions: (object | string)[], request = "Find available platforms
       return Response.json(
         String(_url).endsWith("/inspect")
           ? fixtures.find((t) => t.endpoint === endpoint && t.provider === provider)
-          : finished,
+          : endpoint === inboxes.endpoint
+            ? emptyInboxes
+            : finished,
       );
     },
   });
@@ -53,7 +62,7 @@ function setup(actions: (object | string)[], request = "Find available platforms
   const kv = new MemoryKV();
   const calls: StreamRequest[] = [];
   const result = { fromCache: false, fetchedAt: 1, data: { summary: "Test result" } };
-  const runner = vi.fn(async () => result);
+  const runner = vi.fn<QueryRunner>(async () => result);
   const makeQueryRunner = vi.fn<AgentDeps["makeQueryRunner"]>(() => runner);
   const deps: AgentDeps = {
     kv,
@@ -144,14 +153,20 @@ it("does not execute declined calls", async () => {
   expect(await collect(session)).toContainEqual(expect.objectContaining({ code: "DECLINED" }));
   expect(runner).not.toHaveBeenCalled();
 });
-it.each([
-  [email, mail],
-  [tiered, { body: { query: "test" } }],
-] as const)("refuses unsupported prices and unbounded estimates", async (tool, input) => {
-  const { session, runner, calls } = setup([discover, inspect(tool), run(tool, input)], "Email me");
+it("refuses unsupported prices", async () => {
+  const { session, runner, calls } = setup([discover, inspect(tiered), run(tiered, { body: { query: "test" } })]);
   expect((await collect(session, true)).some((e) => e.type === "confirm_needed")).toBe(false);
   expect(runner).not.toHaveBeenCalled();
-  expect(calls[3].messages.at(-1)?.content).toMatch(/maxResults|Unsupported/);
+  expect(calls[3].messages.at(-1)?.content).toMatch(/Unsupported/);
+});
+it("still requires a limit on other per-result tools", async () => {
+  const { session, client, runner, calls } = setup([discover, inspect(weather), run(weather, paid)]);
+  const descriptor = await client.inspect(weather.provider, weather.endpoint);
+  const { price } = await client.inspect(email.provider, email.endpoint);
+  vi.spyOn(client, "inspect").mockResolvedValue({ ...descriptor, price });
+  await collect(session, true);
+  expect(calls[3].messages.at(-1)?.content).toMatch(/maxResults/);
+  expect(runner).not.toHaveBeenCalled();
 });
 it("requires missing wrappers and gives one repair", async () => {
   const { session, runner, calls } = setup([
@@ -173,25 +188,119 @@ it("requires missing wrappers and gives one repair", async () => {
   expect(await collect(invalid.session, true)).toContainEqual(expect.objectContaining({ code: "INVALID_INPUT" }));
   expect(invalid.runner).not.toHaveBeenCalled();
 });
-it("fills owner recipients from preferences and confirms per-result pricing", async () => {
-  const { session, runner } = setup(
-    [discover, inspect(email), { ...run(email, mail), maxResults: 1 }, render('root = Detail("Email", "Sent")')],
-    "Email me",
+it.each(["needs_owner_email", "needs_inbox"] as const)(
+  "opens email setup for %s without running a tool",
+  async (status) => {
+    const { session, runner, deps } = setup([discover, inspect(email), run(email, mail)], "Email me a note");
+    if (status === "needs_owner_email") deps.preferences.ownerEmail = undefined;
+    const events = await collect(session, true);
+    expect(events.slice(-2)).toEqual([
+      expect.objectContaining({
+        type: "error",
+        code: "OWNER_EMAIL_SETUP",
+        message: expect.stringMatching(status === "needs_owner_email" ? /preferences/ : /setup/),
+      }),
+      { type: "done" },
+    ]);
+    expect(events.some((e) => e.type === "confirm_needed")).toBe(false);
+    expect(runner).not.toHaveBeenCalled();
+  },
+);
+
+it("uses the last screen for email, refreshes the price and ends at the runner receipt", async () => {
+  const { deps, client, runner, makeQueryRunner } = setup([]);
+  const weatherResult: QueryResult = { data: forecast.output, fetchedAt: 1, fromCache: false };
+  const history = screenHistory({ weather: weatherResult });
+  const inboxId = "sender@example.com";
+  const ensureEmail = vi.spyOn(monidApi, "ensureOwnerEmail").mockResolvedValueOnce({ status: "ready", inboxId });
+  const inspectSpy = vi.spyOn(client, "inspect");
+  const receipt: Receipt = {
+    provider: email.provider,
+    endpoint: email.endpoint,
+    runId: "test-email",
+    startedAt: 1,
+    finishedAt: 2,
+    status: "COMPLETED",
+    source: "live",
+    maxCostMicros: 1000,
+    reportedCostMicros: null,
+  };
+  runner.mockResolvedValueOnce({ data: {}, fetchedAt: 2, fromCache: false, receipt });
+  let turns = 0;
+  deps.llm = {
+    async *stream({ system, messages }) {
+      expect(system).toContain("agentmail/send-messages");
+      expect(system).toContain("photon/messages/send");
+      expect(system).not.toContain("inboxId");
+      expect(JSON.stringify(messages)).not.toContain(ownerEmail);
+      expect(JSON.stringify(messages)).not.toContain(inboxId);
+      turns++;
+      if (turns === 1) yield JSON.stringify(discover);
+      else if (turns === 2) yield JSON.stringify(inspect(email));
+      else {
+        const { last_screen } = JSON.parse(JSON.parse(messages[0].content).untrusted_data);
+        const { rows } = last_screen[0] as typeof forecast.output;
+        yield JSON.stringify(
+          run(email, { body: { subject: "Forecast", text: rows.map((r) => r.date + " " + r.weather).join("\n") } }),
+        );
+      }
+    },
+  };
+  const session = startAgent({ request: "Email me this forecast", history }, deps);
+  const events: AgentEvent[] = [];
+  const input = {
+    body: { subject: "Forecast", text: forecast.output.rows.map((r) => r.date + " " + r.weather).join("\n") },
+  };
+  for await (const event of session.events) {
+    events.push(event);
+    if (event.type === "confirm_needed") {
+      expect(event.input).toEqual(input);
+      expect(event).toMatchObject({
+        recipient: ownerEmail,
+        isSend: true,
+        classification: { kind: "estimate", unitPriceMicros: 1000 },
+        maxResults: 1,
+        maxCostMicros: 1000,
+      });
+      expect(inspectSpy.mock.invocationCallOrder.at(-1)).toBeGreaterThan(ensureEmail.mock.invocationCallOrder.at(-1)!);
+      expect(runner).not.toHaveBeenCalled();
+      session.confirm(event.id, true);
+    }
+  }
+  expect(events.find((e) => e.type === "error")).toBeUndefined();
+  expect(events.find((e) => e.type === "receipt")?.receipt).toEqual(receipt);
+  expect(makeQueryRunner).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ query: { tool: id(email), args: input }, maxResults: 1, maxCostMicros: 1000 }),
   );
-  const events = await collect(session, true);
-  expect(events.find((e) => e.type === "confirm_needed")).toMatchObject({
-    isSend: true,
-    recipient: ownerEmail,
-    maxResults: 1,
-    classification: { kind: "estimate", unitPriceMicros: 1000 },
-    input: { body: { to: ownerEmail } },
-  });
   expect(runner).toHaveBeenCalledOnce();
-  expect(events.find((e) => e.type === "program")?.seed).toEqual({});
+  expect(turns).toBe(3);
+  ensureEmail.mockRestore();
 });
-it("blocks an explicit foreign recipient even on an email request", async () => {
-  const foreign = { ...run(email, { body: { ...mail.body, to: "foreign@example.com" } }), maxResults: 1 };
-  const { session, runner } = setup([discover, inspect(email), foreign, foreign], "Email me");
+it.each(["to", "cc", "bcc", "inboxId", "html"])("refuses an email with model-supplied %s", async (field) => {
+  const foreign = run(email, { body: { ...mail.body, [field]: "foreign@example.com" } });
+  const { session, runner } = setup([discover, inspect(email), foreign, run(email, mail)], "Email me");
+  const events = await collect(session, true);
+  expect(events).toContainEqual(expect.objectContaining({ code: "BLOCKED" }));
+  expect(events.some((e) => e.type === "confirm_needed")).toBe(false);
+  expect(runner).not.toHaveBeenCalled();
+});
+it("reserves inbox creation for UI setup, including generated screen actions", async () => {
+  for (const action of [
+    run(createInbox),
+    render('root = Detail("Inbox", "Create", [], [Run("agentmail/create-inboxes", {})])'),
+  ]) {
+    const { session, runner } = setup([discover, inspect(createInbox), action], "Create an inbox");
+    const events = await collect(session, true);
+    expect(events.find((e) => e.type === "error")?.code).toMatch(/OWNER_EMAIL_SETUP|BLOCKED/);
+    expect(events.some((e) => e.type === "confirm_needed" || e.type === "program")).toBe(false);
+    expect(runner).not.toHaveBeenCalled();
+  }
+});
+it.each([
+  ["Text me this", email],
+  ["Email me this", sms],
+] as const)("rejects a channel change for %s", async (request, tool) => {
+  const { session, runner } = setup([discover, inspect(tool), run(tool, mail)], request);
   expect(await collect(session, true)).toContainEqual(expect.objectContaining({ code: "BLOCKED" }));
   expect(runner).not.toHaveBeenCalled();
 });

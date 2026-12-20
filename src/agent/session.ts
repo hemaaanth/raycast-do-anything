@@ -1,9 +1,10 @@
+import { isElementNode } from "@openuidev/lang-core";
 import { randomUUID } from "node:crypto";
 import { classifyPrice, type ActionIntent, type ToolDescriptor, type QueryResult } from "../core/contracts";
 import { maxCostFor, formatMicros } from "../core/ledger";
 import { MonidError } from "../core/monid";
 import { evaluate, parseProgram, queryKey, OpenUIError } from "../openui";
-import { AgentError, prepareInput } from "./gates";
+import { AgentError, prepareInput, modelTool, emailTool } from "./gates";
 import { instructions, observation, turn } from "./protocol";
 import type { AgentRequest, AgentDeps, AgentSession, AgentEvent, Message } from "./types";
 
@@ -12,6 +13,15 @@ function priceLabel(tool: ToolDescriptor) {
   if (price.kind === "unsupported") return "Unsupported pricing";
   if (price.kind === "estimate") return "Estimated price, billed per result · " + formatMicros(price.unitPriceMicros);
   return "Price: " + formatMicros(price.amountMicros) + " per call";
+}
+
+// A generated Run button would bypass the agent’s owner-only email flow.
+function assertNoEmailButton(node: unknown) {
+  if (Array.isArray(node)) node.forEach(assertNoEmailButton);
+  if (!isElementNode(node)) return;
+  if (node.typeName === "RunTool" && String(node.props.tool).trim().startsWith("agentmail/"))
+    throw new AgentError("BLOCKED", "Request an email directly so you can review it before sending.");
+  Object.values(node.props).forEach(assertNoEmailButton);
 }
 
 async function validateProgram(
@@ -32,6 +42,7 @@ async function validateProgram(
       throw invalid();
     },
   });
+  assertNoEmailButton(screen.root);
   if (!screen.root || screen.warnings.length)
     throw new OpenUIError("INVALID", screen.warnings[0] ?? "No screen found.");
   if (
@@ -129,7 +140,7 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
               list.map((t) => ({
                 tool: t.provider + t.endpoint,
                 title: t.title,
-                description: t.description.slice(0, 400),
+                description: modelTool(t).description.slice(0, 400),
                 price: t.price,
               })),
             ),
@@ -148,7 +159,7 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
             role: "user",
             content: observation({
               tool: action.tool,
-              inputSchema: tool.inputSchema,
+              inputSchema: modelTool(tool).inputSchema,
               price: tool.price,
               pricing: priceLabel(tool),
             }),
@@ -158,17 +169,23 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
         }
 
         yield progress("active", "Checking tool input");
-        const tool = inspected.get(action.tool);
-        if (!tool) throw new AgentError("INVALID_INPUT", "Inspect the discovered tool first.");
+        const descriptor = inspected.get(action.tool);
+        if (!descriptor) throw new AgentError("INVALID_INPUT", "Inspect the discovered tool first.");
         if (executed.size >= 3) throw new AgentError("RUN_LIMIT", "Reached the limit of three tool runs.");
+        const { tool, ...prepared } = await prepareInput(descriptor, action.input, input.request, deps, signal);
         const classification = classifyPrice(tool.price);
+        const email = action.tool === emailTool;
+        if (email && (classification.kind !== "estimate" || tool.price?.flatFee))
+          throw new AgentError(
+            "BLOCKED",
+            "Email needs a per-recipient price. Check the tool price before trying again.",
+          );
         if (classification.kind === "unsupported")
           throw new AgentError("UNSUPPORTED", "Unsupported pricing. Pick another tool.");
-        const { maxResults } = action;
+        const maxResults = email ? 1 : action.maxResults;
         if (classification.kind === "estimate" && !maxResults)
           throw new AgentError("INVALID_INPUT", "Set maxResults before using a per-result tool.");
         const maxCostMicros = maxCostFor(tool.price, maxResults);
-        const prepared = await prepareInput(tool, action.input, input.request, deps, signal);
         const intent: Extract<ActionIntent, { type: "run_tool" }> = {
           type: "run_tool",
           provider: tool.provider,
@@ -202,6 +219,13 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
         const result = await runner(query, { mode: "interactive", signal });
         executed.add(key);
         if (result.receipt) yield { type: "receipt", receipt: result.receipt };
+        if (email) {
+          // The receipt is the final screen. Do not pass send output back to the model.
+          if (!result.receipt)
+            throw new AgentError("MISSING_RECEIPT", "Check Monid Receipts before retrying this email.");
+          yield progress("done", "Email submitted");
+          return;
+        }
         if (!prepared.isSend) seed[key] = result;
         messages.push({
           role: "user",
