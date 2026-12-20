@@ -49,7 +49,7 @@ export const library = createLibrary({
     }),
     component("Open", "Open an HTTPS link.", { url: z.string() }),
     component("Copy", "Copy text.", { text: z.unknown() }),
-    component("Run", "Request confirmation first.", { tool: z.string(), input: z.record(z.string(), z.unknown()) }),
+    component("RunTool", "Request confirmation first.", { tool: z.string(), input: z.record(z.string(), z.unknown()) }),
     component("FollowUp", "Ask a related question.", { text: z.string() }),
     component("Pin", "Pin this answer.", {}),
     component("Tile", "Use Entry nodes. Status, Timer and Media use one entry.", {
@@ -102,6 +102,7 @@ export function buildSystemPrompt({ tools }: { tools: readonly ToolDescriptor[] 
   // The stock prompt recommends mock data and automatic mutations. Neither is valid here.
   return (
     prompt
+      .replaceAll("RunTool(", "Run(")
       .replace(/## Query — Live Data Fetching[\s\S]*?(?=## Available Tools|## Hoisting)/, "")
       .replace(/^Use these with Query.*$/gm, "")
       .replace(/^CRITICAL: .*mock data.*$/gm, "") +

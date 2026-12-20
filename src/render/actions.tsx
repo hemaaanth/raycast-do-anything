@@ -10,6 +10,7 @@ export interface ScreenProps {
   onIntent: (intent: ActionIntent) => void;
   isLoading?: boolean;
   error?: string;
+  appActions?: React.ReactNode;
 }
 
 function intent({ typeName, props }: ElementNode): ActionIntent | undefined {
@@ -27,7 +28,7 @@ function intent({ typeName, props }: ElementNode): ActionIntent | undefined {
       break;
     case "Pin":
       return { type: "pin" };
-    case "Run": {
+    case "RunTool": {
       const tool = text(props.tool);
       const split = tool.indexOf("/");
       if (split > 0 && split < tool.length - 1 && record(props.input))
@@ -76,7 +77,7 @@ function provenance({ dataSources, replay }: EvaluatedProgram) {
 }
 
 export function panel(
-  { program, onIntent, isLoading, error }: ScreenProps,
+  { program, onIntent, isLoading, error, appActions }: ScreenProps,
   nodes: ElementNode[],
   fallback?: ActionIntent,
 ) {
@@ -93,30 +94,33 @@ export function panel(
     n === 1 ? { modifiers: ["cmd"], key: "return" } : undefined;
   return (
     <ActionPanel>
-      {items.map((i, n) => {
-        const [title, icon] = labels[i.type];
-        const shared = { title, icon, shortcut: shortcut(n) };
-        if (i.type === "run_tool" && program.root?.typeName === "Form")
-          return (
-            <Action.SubmitForm
-              key={n}
-              {...shared}
-              onSubmit={(values) => onIntent({ ...i, input: submit(i.input, values) })}
+      <ActionPanel.Section>
+        {items.map((i, n) => {
+          const [title, icon] = labels[i.type];
+          const shared = { title, icon, shortcut: shortcut(n) };
+          if (i.type === "run_tool" && program.root?.typeName === "Form")
+            return (
+              <Action.SubmitForm
+                key={n}
+                {...shared}
+                onSubmit={(values) => onIntent({ ...i, input: submit(i.input, values) })}
+              />
+            );
+          return <Action key={n} {...shared} onAction={() => onIntent(i)} />;
+        })}
+        <Action.Push
+          title="Show Source and Cost"
+          icon={Icon.Receipt}
+          shortcut={shortcut(items.length)}
+          target={
+            <Detail
+              navigationTitle={program.replay ? "Replay · Source and Cost" : "Source and Cost"}
+              markdown={provenance(program)}
             />
-          );
-        return <Action key={n} {...shared} onAction={() => onIntent(i)} />;
-      })}
-      <Action.Push
-        title="Show Source and Cost"
-        icon={Icon.Receipt}
-        shortcut={shortcut(items.length)}
-        target={
-          <Detail
-            navigationTitle={program.replay ? "Replay · Source and Cost" : "Source and Cost"}
-            markdown={provenance(program)}
-          />
-        }
-      />
+          }
+        />
+      </ActionPanel.Section>
+      {appActions && <ActionPanel.Section>{appActions}</ActionPanel.Section>}
     </ActionPanel>
   );
 }

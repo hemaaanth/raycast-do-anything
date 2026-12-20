@@ -1,3 +1,4 @@
+import { isAction } from "../core/ledger/policy";
 import { evaluate as expression, evaluateRoot } from "@openuidev/lang-core";
 import type { Query, QueryResult } from "../core/contracts";
 import { library } from "./library";
@@ -20,7 +21,13 @@ export function queryKey(query: Query): string {
 export async function evaluate(program: string | ParsedProgram, options: EvaluateOptions): Promise<EvaluatedProgram> {
   const { parsed, sources, streaming } = typeof program === "string" ? parseProgram(program, options) : program;
   const { mode, signal, seed, queryRunner, tools } = options;
-  const bound = new Set(tools.map((t) => (typeof t === "string" ? t : t.provider + t.endpoint)));
+  const bound = new Map<string, Parameters<typeof isAction>[0]>(
+    tools.map((t) =>
+      typeof t === "string"
+        ? ([t, { endpoint: t.slice(t.indexOf("/")), method: undefined }] as const)
+        : ([t.provider + t.endpoint, t] as const),
+    ),
+  );
   const values = new Map<string, unknown>();
   const ctx = {
     getState: (name: string) => parsed.stateDeclarations[name],
@@ -32,12 +39,12 @@ export async function evaluate(program: string | ParsedProgram, options: Evaluat
     const queries = new Map<string, { query: Query; names: string[] }>();
     for (const { statementId, toolAST, argsAST, complete, waitFor } of parsed.queryStatements) {
       if (!complete && streaming) continue;
-      if (toolAST?.k !== "Str" || !bound.has(toolAST.v))
-        throw new OpenUIError("UNBOUND", "The answer requested a tool that is not connected.");
+      const tool = toolAST?.k === "Str" && bound.get(toolAST.v);
+      if (!tool) throw new OpenUIError("UNBOUND", "The answer requested a tool that is not connected.");
       if (
-        /\/(?:send|place|create|provision|assignments|letters|delete|update|publish|purchase|transfer|submit|book)(?:[-_/]|$)/i.test(
-          toolAST.v,
-        )
+        isAction(tool) ||
+        /^(DELETE|PATCH|PUT)$/i.test(tool.method ?? "") ||
+        /\/(?:transfer|submit|book)(?:[-_/]|$)/i.test(tool.endpoint)
       )
         throw new OpenUIError("INVALID", "This tool needs confirmation. Use a Run action instead.");
       if (!referenced.includes(statementId)) continue;

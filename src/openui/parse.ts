@@ -26,15 +26,22 @@ function sanitize(text: string) {
   for (const line of text.split(/\r?\n/)) {
     if (!depth && !quoted && !/^\s*\$?[a-zA-Z_]\w*\s*=(?!=)/.test(line)) continue;
     if (/^\s*```/.test(line)) continue;
-    lines.push(line);
+    // Run is reserved by lang-core's @Run. Alias only bare component calls.
+    let start = 0,
+      normalized = "";
     for (let i = 0; i < line.length; i++) {
       const char = line[i];
+      if (!quoted && char === "R" && !/[\w@.]/.test(line[i - 1] ?? "") && /^Run\s*\(/.test(line.slice(i))) {
+        normalized += line.slice(start, i) + "RunTool";
+        start = i + 3;
+      }
       if (quoted && char === "\\") i++;
       else if (char === '"') quoted = !quoted;
       else if (!quoted && "([{".includes(char)) depth++;
       else if (!quoted && ")]}".includes(char)) depth--;
       if (depth < 0 || depth > 64) throw new OpenUIError("LIMIT", "Invalid nesting in answer.");
     }
+    lines.push(normalized + line.slice(start));
   }
   return { text: lines.join("\n"), incomplete: quoted || depth > 0 };
 }
