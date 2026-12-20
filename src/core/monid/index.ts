@@ -7,3 +7,4 @@ export {
   type OwnerAssignmentOptions,
   type OwnerImessageState,
 } from "./photon";
+export * from "./agentmail";
