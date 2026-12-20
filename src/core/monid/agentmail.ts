@@ -244,8 +244,12 @@ const limits = z.object({
 
 export async function ownerEmailInput(kv: KV, ownerEmail: string | undefined, tool: ToolDescriptor, input: ToolInput) {
   const content = z.strictObject({ body: z.strictObject({ subject: z.string(), text: z.string() }) }).safeParse(input);
-  if (!content.success)
-    throw new SendPolicyError("Provide only body.subject and body.text. Email routing comes from setup.");
+  if (!content.success) {
+    const issue = content.error.issues[0];
+    const field = [...issue.path, ...(issue.code === "unrecognized_keys" ? [issue.keys[0]] : [])].join(".");
+    const reason = issue.code === "unrecognized_keys" ? "Unexpected email field" : "Invalid email input in";
+    throw new SendPolicyError(`${reason} "${field || "body"}". Provide only body.subject and body.text.`);
+  }
   const schema = limits.safeParse(tool.inputSchema);
   if (!schema.success) throw new SendPolicyError("Could not verify the email length limits.");
   const { subject, text } = content.data.body;

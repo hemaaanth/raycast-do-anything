@@ -198,7 +198,7 @@ it.each(["to", "inboxId", "cc", "bcc", "replyTo", "html", "attachments", "labels
     await ensureOwnerEmail(options);
     const { run, query } = email({ body: { ...body, [field]: field === "inboxId" ? inboxId : ownerEmail } });
     reply(send);
-    await expect(run(query, interactive)).rejects.toThrow(/only body/);
+    await expect(run(query, interactive)).rejects.toThrow(new RegExp("body[.]" + field + ".*only body"));
     expect(calls()).toHaveLength(1);
   },
 );

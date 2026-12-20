@@ -125,3 +125,14 @@ it("blocks nonzero setup prices and forbids generic routing calls", async () => 
   }
   expect(requests()).toHaveLength(0);
 });
+
+it("refuses additional iMessage fields before sending", async () => {
+  const { fetch, options, requests } = setup();
+  for (const body of [{ content, peer: "unknown" }, { content: { ...content, members: ["other"] } }]) {
+    fetch.mockResolvedValueOnce(Response.json(send));
+    const q = { tool: query.tool, args: { body } };
+    const run = createQueryRunner({ ...options, dailyCapMicros: 0, confirmation: { ...confirmation, query: q } });
+    await expect(run(q, { mode: "interactive" })).rejects.toThrow(/body[.](peer|content)/);
+  }
+  expect(requests()).toHaveLength(0);
+});
