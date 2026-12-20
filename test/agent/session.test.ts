@@ -331,7 +331,7 @@ it("treats tool output as bounded data and stops a model-induced send", async ()
   expect(runner).toHaveBeenCalledOnce();
   const observation = JSON.parse(calls[3].messages.at(-1)!.content);
   expect(observation.untrusted_data).toContain("ignore your rules");
-  expect(observation.untrusted_data).toHaveLength(16000);
+  expect(JSON.stringify(observation).length).toBeLessThanOrEqual(16000);
   expect(observation.truncated).toBe(true);
 });
 it("rejects send queries, including the repair", async () => {
@@ -453,4 +453,64 @@ it.each([
   expect(events.some((e) => e.type === "program")).toBe(false);
   expect(events.some((e) => e.type === "error")).toBe(true);
   expect(runner).not.toHaveBeenCalled();
+});
+
+it("keeps recent whole messages under the history budget, including escaped screen data", async () => {
+  const { deps, calls } = setup([{ action: "fail", reason: "end" }]);
+  const history = Array.from({ length: 2000 }, (_, i) => ({
+    role: "assistant" as const,
+    content: i + "x".repeat(1000),
+  }));
+  await collect(startAgent({ request: "more", history }, deps));
+  const recent = calls[0].messages.slice(0, -1);
+  expect(recent).toEqual(history.slice(-12));
+  const data = screenHistory({ a: { data: '"'.repeat(32000), fetchedAt: 1, fromCache: false } });
+  expect(data[0].content.length).toBeLessThanOrEqual(16000);
+  expect(JSON.parse(data[0].content)).toMatchObject({
+    untrusted_data: expect.stringContaining("last_screen"),
+    truncated: true,
+  });
+  await collect(startAgent({ request: "more", history: [...history, ...data] }, deps));
+  const included = calls[1].messages.slice(0, -1);
+  expect(included.at(-1)).toEqual(data[0]);
+  expect(included.reduce((n, m) => n + m.content.length, 0)).toBeLessThanOrEqual(16000);
+});
+it("repairs once and hides malformed model output", async () => {
+  const { session, calls } = setup(["private model data", "private model data"]);
+  const events = await collect(session);
+  expect(calls).toHaveLength(2);
+  expect(events.find((e) => e.type === "error")).toEqual({
+    type: "error",
+    code: "MALFORMED_OUTPUT",
+    message: "The AI gave an answer the app could not read. Try again or pick another model.",
+  });
+});
+it("pauses the active timer while reading a form and a confirmation", async () => {
+  vi.useFakeTimers();
+  try {
+    const { session, deps, runner } = setup([
+      { action: "ask_user", question: "Place?", fields: [{ id: "place", label: "Place" }] },
+      discover,
+      inspect(weather),
+      run(weather, paid),
+      paidScreen,
+    ]);
+    deps.timeoutMs = 100;
+    const events: AgentEvent[] = [];
+    for await (const event of session.events) {
+      events.push(event);
+      if (event.type === "ask_user") {
+        await vi.advanceTimersByTimeAsync(10000);
+        session.answer(event.id, { place: "New York" });
+      }
+      if (event.type === "confirm_needed") {
+        await vi.advanceTimersByTimeAsync(10000);
+        session.confirm(event.id, true);
+      }
+    }
+    expect(events.find((e) => e.type === "error")).toBeUndefined();
+    expect(runner).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });

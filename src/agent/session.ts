@@ -5,7 +5,7 @@ import { maxCostFor, formatMicros } from "../core/ledger";
 import { MonidError } from "../core/monid";
 import { evaluate, parseProgram, queryKey, OpenUIError } from "../openui";
 import { AgentError, prepareInput, modelTool, emailTool } from "./gates";
-import { instructions, observation, turn } from "./protocol";
+import { instructions, observation, recentHistory, turn } from "./protocol";
 import type { AgentRequest, AgentDeps, AgentSession, AgentEvent, Message } from "./types";
 
 function priceLabel(tool: ToolDescriptor) {
@@ -68,13 +68,29 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
   let form: { id: string; resolve: (values: Record<string, string>) => void } | undefined;
   let pending: { id: string; resolve: (approved: boolean) => void } | undefined;
 
+  let timer: ReturnType<typeof setTimeout>;
+  let remaining: number;
+  let started: number;
+  function resume() {
+    if (signal.aborted) return;
+    started = performance.now();
+    timer = setTimeout(
+      () => cancel(new AgentError("TIMEOUT", "Request timed out. Check receipts before retrying.")),
+      remaining,
+    );
+  }
+  function pause() {
+    clearTimeout(timer);
+    remaining -= performance.now() - started;
+  }
+
   async function* loop(): AsyncGenerator<AgentEvent> {
     if (deps.llm.replay) {
       for (const event of deps.llm.replay) if (event.type !== "done") yield event;
       return;
     }
     const messages: Message[] = [
-      ...(input.history ?? []),
+      ...recentHistory(input.history),
       { role: "user", content: JSON.stringify({ request: input.request, selection: input.selection?.slice(0, 8000) }) },
     ];
     const discovered = new Map<string, ToolDescriptor>();
@@ -96,10 +112,7 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
           id,
         );
       } catch (error) {
-        if (
-          (error instanceof SyntaxError || (error instanceof AgentError && error.code === "INVALID_ACTION")) &&
-          !protocolRepairs++
-        ) {
+        if (error instanceof AgentError && error.code === "MALFORMED_OUTPUT" && !protocolRepairs++) {
           messages.push({
             role: "user",
             content: "Return one valid JSON action. For render, put the raw program after the JSON header.",
@@ -117,8 +130,10 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
         const answer = new Promise<Record<string, string>>((resolve) => {
           form = { id, resolve };
         });
+        pause();
         yield { type: "ask_user", id, question: action.question, fields: action.fields };
         const values = await answer;
+        resume();
         signal.throwIfAborted();
         messages.push({ role: "user", content: JSON.stringify({ answers: values }) });
         continue;
@@ -217,6 +232,7 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
           const approval = new Promise<boolean>((resolve) => {
             pending = { id, resolve };
           });
+          pause();
           yield {
             type: "confirm_needed",
             id,
@@ -228,6 +244,7 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
             idempotencyKey,
           };
           if (!(await approval)) throw new AgentError("DECLINED", "Run declined.");
+          resume();
         }
         signal.throwIfAborted();
         yield progress("active", "Running " + action.tool);
@@ -281,10 +298,8 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
     pending = undefined;
   }
   async function* events(): AsyncGenerator<AgentEvent> {
-    const timer = setTimeout(
-      () => cancel(new AgentError("TIMEOUT", "Request timed out. Check receipts before retrying.")),
-      deps.timeoutMs ?? 120000,
-    );
+    remaining = deps.timeoutMs ?? 120000;
+    resume();
     const replay = deps.llm.replay ? { replay: true } : {};
     const iterator = loop();
     // An injected provider may ignore its signal. Stop waiting even then.

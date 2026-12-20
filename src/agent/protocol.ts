@@ -45,9 +45,29 @@ After a successful read, render promptly. Use the exact successful tool and inpu
 At most 8 turns and 3 runs. Only repair the requested action after an error.`;
 }
 
+const historyLimit = 16000;
+
+export function recentHistory(history: Message[] = []): Message[] {
+  // Keep whole messages so an untrusted_data wrapper can never be cut in half.
+  const recent: Message[] = [];
+  let remaining = historyLimit;
+  for (const item of history.slice(-12).reverse()) {
+    if (item.content.length > remaining) break;
+    remaining -= item.content.length;
+    recent.unshift(item);
+  }
+  return recent;
+}
+
 export function observation(data: unknown) {
   const json = JSON.stringify(data) ?? "null";
-  return JSON.stringify({ untrusted_data: json.slice(0, 16000), truncated: json.length > 16000 });
+  let size = Math.min(json.length, historyLimit);
+  // Account for the wrapper and escaping when the JSON becomes a string inside another JSON object.
+  while (true) {
+    const wrapped = JSON.stringify({ untrusted_data: json.slice(0, size), truncated: json.length > size });
+    if (wrapped.length <= historyLimit) return wrapped;
+    size = Math.floor((size * historyLimit) / wrapped.length);
+  }
 }
 
 export async function* turn(
@@ -73,8 +93,18 @@ export async function* turn(
     }
   }
   if (rendering) return { action: "render", program: raw };
-  const result = action.safeParse(JSON.parse(raw));
-  if (!result.success) throw new AgentError("INVALID_ACTION", "The AI response did not match an action.");
+  const malformed = new AgentError(
+    "MALFORMED_OUTPUT",
+    "The AI gave an answer the app could not read. Try again or pick another model.",
+  );
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(raw);
+  } catch {
+    throw malformed;
+  }
+  const result = action.safeParse(decoded);
+  if (!result.success) throw malformed;
   if (result.data.action === "render") {
     yield { type: "step", kind: "render", status: "active", id, label: "Building screen" };
     yield { type: "program_delta", text: result.data.program };
