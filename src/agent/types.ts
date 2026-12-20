@@ -98,5 +98,6 @@ export type AgentEvent = { replay?: boolean } & (
 export interface AgentSession {
   events: AsyncIterable<AgentEvent>;
   confirm(id: string, approved: boolean): void;
+  answer(id: string, values: Record<string, string>): void;
   cancel(): void;
 }

@@ -1,0 +1,284 @@
+import { randomUUID } from "node:crypto";
+import { classifyPrice, type ToolDescriptor, type QueryResult } from "../core/contracts";
+import { maxCostFor, formatMicros } from "../core/ledger";
+import { MonidError } from "../core/monid";
+import { evaluate, parseProgram, queryKey, OpenUIError } from "../openui";
+import { AgentError, prepareInput } from "./gates";
+import { instructions, observation, turn } from "./protocol";
+import type { AgentRequest, AgentDeps, AgentSession, AgentEvent, Message } from "./types";
+
+function priceLabel(tool: ToolDescriptor) {
+  const price = classifyPrice(tool.price);
+  if (price.kind === "unsupported") return "Unsupported pricing";
+  if (price.kind === "estimate") return "Estimated price, billed per result · " + formatMicros(price.unitPriceMicros);
+  return "Price: " + formatMicros(price.amountMicros) + " per call";
+}
+
+async function validateProgram(
+  text: string,
+  tools: ToolDescriptor[],
+  seed: Record<string, QueryResult>,
+  signal: AbortSignal,
+) {
+  const parsed = parseProgram(text);
+  const invalid = () =>
+    new OpenUIError("UNBOUND", "Bind each Query to a successful read using its exact tool and input.");
+  const screen = await evaluate(parsed, {
+    tools,
+    mode: "preview",
+    seed,
+    signal,
+    queryRunner: async () => {
+      throw invalid();
+    },
+  });
+  if (!screen.root || screen.warnings.length)
+    throw new OpenUIError("INVALID", screen.warnings[0] ?? "No screen found.");
+  if (
+    (Object.keys(seed).length && !screen.queries.length) ||
+    parsed.parsed.queryStatements.length !== screen.queries.length
+  )
+    throw invalid();
+}
+
+export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let form: { id: string; resolve: (values: Record<string, string>) => void } | undefined;
+  let pending: { id: string; resolve: (approved: boolean) => void } | undefined;
+
+  async function* loop(): AsyncGenerator<AgentEvent> {
+    if (deps.llm.replay) {
+      for (const event of deps.llm.replay) if (event.type !== "done") yield event;
+      return;
+    }
+    const messages: Message[] = [
+      ...(input.history ?? []),
+      { role: "user", content: JSON.stringify({ request: input.request, selection: input.selection?.slice(0, 8000) }) },
+    ];
+    const discovered = new Map<string, ToolDescriptor>();
+    const inspected = new Map<string, ToolDescriptor>();
+    const seed: Record<string, QueryResult> = {};
+    const executed = new Set<string>();
+    let inputRepairs = 0,
+      renderRepairs = 0,
+      protocolRepairs = 0;
+    for (let step = 1; step <= 8; step++) {
+      signal.throwIfAborted();
+      const id = String(step);
+      const tools = [...inspected.values()];
+      let action;
+      try {
+        action = yield* turn(
+          deps.llm,
+          { system: instructions(tools, deps.now()), messages: [...messages], signal },
+          id,
+        );
+      } catch (error) {
+        if (
+          (error instanceof SyntaxError || (error instanceof AgentError && error.code === "INVALID_ACTION")) &&
+          !protocolRepairs++
+        ) {
+          messages.push({
+            role: "user",
+            content: "Return one valid JSON action. For render, put the raw program after the JSON header.",
+          });
+          continue;
+        }
+        throw error;
+      }
+      signal.throwIfAborted();
+      messages.push({
+        role: "assistant",
+        content: action.action === "render" ? '{"action":"render"}\n' + action.program : JSON.stringify(action),
+      });
+      if (action.action === "ask_user") {
+        const answer = new Promise<Record<string, string>>((resolve) => {
+          form = { id, resolve };
+        });
+        yield { type: "ask_user", id, question: action.question, fields: action.fields };
+        const values = await answer;
+        signal.throwIfAborted();
+        messages.push({ role: "user", content: JSON.stringify({ answers: values }) });
+        continue;
+      }
+      if (action.action === "fail") throw new AgentError("FAILED", action.reason);
+      const kind = action.action;
+      const progress = (status: "active" | "done" | "failed", label: string, detail?: string): AgentEvent => ({
+        type: "step",
+        kind,
+        id,
+        status,
+        label,
+        detail,
+      });
+      try {
+        if (action.action === "render") {
+          await validateProgram(action.program, tools, seed, signal);
+          yield progress("done", "Screen ready");
+          yield { type: "program", text: action.program, tools, seed };
+          return;
+        }
+        if (action.action === "discover") {
+          yield progress("active", "Finding tools");
+          const list = await deps.monid.discover(action.q, { limit: 8, signal });
+          for (const tool of list) discovered.set(tool.provider + tool.endpoint, tool);
+          messages.push({
+            role: "user",
+            content: observation(
+              list.map((t) => ({
+                tool: t.provider + t.endpoint,
+                title: t.title,
+                description: t.description.slice(0, 400),
+                price: t.price,
+              })),
+            ),
+          });
+          yield progress("done", `Found ${list.length} tool${list.length === 1 ? "" : "s"}`);
+          continue;
+        }
+        if (action.action === "inspect") {
+          yield progress("active", "Checking inputs and price");
+          const match = discovered.get(action.tool);
+          if (!match) throw new AgentError("INVALID_INPUT", "Discover the tool before inspection.");
+          const tool = await deps.monid.inspect(match.provider, match.endpoint, { signal });
+          if (tool.provider + tool.endpoint !== action.tool) throw new AgentError("UNBOUND", "Tool identity changed.");
+          inspected.set(action.tool, tool);
+          messages.push({
+            role: "user",
+            content: observation({
+              tool: action.tool,
+              inputSchema: tool.inputSchema,
+              price: tool.price,
+              pricing: priceLabel(tool),
+            }),
+          });
+          yield progress("done", priceLabel(tool), action.tool);
+          continue;
+        }
+
+        yield progress("active", "Checking tool input");
+        const tool = inspected.get(action.tool);
+        if (!tool) throw new AgentError("INVALID_INPUT", "Inspect the discovered tool first.");
+        if (executed.size >= 3) throw new AgentError("RUN_LIMIT", "Reached the limit of three tool runs.");
+        const classification = classifyPrice(tool.price);
+        if (classification.kind === "unsupported")
+          throw new AgentError("UNSUPPORTED", "Unsupported pricing. Pick another tool.");
+        const { maxResults } = action;
+        if (classification.kind === "estimate" && !maxResults)
+          throw new AgentError("INVALID_INPUT", "Set maxResults before using a per-result tool.");
+        const maxCostMicros = maxCostFor(tool.price, maxResults);
+        const prepared = await prepareInput(tool, action.input, input.request, deps, signal);
+        const query = { tool: action.tool, args: prepared.input };
+        const key = queryKey(query);
+        if (executed.has(key)) throw new AgentError("INVALID_INPUT", "Already run. Render the existing result.");
+        const idempotencyKey = randomUUID();
+        if (prepared.isSend || classification.kind === "estimate" || maxCostMicros > 0) {
+          const approval = new Promise<boolean>((resolve) => {
+            pending = { id, resolve };
+          });
+          yield {
+            type: "confirm_needed",
+            id,
+            tool: structuredClone(tool),
+            ...structuredClone(prepared),
+            classification,
+            maxCostMicros,
+            maxResults,
+            idempotencyKey,
+          };
+          if (!(await approval)) throw new AgentError("DECLINED", "Run declined.");
+        }
+        signal.throwIfAborted();
+        yield progress("active", "Running " + action.tool);
+        signal.throwIfAborted();
+        const runner = deps.makeQueryRunner({ query, idempotencyKey, maxCostMicros, maxResults });
+        const result = await runner(query, { mode: "interactive", signal });
+        executed.add(key);
+        if (result.receipt) yield { type: "receipt", receipt: result.receipt };
+        if (!prepared.isSend) seed[key] = result;
+        messages.push({
+          role: "user",
+          content: observation({ completed: action.tool, read: !prepared.isSend, data: result.data }),
+        });
+        yield progress("done", "Ran " + action.tool);
+      } catch (error) {
+        yield progress(
+          "failed",
+          {
+            run: "Run stopped",
+            inspect: "Inspection failed",
+            discover: "Discovery failed",
+            render: "Screen validation failed",
+          }[kind],
+        );
+        if (
+          (error instanceof OpenUIError && renderRepairs++ < 1) ||
+          (error instanceof AgentError &&
+            (error.code === "UNSUPPORTED" || (error.code === "INVALID_INPUT" && inputRepairs++ < 1)))
+        ) {
+          messages.push({ role: "user", content: "Correct the last action. " + error.message });
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw new AgentError("STEP_LIMIT", "Reached eight steps. Try a narrower request.");
+  }
+
+  function cancel(reason = new AgentError("CANCELLED", "Request cancelled.")) {
+    controller.abort(reason);
+    form?.resolve({});
+    form = undefined;
+    pending?.resolve(false);
+    pending = undefined;
+  }
+  async function* events(): AsyncGenerator<AgentEvent> {
+    const timer = setTimeout(
+      () => cancel(new AgentError("TIMEOUT", "Request timed out. Check receipts before retrying.")),
+      deps.timeoutMs ?? 120000,
+    );
+    const replay = deps.llm.replay ? { replay: true } : {};
+    const iterator = loop();
+    // An injected provider may ignore its signal. Stop waiting even then.
+    const aborted = new Promise<never>((_, reject) =>
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+    );
+    try {
+      while (true) {
+        signal.throwIfAborted();
+        const item = await Promise.race([iterator.next(), aborted]);
+        if (item.done) break;
+        yield item.value;
+      }
+    } catch (error) {
+      if (error instanceof MonidError && error.receipt) yield { type: "receipt", receipt: error.receipt };
+      const code = error instanceof Error && "code" in error ? String(error.code) : "FAILED";
+      yield {
+        type: "error",
+        code,
+        message: error instanceof Error ? error.message : "Could not finish the request.",
+        ...replay,
+      };
+    } finally {
+      clearTimeout(timer);
+      cancel();
+      void iterator.return(undefined);
+    }
+    yield { type: "done", ...replay };
+  }
+  return {
+    events: events(),
+    cancel: () => cancel(),
+    answer(id, values) {
+      if (form?.id !== id) return;
+      form.resolve({ ...values });
+      form = undefined;
+    },
+    confirm(id, approved) {
+      if (pending?.id !== id) return;
+      pending.resolve(approved === true);
+      pending = undefined;
+    },
+  };
+}
