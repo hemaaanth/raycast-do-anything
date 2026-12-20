@@ -4,7 +4,8 @@ import type { Receipt, ToolInput } from "../core/contracts";
 import { chargeToast } from "./wording";
 import { ConfirmController } from "./confirm";
 import { ConfirmView } from "./ConfirmView";
-import { runFailure } from "./errors";
+import { DailyLimitView } from "./DailyLimitView";
+import { overDailyLimit, runFailure } from "./errors";
 import { planRun, type RunPlan } from "./plan";
 import { ReceiptView } from "./ReceiptView";
 import type { Services } from "./services";
@@ -16,29 +17,28 @@ interface Props {
   provider: string;
   endpoint: string;
   input: ToolInput;
-  replay: boolean;
 }
 
 /** Confirm + exact price for a Run action inside an answer. One screen, one idempotency key, one run. */
-export function RunToolScreen({ services, provider, endpoint, input, replay }: Props) {
+export function RunToolScreen({ services, provider, endpoint, input }: Props) {
   const { pop } = useNavigation();
   const [plan, setPlan] = useState<RunPlan>();
   const [running, setRunning] = useState(false);
   const [receipt, setReceipt] = useState<Receipt>();
   const [noFunds, setNoFunds] = useState(false);
-  const budget = useBudget(services, replay);
+  const budget = useBudget(services);
   const controller = useRef<ConfirmController>(undefined);
+  // The confirm() promise can settle after the user leaves this screen. Never set state then.
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
 
   useEffect(() => {
     const abort = new AbortController();
-    if (replay) {
-      setPlan({
-        ok: false,
-        title: "Replay does not run new tools",
-        reason: "Choose a live AI provider and add a Monid key in preferences to run this.",
-      });
-      return;
-    }
     services.client
       .inspect(provider, endpoint, { signal: abort.signal })
       .then((tool) => planRun(tool, input, services.owner))
@@ -65,7 +65,7 @@ export function RunToolScreen({ services, provider, endpoint, input, replay }: P
       abort.abort();
       controller.current?.cancel();
     };
-  }, [services, provider, endpoint, input, replay]);
+  }, [services, provider, endpoint, input]);
 
   const doneActions = useMemo(() => <Action title="Done" icon={Icon.Check} onAction={pop} />, [pop]);
 
@@ -93,12 +93,23 @@ export function RunToolScreen({ services, provider, endpoint, input, replay }: P
       </List>
     );
 
+  // Same pre-check as the agent Confirm: the ledger's committed total plus this run's cap.
+  if (!running && budget.committedMicros === undefined)
+    return <List isLoading navigationTitle="Checking Price…" />;
+  if (
+    !running &&
+    budget.committedMicros != null &&
+    overDailyLimit(budget.committedMicros, plan.price.maxCostMicros, services.dailyCapMicros)
+  )
+    return <DailyLimitView services={services} committedMicros={budget.committedMicros} onCancel={pop} />;
+
   async function confirm() {
     const current = controller.current;
     if (!current || current.running) return;
     setRunning(true);
     const toast = await showToast({ style: Toast.Style.Animated, title: "Running…" });
     const outcome = await current.confirm();
+    if (!mounted.current) return;
     setRunning(false);
     if (outcome.status === "ran") {
       const r = outcome.result.receipt;
@@ -133,7 +144,6 @@ export function RunToolScreen({ services, provider, endpoint, input, replay }: P
       price={plan.price}
       isSend={plan.isSend}
       recipient={plan.recipient}
-      replay={replay}
       running={running}
       budget={budget}
       onConfirm={confirm}

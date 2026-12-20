@@ -31,7 +31,7 @@ export function ownerSetupCopy(state: OwnerImessageState) {
     case "waiting_for_owner_text":
       return {
         title: `Text ${state.assignedPhoneNumber} once from your iPhone`,
-        description: `Text ${state.assignedPhoneNumber} once from your iPhone. Then press Check again.`,
+        description: "Send any message once. Then press Check Again.",
       };
     case "ready":
       return { title: "iMessage is ready", description: `Messages come to you from ${state.assignedPhoneNumber}.` };
@@ -47,17 +47,24 @@ export function OwnerSetupView({ services }: { services: Services }) {
   // One key per screen, reused if the user presses Confirm again after a failure.
   const key = useRef(randomUUID());
   const ownerHandle = services.owner.ownerPhone || services.owner.ownerEmail;
+  // One controller for the screen. Leaving the screen aborts any check still running and stops state updates.
+  const abort = useRef(new AbortController());
+  useEffect(() => () => abort.current.abort(), []);
 
+  /** Runs one step and returns its state, or undefined when it failed or the screen closed. */
   const run = useCallback(async (step: (signal: AbortSignal) => Promise<OwnerImessageState>) => {
+    const signal = abort.current.signal;
     setBusy(true);
     setError(undefined);
-    const abort = new AbortController();
     try {
-      setState(await step(abort.signal));
+      const next = await step(signal);
+      if (signal.aborted) return;
+      setState(next);
+      return next;
     } catch (reason) {
-      setError((reason as Error).message);
+      if (!signal.aborted) setError((reason as Error).message);
     } finally {
-      setBusy(false);
+      if (!signal.aborted) setBusy(false);
     }
   }, []);
 
@@ -118,8 +125,9 @@ export function OwnerSetupView({ services }: { services: Services }) {
               title="Check Again"
               icon={Icon.ArrowClockwise}
               onAction={async () => {
-                await check();
-                await showToast({ style: Toast.Style.Success, title: "Checked" });
+                const next = await check();
+                if (next?.state === "waiting_for_owner_text")
+                  await showToast({ style: Toast.Style.Failure, title: "Still waiting for your text" });
               }}
             />
             <Action.CopyToClipboard title="Copy Number" content={state.assignedPhoneNumber} />

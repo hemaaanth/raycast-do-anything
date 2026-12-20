@@ -1,4 +1,13 @@
-import { Action, ActionPanel, Color, Icon, List, openExtensionPreferences } from "@raycast/api";
+import {
+  Action,
+  ActionPanel,
+  Color,
+  Icon,
+  LaunchType,
+  List,
+  launchCommand,
+  openExtensionPreferences,
+} from "@raycast/api";
 import { useEffect, useMemo, useState } from "react";
 import type { Receipt } from "./core/contracts";
 import { groupByDay, spendSubtitle } from "./ui/receipts";
@@ -11,9 +20,11 @@ export default function Command() {
   const [receipts, setReceipts] = useState<Receipt[]>();
   const [spent, setSpent] = useState<number>();
   const [error, setError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
+    setError(undefined);
     Promise.all([services.ledger.list(), services.ledger.totalToday()])
       .then(([list, total]) => {
         if (!live) return;
@@ -26,7 +37,7 @@ export default function Command() {
     return () => {
       live = false;
     };
-  }, [services]);
+  }, [services, attempt]);
 
   const days = receipts ? groupByDay(receipts) : [];
   const subtitle = spent === undefined ? undefined : spendSubtitle(spent, services.dailyCapMicros);
@@ -42,6 +53,12 @@ export default function Command() {
           icon={{ source: Icon.ExclamationMark, tintColor: Color.Orange }}
           title="Could not read receipts"
           description={error}
+          actions={
+            <ActionPanel>
+              <Action title="Try Again" icon={Icon.ArrowClockwise} onAction={() => setAttempt((n) => n + 1)} />
+              <Action.CopyToClipboard title="Copy Error" content={error} />
+            </ActionPanel>
+          }
         />
       ) : (
         <List.EmptyView
@@ -50,6 +67,11 @@ export default function Command() {
           description="Each tool run in Do Anything leaves a receipt here with the charge Monid reported."
           actions={
             <ActionPanel>
+              <Action
+                title="Ask Do Anything"
+                icon={Icon.Stars}
+                onAction={() => launchCommand({ name: "do-anything", type: LaunchType.UserInitiated })}
+              />
               <Action title="Open Extension Preferences" icon={Icon.Gear} onAction={openExtensionPreferences} />
             </ActionPanel>
           }

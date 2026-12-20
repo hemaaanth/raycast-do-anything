@@ -64,3 +64,33 @@ export function widgetSummary(spec: Pick<WidgetSpec, "kind" | "items">) {
   const more = spec.items.length - titles.length;
   return `${kind}: ${titles.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 }
+
+export interface SnapshotRow {
+  id: string;
+  title: string;
+  value?: string;
+  /** For timers: when it ends. */
+  endsAt?: number;
+  url?: string;
+}
+
+/** The pinned widget's saved items as plain rows. Every value comes from the stored spec, never a new run. */
+export function snapshotRows(spec: Pick<WidgetSpec, "kind" | "items">): SnapshotRow[] {
+  return spec.items.map((item) => {
+    const row: SnapshotRow = { id: item.id, title: item.title, url: item.url };
+    if (item.points) {
+      const latest = item.points.filter((n): n is number => n !== null).at(-1);
+      if (latest !== undefined) row.value = `Latest ${latest}`;
+    } else if (item.fraction !== undefined) row.value = `${Math.round(item.fraction * 100)}%`;
+    else if (item.endsAt !== undefined) row.endsAt = item.endsAt;
+    else if (item.media)
+      row.value = [item.media.artist, item.media.isPlaying ? "Playing" : "Paused"].filter(Boolean).join(" · ");
+    else if (item.value) row.value = item.value;
+    return row;
+  });
+}
+
+/** The slot a new pin goes to by default: the first empty one, or slot 1 when all are full. */
+export function firstEmptySlot(filled: Partial<Record<1 | 2 | 3, string>>): 1 | 2 | 3 {
+  return ([1, 2, 3] as const).find((slot) => !filled[slot]) ?? 1;
+}

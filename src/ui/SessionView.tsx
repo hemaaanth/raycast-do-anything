@@ -16,12 +16,13 @@ import { formatMicros } from "../core/ledger";
 import { AnswerView } from "./AnswerView";
 import { ConfirmView } from "./ConfirmView";
 import { OwnerSetupView } from "./OwnerSetupView";
-import { errorAction, errorTitle } from "./errors";
+import { DailyLimitView } from "./DailyLimitView";
+import { errorAction, errorMessage, errorTitle, overDailyLimit } from "./errors";
 import { OwnerEmailSetupView } from "./OwnerEmailSetupView";
 import { isAgentMailSend } from "./plan";
 import { ReceiptView } from "./ReceiptView";
 import type { Services } from "./services";
-import { sessionView, type AskEvent, type ConfirmEvent, type StepEvent } from "./session";
+import { askFields, sessionView, type AskEvent, type ConfirmEvent, type StepEvent } from "./session";
 import { WalletEmptyView } from "./SetupView";
 import { useAgentSession } from "./useAgentSession";
 import { useBudget } from "./useBudget";
@@ -30,15 +31,13 @@ import { chargeToast, priceBlock, resultNoun, truncate } from "./wording";
 interface Props {
   services: Services;
   request: AgentRequest;
-  replay: boolean;
 }
 
 /** One agent turn: steps while it works, then Confirm, Ask, Answer or Receipt. */
-export function SessionView({ services, request, replay: replayPref }: Props) {
+export function SessionView({ services, request }: Props) {
   const { pop, push } = useNavigation();
   const { state, decide, answer, cancel } = useAgentSession(services, request);
   const view = sessionView(state);
-  const replay = replayPref || state.replay;
   const toasted = useRef(false);
 
   // After a confirmed run, the answer opens with a toast that leads to the receipt.
@@ -48,7 +47,7 @@ export function SessionView({ services, request, replay: replayPref }: Props) {
     toasted.current = true;
     void showToast({
       style: Toast.Style.Success,
-      title: (replay ? "Replay · " : "") + chargeToast(confirmReceipt),
+      title: chargeToast(confirmReceipt),
       primaryAction: { title: "Show Receipt", onAction: () => push(<ReceiptView receipt={confirmReceipt} />) },
     });
   }, [view.screen, confirmReceipt]);
@@ -60,7 +59,6 @@ export function SessionView({ services, request, replay: replayPref }: Props) {
           services={services}
           event={view.event}
           running={view.running}
-          replay={replay}
           onConfirm={() => decide(view.event.id, true)}
           onCancel={() => {
             decide(view.event.id, false);
@@ -69,7 +67,7 @@ export function SessionView({ services, request, replay: replayPref }: Props) {
         />
       );
     case "ask":
-      return <AskUserForm event={view.event} replay={replay} onSubmit={(values) => answer(view.event.id, values)} />;
+      return <AskUserForm event={view.event} onSubmit={(values) => answer(view.event.id, values)} />;
     case "answer":
       if (!state.program) break;
       return (
@@ -79,7 +77,6 @@ export function SessionView({ services, request, replay: replayPref }: Props) {
           programText={state.program.text}
           tools={state.program.tools}
           seed={state.program.seed}
-          replay={replay}
           history={request.history}
           receipts={state.receipts}
         />
@@ -88,15 +85,16 @@ export function SessionView({ services, request, replay: replayPref }: Props) {
       return <ReceiptView receipt={view.receipt} actions={<Action title="Done" icon={Icon.Check} onAction={pop} />} />;
     case "error":
       if (errorAction(view.code) === "wallet") return <WalletEmptyView />;
+      if (view.code === "DAILY_LIMIT") return <DailyLimitView services={services} onCancel={pop} />;
       // Email needs a one-time setup. Show it in place; "Send Email Now" runs this request again.
       if (errorAction(view.code) === "email")
-        return <OwnerEmailSetupView services={services} request={request} replay={replay} />;
+        return <OwnerEmailSetupView services={services} request={request} />;
       return (
-        <List navigationTitle={replay ? "Replay · Do Anything" : "Do Anything"}>
+        <List navigationTitle="Do Anything">
           <List.EmptyView
             icon={{ source: Icon.ExclamationMark, tintColor: Color.Orange }}
             title={errorTitle(view.code)}
-            description={view.message}
+            description={errorMessage(view.code, view.message)}
             actions={
               <ActionPanel>
                 {errorAction(view.code) === "preferences" ? (
@@ -111,7 +109,7 @@ export function SessionView({ services, request, replay: replayPref }: Props) {
                   <Action.Push
                     title="Try Again"
                     icon={Icon.ArrowClockwise}
-                    target={<SessionView services={services} request={request} replay={replayPref} />}
+                    target={<SessionView services={services} request={request} />}
                   />
                 )}
                 {errorAction(view.code) === "preferences" ? null : (
@@ -122,19 +120,12 @@ export function SessionView({ services, request, replay: replayPref }: Props) {
           />
         </List>
       );
-    case "declined":
-      return (
-        <List navigationTitle="Cancelled">
-          <List.EmptyView icon={Icon.XMarkCircle} title="Cancelled" description="Nothing was run." />
-        </List>
-      );
   }
 
   return (
     <WorkingList
       request={request.request}
       steps={state.steps}
-      replay={replay}
       onCancel={() => {
         cancel();
         pop();
@@ -156,7 +147,7 @@ export function stepIcon(status: StepEvent["status"]) {
   }
 }
 
-function WorkingList(props: { request: string; steps: StepEvent[]; replay: boolean; onCancel: () => void }) {
+function WorkingList(props: { request: string; steps: StepEvent[]; onCancel: () => void }) {
   const actions = (
     <ActionPanel>
       <Action title="Cancel" icon={Icon.XMarkCircle} onAction={props.onCancel} />
@@ -165,7 +156,7 @@ function WorkingList(props: { request: string; steps: StepEvent[]; replay: boole
   return (
     <List
       isLoading
-      navigationTitle={props.replay ? "Replay · Working" : "Working"}
+      navigationTitle="Working"
       searchBarPlaceholder={truncate(props.request, 80)}
       filtering={false}
       actions={actions}
@@ -185,7 +176,6 @@ function WorkingList(props: { request: string; steps: StepEvent[]; replay: boole
               icon={stepIcon(step.status)}
               title={step.label}
               subtitle={step.detail}
-              accessories={props.replay ? [{ tag: { value: "Replay", color: Color.Purple } }] : undefined}
               actions={actions}
             />
           ))}
@@ -206,12 +196,11 @@ function AgentConfirm(props: {
   services: Services;
   event: ConfirmEvent;
   running: boolean;
-  replay: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const { event, replay } = props;
-  const budget = useBudget(props.services, replay);
+  const { event } = props;
+  const budget = useBudget(props.services);
   const price = priceBlock(event.classification, event.maxResults ?? 1, event.tool.price?.type, resultNoun(event.tool));
   // Never show a price that differs from the cap the agent will send.
   if (price.kind === "unsupported" || price.maxCostMicros !== event.maxCostMicros)
@@ -229,7 +218,7 @@ function AgentConfirm(props: {
         />
       </List>
     );
-  if (!replay && event.maxCostMicros > props.services.dailyCapMicros)
+  if (event.maxCostMicros > props.services.dailyCapMicros)
     return (
       <List navigationTitle="Daily Limit">
         <List.EmptyView
@@ -245,6 +234,16 @@ function AgentConfirm(props: {
         />
       </List>
     );
+  // The ledger's committed total is what the spend guard checks. Wait for it so Confirm never shows a run it will refuse.
+  // Once approved, this run's own hold is in the total, so the check runs only before approval.
+  if (!props.running && budget.committedMicros === undefined)
+    return <List isLoading navigationTitle="Confirm and Run" />;
+  if (
+    !props.running &&
+    budget.committedMicros != null &&
+    overDailyLimit(budget.committedMicros, event.maxCostMicros, props.services.dailyCapMicros)
+  )
+    return <DailyLimitView services={props.services} committedMicros={budget.committedMicros} onCancel={props.onCancel} />;
   return (
     <ConfirmView
       tool={event.tool}
@@ -252,7 +251,6 @@ function AgentConfirm(props: {
       price={price}
       isSend={event.isSend}
       recipient={event.recipient ?? (isAgentMailSend(event.tool) ? props.services.owner.ownerEmail : undefined)}
-      replay={replay}
       running={props.running}
       budget={budget}
       onConfirm={props.onConfirm}
@@ -262,12 +260,13 @@ function AgentConfirm(props: {
 }
 
 /** The agent needs a few details before it can continue. */
-function AskUserForm(props: { event: AskEvent; replay: boolean; onSubmit: (values: Record<string, string>) => void }) {
+function AskUserForm(props: { event: AskEvent; onSubmit: (values: Record<string, string>) => void }) {
   const { event } = props;
+  const { shown, droppedRecipient } = askFields(event.fields);
   const [errors, setErrors] = useState<Record<string, string>>({});
   return (
     <Form
-      navigationTitle={props.replay ? "Replay · A Few Details" : "A Few Details"}
+      navigationTitle="A Few Details"
       actions={
         <ActionPanel>
           <Action.SubmitForm
@@ -275,14 +274,14 @@ function AskUserForm(props: { event: AskEvent; replay: boolean; onSubmit: (value
             icon={Icon.ArrowRight}
             onSubmit={(values: Record<string, string>) => {
               const missing = Object.fromEntries(
-                event.fields
+                shown
                   .filter((field) => field.required && !values[field.id]?.trim())
                   .map((field) => [field.id, "Required"]),
               );
               setErrors(missing);
               if (Object.keys(missing).length) return;
               props.onSubmit(
-                Object.fromEntries(event.fields.map((field) => [field.id, values[field.id]?.trim() ?? ""])),
+                Object.fromEntries(shown.map((field) => [field.id, values[field.id]?.trim() ?? ""])),
               );
             }}
           />
@@ -290,7 +289,8 @@ function AskUserForm(props: { event: AskEvent; replay: boolean; onSubmit: (value
       }
     >
       <Form.Description text={event.question} />
-      {event.fields.map((field) => (
+      {droppedRecipient && <Form.Description title="Recipient" text="Sends only go to you." />}
+      {shown.map((field) => (
         <Form.TextField
           key={field.id}
           id={field.id}

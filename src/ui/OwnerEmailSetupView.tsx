@@ -25,18 +25,17 @@ import { ReceiptView } from "./ReceiptView";
 import type { Services } from "./services";
 import { SessionView } from "./SessionView";
 import { useBudget } from "./useBudget";
-import { inboxDoneCopy, inboxPlan } from "./email";
+import { inboxDoneCopy, inboxPendingCopy, inboxPlan, isInboxPending } from "./email";
 import { escapeMarkdown } from "./wording";
 
 interface Props {
   services: Services;
   /** The request that needed email. "Send Email Now" runs it again once setup is done. */
   request?: AgentRequest;
-  replay: boolean;
 }
 
 /** One-time email setup: the owner's address, then one paid sending inbox that only writes to the owner. */
-export function OwnerEmailSetupView({ services, request, replay }: Props) {
+export function OwnerEmailSetupView({ services, request }: Props) {
   const { push } = useNavigation();
   const [state, setState] = useState<OwnerEmailState>();
   const [error, setError] = useState<string>();
@@ -45,19 +44,26 @@ export function OwnerEmailSetupView({ services, request, replay }: Props) {
   const abort = useRef(new AbortController());
   useEffect(() => () => abort.current.abort(), []);
 
-  const check = useCallback(async () => {
+  /** Returns the new state, or undefined when the check failed. */
+  const check = useCallback(async (): Promise<OwnerEmailState | undefined> => {
     setChecking(true);
     setError(undefined);
     try {
-      const next = await ensureOwnerEmail({
+      const next: OwnerEmailState = await ensureOwnerEmail({
         client: services.client,
         kv: services.kv,
         ownerEmail,
         signal: abort.current.signal,
       });
       if (!abort.current.signal.aborted) setState(next);
+      return next;
     } catch (reason) {
-      if (!abort.current.signal.aborted) setError((reason as Error).message);
+      if (abort.current.signal.aborted) return;
+      if (isInboxPending(reason)) {
+        setState({ status: "pending_inbox" });
+        return { status: "pending_inbox" };
+      }
+      setError((reason as Error).message);
     } finally {
       if (!abort.current.signal.aborted) setChecking(false);
     }
@@ -70,7 +76,7 @@ export function OwnerEmailSetupView({ services, request, replay }: Props) {
     <Action.Push
       title="Send Email Now"
       icon={Icon.Envelope}
-      target={<SessionView services={services} request={request} replay={replay} />}
+      target={<SessionView services={services} request={request} />}
     />
   ) : null;
 
@@ -126,11 +132,41 @@ export function OwnerEmailSetupView({ services, request, replay }: Props) {
           services={services}
           state={state}
           ownerEmail={ownerEmail ?? ""}
-          replay={replay}
+          onPending={() => setState({ status: "pending_inbox" })}
           onDone={(result) =>
             result.receipt
               ? push(<InboxReceipt receipt={result.receipt} result={result} sendNow={sendNow} />)
               : setState(result.state)
+          }
+        />
+      );
+    case "pending_inbox":
+      // Monid accepted the inbox but has not finished it. No Create Inbox here: that would ask to pay again.
+      return (
+        <Detail
+          isLoading={checking}
+          navigationTitle="Email Setup"
+          markdown={`## Inbox on its way\n\n${inboxPendingCopy}`}
+          metadata={
+            <Detail.Metadata>
+              <Detail.Metadata.Label title="Sends To" text={`${ownerEmail} (you)`} />
+              <Detail.Metadata.TagList title="Status">
+                <Detail.Metadata.TagList.Item text="Pending" color={Color.Orange} />
+              </Detail.Metadata.TagList>
+            </Detail.Metadata>
+          }
+          actions={
+            <ActionPanel>
+              <Action
+                title="Check Again"
+                icon={Icon.ArrowClockwise}
+                onAction={async () => {
+                  const next = await check();
+                  if (next?.status === "pending_inbox")
+                    await showToast({ style: Toast.Style.Failure, title: "Still pending" });
+                }}
+              />
+            </ActionPanel>
           }
         />
       );
@@ -142,16 +178,25 @@ function CreateInbox(props: {
   services: Services;
   state: Extract<OwnerEmailState, { status: "needs_inbox" }>;
   ownerEmail: string;
-  replay: boolean;
   onDone: (result: OwnerInboxResult) => void;
+  onPending: () => void;
 }) {
-  const { services, state, ownerEmail, replay } = props;
+  const { services, state, ownerEmail } = props;
   const { pop } = useNavigation();
-  const budget = useBudget(services, replay);
+  const budget = useBudget(services);
   const key = useRef(randomUUID());
   const running = useRef(false);
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
   const [busy, setBusy] = useState(false);
-  const plan = inboxPlan(state, services.dailyCapMicros, replay);
+  if (budget.committedMicros === undefined && !busy)
+    return <List isLoading navigationTitle="Email Setup" />;
+  const plan = inboxPlan(state, services.dailyCapMicros, busy ? null : budget.committedMicros);
 
   if (!plan.ok)
     return (
@@ -187,15 +232,20 @@ function CreateInbox(props: {
         },
       });
       await toast.hide();
-      props.onDone(result);
+      if (mounted.current) props.onDone(result);
     } catch (reason) {
+      if (isInboxPending(reason)) {
+        await toast.hide();
+        if (mounted.current) props.onPending();
+        return;
+      }
       // A retry keeps the same key, so Monid returns the first run instead of charging twice.
       toast.style = Toast.Style.Failure;
       toast.title = "Inbox not created";
       toast.message = (reason as Error).message;
     } finally {
       running.current = false;
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   };
 

@@ -121,9 +121,32 @@ export function humanize(key: string) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** Long message text the user must read in full before approving a send. */
+const messageKeys = new Set(["text", "body", "content", "message"]);
+
 /** Flatten body, queryParams and pathParams into readable label/value rows. */
 export function inputRows(input: ToolInput): { label: string; value: string }[] {
-  const rows: { label: string; value: string }[] = [];
+  return allRows(input).filter((row) => !row.message);
+}
+
+/** Message fields such as an email text, in full and with their line breaks. */
+export function messageRows(input: ToolInput): { label: string; value: string }[] {
+  return allRows(input).filter((row) => row.message);
+}
+
+/** A Markdown quote block that keeps every line of the text and renders none of it as Markdown. */
+export function quoteBlock(text: string) {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) =>
+      line.trim() ? "> " + escapeMarkdown(line).replace(/~/g, "\\~").replace(/^(\s*)([-+=]|\d+[.)])/, "$1\\$2") : ">",
+    )
+    .join("\n");
+}
+
+function allRows(input: ToolInput): { label: string; value: string; message: boolean }[] {
+  const rows: { label: string; value: string; message: boolean }[] = [];
   const visit = (value: unknown, path: string[]) => {
     if (value && typeof value === "object" && !Array.isArray(value)) {
       for (const [key, inner] of Object.entries(value)) visit(inner, [...path, key]);
@@ -135,7 +158,8 @@ export function inputRows(input: ToolInput): { label: string; value: string }[] 
       : typeof value === "string"
         ? value
         : JSON.stringify(value);
-    rows.push({ label: humanize(path.slice(-1)[0] ?? "Value"), value: text });
+    const key = path.slice(-1)[0] ?? "Value";
+    rows.push({ label: humanize(key), value: text, message: typeof value === "string" && messageKeys.has(key) });
   };
   for (const location of ["pathParams", "queryParams", "body"]) visit(input[location], []);
   return rows;
@@ -144,6 +168,11 @@ export function inputRows(input: ToolInput): { label: string; value: string }[] 
 /** Markdown-safe text for a table cell or paragraph. */
 export function escapeMarkdown(text: string) {
   return text.replace(/([\\`*_{}[\]<>|#])/g, "\\$1").replace(/\r?\n/g, " ");
+}
+
+/** The subject line of an email or message, if the input has one. */
+export function subjectOf(input: ToolInput) {
+  return field(input, "subject");
 }
 
 export function truncate(text: string, max: number) {
@@ -200,7 +229,11 @@ export function actionSentence(
 }
 
 /** The toast after a confirmed run. The number comes only from the core receipt. */
-export function chargeToast(receipt: Pick<Receipt, "reportedCostMicros" | "status">) {
+export function chargeToast(receipt: Pick<Receipt, "reportedCostMicros" | "status" | "source">) {
+  if (receipt.source === "replay")
+    return receipt.reportedCostMicros === null
+      ? "Replay · No recorded charge. Nothing was charged now."
+      : `Replay · Recorded charge ${formatMicros(receipt.reportedCostMicros)}. Nothing was charged now.`;
   if (isPending(receipt)) return "Still running. Check Receipts for the charge";
   return receipt.reportedCostMicros === null
     ? "Done. Monid did not report a charge"

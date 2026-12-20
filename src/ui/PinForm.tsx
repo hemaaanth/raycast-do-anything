@@ -1,4 +1,16 @@
-import { Action, ActionPanel, Form, Icon, PopToRootType, Toast, showHUD, showToast } from "@raycast/api";
+import {
+  Action,
+  ActionPanel,
+  Alert,
+  Form,
+  Icon,
+  PopToRootType,
+  Toast,
+  confirmAlert,
+  showHUD,
+  showToast,
+  useNavigation,
+} from "@raycast/api";
 import { randomUUID } from "node:crypto";
 import { useEffect, useState } from "react";
 import type { ToolDescriptor } from "../core/contracts";
@@ -7,7 +19,15 @@ import type { EvaluatedProgram } from "../openui";
 import { planPin } from "../pins/program";
 import { pinSlots, type PinRecord, type PinSlot } from "../pins/store";
 import { toWidgetSpec } from "../render/spec";
-import { dailyMaxMicros, pinMath, pinPrice, refreshChoices, widgetSummary, type PinPrice } from "./pinPlan";
+import {
+  dailyMaxMicros,
+  firstEmptySlot,
+  pinMath,
+  pinPrice,
+  refreshChoices,
+  widgetSummary,
+  type PinPrice,
+} from "./pinPlan";
 import type { Services } from "./services";
 import { truncate } from "./wording";
 
@@ -30,12 +50,13 @@ const usd = (micros: number) => formatMicros(micros).slice(1);
 
 /** Choose a slot and refresh interval. A paid pin shows its daily math and needs explicit approval. */
 export function PinForm({ services, title, programText, tools, program }: Props) {
+  const { pop } = useNavigation();
   const [slots, setSlots] = useState<Partial<Record<PinSlot, string>>>();
+  const [slot, setSlot] = useState<string>();
   const [price, setPrice] = useState<PinPrice>();
   const [interval, setRefresh] = useState<string>(String(refreshChoices[0].seconds));
   const [capError, setCapError] = useState<string>();
   const [saving, setSaving] = useState(false);
-  const replay = program.replay;
   const draft = (): PinRecord => ({
     id: randomUUID(),
     title: truncate(title, 60),
@@ -49,8 +70,15 @@ export function PinForm({ services, title, programText, tools, program }: Props)
   useEffect(() => {
     services.pins
       .listPins()
-      .then((pins) => setSlots(Object.fromEntries(pins.map(({ slot, record }) => [slot, record.title]))))
-      .catch(() => setSlots({}));
+      .then((pins) => {
+        const filled = Object.fromEntries(pins.map(({ slot, record }) => [slot, record.title]));
+        setSlots(filled);
+        setSlot(String(firstEmptySlot(filled)));
+      })
+      .catch(() => {
+        setSlots({});
+        setSlot("1");
+      });
     planPin(draft())
       .then(({ queries }) => setPrice(pinPrice(queries, tools)))
       .catch((error: Error) => setPrice({ kind: "refused", reason: error.message }));
@@ -63,7 +91,7 @@ export function PinForm({ services, title, programText, tools, program }: Props)
   async function save(values: Values) {
     if (saving || !price || price.kind === "refused") return;
     let paidApproval: PinRecord["paid"] = null;
-    if (paid && !replay) {
+    if (paid) {
       let cap: number;
       try {
         cap = parseUsd(values.dailyCap);
@@ -81,7 +109,17 @@ export function PinForm({ services, title, programText, tools, program }: Props)
       }
       paidApproval = { perRefreshMaxMicros: paid.perRefreshMicros, dailyCapMicros: cap, approvedAt: Date.now() };
     }
-    const slot = Number(values.slot) as PinSlot;
+    const target = Number(values.slot) as PinSlot;
+    const replaced = slots?.[target];
+    if (
+      replaced &&
+      !(await confirmAlert({
+        title: `Replace Pinned Answer ${target}?`,
+        message: `“${replaced}” will be removed from Pinned Answer ${target}.`,
+        primaryAction: { title: "Replace", style: Alert.ActionStyle.Destructive },
+      }))
+    )
+      return;
     const record: PinRecord = { ...draft(), paid: paidApproval };
     if (program.root) {
       const fetched = program.dataSources.map((source) => source.fetchedAt);
@@ -93,8 +131,8 @@ export function PinForm({ services, title, programText, tools, program }: Props)
     }
     setSaving(true);
     try {
-      await services.pins.savePin(slot, record);
-      await showHUD(`Pinned. Add 'Pinned Answer ${slot}' in Manage Widgets.`, {
+      await services.pins.savePin(target, record);
+      await showHUD(`Pinned. Add 'Pinned Answer ${target}' in Manage Widgets.`, {
         popToRootType: PopToRootType.Immediate,
       });
     } catch (error) {
@@ -105,20 +143,27 @@ export function PinForm({ services, title, programText, tools, program }: Props)
 
   if (price?.kind === "refused")
     return (
-      <Form navigationTitle={replay ? "Replay · Pin" : "Pin to Root Search"}>
+      <Form
+        navigationTitle="Pin to Root Search"
+        actions={
+          <ActionPanel>
+            <Action title="Back to Answer" icon={Icon.ArrowLeft} onAction={pop} />
+          </ActionPanel>
+        }
+      >
         <Form.Description title="Cannot Pin" text={price.reason} />
       </Form>
     );
 
   return (
     <Form
-      navigationTitle={replay ? "Replay · Pin" : "Pin to Root Search"}
+      navigationTitle="Pin to Root Search"
       isLoading={!slots || !price || saving}
       actions={
         <ActionPanel>
           {price && slots && (
             <Action.SubmitForm
-              title={paid && !replay ? `Pin (up to ${formatMicros(dayMax)} a Day)` : "Pin Answer"}
+              title={paid ? `Pin (up to ${formatMicros(dayMax)} a Day)` : "Pin Answer"}
               icon={Icon.Pin}
               onSubmit={save}
             />
@@ -128,13 +173,12 @@ export function PinForm({ services, title, programText, tools, program }: Props)
     >
       <Form.Description title="Answer" text={title} />
       {program.root && <Form.Description title="Widget" text={widgetSummary(toWidgetSpec(program))} />}
-      {replay && <Form.Description title="Replay" text="This pin shows saved Replay data and never refreshes." />}
-      <Form.Dropdown id="slot" title="Slot" defaultValue="1">
-        {pinSlots.map((slot) => (
+      <Form.Dropdown id="slot" title="Slot" value={slot ?? "1"} onChange={setSlot}>
+        {pinSlots.map((n) => (
           <Form.Dropdown.Item
-            key={slot}
-            value={String(slot)}
-            title={`Pinned Answer ${slot} — ${slots?.[slot] ? "replaces " + truncate(slots[slot], 40) : "empty"}`}
+            key={n}
+            value={String(n)}
+            title={`Pinned Answer ${n} — ${slots?.[n] ? "replaces " + truncate(slots[n], 40) : "empty"}`}
           />
         ))}
       </Form.Dropdown>
@@ -144,7 +188,7 @@ export function PinForm({ services, title, programText, tools, program }: Props)
         ))}
       </Form.Dropdown>
       {price?.kind === "free" && <Form.Description title="Price" text="Free. Refreshes never spend money." />}
-      {paid && !replay && (
+      {paid && (
         <>
           <Form.Separator />
           <Form.Description title="Price" text={pinMath(paid.perRefreshMicros, seconds)} />

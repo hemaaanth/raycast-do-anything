@@ -10,13 +10,13 @@ export function setupCopy(state: Exclude<SetupState, { kind: "ready" }>) {
       return {
         title: "Add your Monid API key",
         description:
-          "Do Anything runs real tools through Monid. Add your key in preferences, or choose Replay as the AI Provider to try recorded runs.",
+          "Do Anything runs real tools through Monid. Add your key in preferences.",
       };
     case "missing-llm":
       return {
         title: `Set “${state.preference}” in preferences`,
         description:
-          "Do Anything needs an AI provider to plan each request. Use Raycast AI, an Anthropic key, an OpenAI-compatible endpoint, or Replay.",
+          "Do Anything needs an AI provider to plan each request. Use Raycast AI, an Anthropic key or an OpenAI-compatible endpoint.",
       };
     case "bad-cap":
       return { title: "Fix your daily spend limit", description: state.message };

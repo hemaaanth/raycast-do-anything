@@ -48,3 +48,13 @@ export function buildRequest(text: string, selection: string | undefined, useSel
   if (!request && !selected) return null;
   return { request: request || "Help me with the selected text.", selection: selected };
 }
+
+/** The empty pin slot's hint. ⌘⇧P is Raycast's Keyboard.Shortcut.Common.Pin, used by the answer's Pin action. */
+export const howToPin = "Ask something, then press ⌘⇧P on the answer.";
+
+/** Text in a fenced block, so Markdown in it shows as typed. The fence is longer than any backtick run inside. */
+export function plainTextBlock(text: string) {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return `${fence}text\n${text}\n${fence}`;
+}

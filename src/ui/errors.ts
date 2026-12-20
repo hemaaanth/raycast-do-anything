@@ -1,4 +1,5 @@
 import type { Receipt } from "../core/contracts";
+import { formatMicros } from "../core/ledger";
 import { MonidError } from "../core/monid";
 
 export type RunFailure =
@@ -32,6 +33,7 @@ export function errorAction(code: string): ErrorAction {
     case "NoLLMError":
     case "BAD_KEY":
     case "AUTH":
+    case "DAILY_LIMIT":
       return "preferences";
     case "OWNER_IMESSAGE_SETUP":
       return "imessage";
@@ -74,6 +76,10 @@ export function errorTitle(code: string) {
       return "Monid is busy";
     case "BAD_KEY":
       return "Check your Monid API key";
+    case "DAILY_LIMIT":
+      return "Daily Spend Limit Reached";
+    case "NO_ANSWER":
+      return "No answer this time";
     default:
       return "Could not finish this request";
   }
@@ -89,4 +95,36 @@ export function agentErrorEvent(error: unknown) {
         : "AGENT";
   const message = error instanceof Error ? error.message : "Something went wrong.";
   return { type: "error" as const, code, message };
+}
+
+/**
+ * Plain words for an agent error. The iMessage gate reports a state code such as
+ * "iMessage waiting_for_owner_text +15550100"; the screen never prints that code.
+ */
+export function errorMessage(code: string, message: string) {
+  if (code !== "OWNER_IMESSAGE_SETUP") return message;
+  const match = /^iMessage (\w+)(?: (\S+))?$/.exec(message.trim());
+  if (!match) return message;
+  switch (match[1]) {
+    case "waiting_for_owner_text":
+      return match[2]
+        ? `Text ${match[2]} once from your iPhone, then try again.`
+        : "Text your iMessage number once from your iPhone, then try again.";
+    case "needs_assignment":
+      return "Get your free iMessage number in iMessage setup, then try again.";
+    case "needs_owner_handle":
+      return "Set Your Phone or Your Email in preferences, then try again.";
+    default:
+      return "Finish iMessage setup, then try again.";
+  }
+}
+
+/** The daily-limit screen copy. Both numbers come from the ledger and preferences, never from the model. */
+export function dailyLimitCopy(committedMicros: number, capMicros: number) {
+  return `You have used ${formatMicros(committedMicros)} of ${formatMicros(capMicros)} today. Raise the limit in preferences or try tomorrow.`;
+}
+
+/** True when this run, on top of today's committed spend, would pass the daily cap. */
+export function overDailyLimit(committedMicros: number, maxCostMicros: number, capMicros: number) {
+  return committedMicros + maxCostMicros > capMicros;
 }

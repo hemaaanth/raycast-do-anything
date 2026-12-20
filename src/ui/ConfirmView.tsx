@@ -1,7 +1,17 @@
-import { Action, ActionPanel, Color, Detail, Icon, Keyboard, openExtensionPreferences } from "@raycast/api";
+import { Action, ActionPanel, Color, Detail, Icon, Keyboard } from "@raycast/api";
 import type { ToolDescriptor, ToolInput } from "../core/contracts";
 import type { Budget } from "./useBudget";
-import { actionSentence, escapeMarkdown, inputRows, toolId, truncate, type PriceBlock } from "./wording";
+import {
+  actionSentence,
+  escapeMarkdown,
+  inputRows,
+  messageRows,
+  quoteBlock,
+  subjectOf,
+  toolId,
+  truncate,
+  type PriceBlock,
+} from "./wording";
 
 export type RunnablePrice = Exclude<PriceBlock, { kind: "unsupported" }>;
 
@@ -11,11 +21,8 @@ export interface ConfirmProps {
   price: RunnablePrice;
   isSend: boolean;
   recipient?: string;
-  replay: boolean;
   running: boolean;
   budget: Budget;
-  /** Replay sessions confirm a recorded run. A live run_tool in Replay cannot run at all. */
-  canRun?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -24,6 +31,7 @@ export function confirmMarkdown(
   p: Pick<ConfirmProps, "tool" | "input" | "isSend" | "recipient" | "running" | "price">,
 ) {
   const rows = inputRows(p.input);
+  const messages = messageRows(p.input);
   const lines = [`## ${escapeMarkdown(actionSentence(p.tool, p.input, p))}`, ""];
   if (p.running) lines.push("*Running. Keep this window open until the receipt appears.*", "");
   lines.push(`**${escapeMarkdown(p.price.title)}**`, "", escapeMarkdown(p.price.detail), "");
@@ -31,28 +39,25 @@ export function confirmMarkdown(
     lines.push("### What will be sent", "", "| Field | Value |", "| --- | --- |");
     for (const row of rows)
       lines.push(`| ${escapeMarkdown(row.label)} | ${escapeMarkdown(truncate(row.value, 280)) || "—"} |`);
-  } else lines.push("No input is sent.");
+  } else if (!messages.length) lines.push("No input is sent.");
+  // The whole message, line breaks kept, so the user reads exactly what will be sent.
+  for (const message of messages) lines.push("", `### ${escapeMarkdown(message.label)}`, "", quoteBlock(message.value));
   return lines.join("\n");
 }
 
 export function ConfirmView(props: ConfirmProps) {
-  const { tool, price, budget, replay, running, isSend, recipient } = props;
-  const canRun = props.canRun ?? true;
+  const { tool, price, budget, running, isSend, recipient } = props;
+  const subject = subjectOf(props.input);
   const notes = Array.isArray(tool.price?.notes)
     ? tool.price.notes.filter((n): n is string => typeof n === "string")
     : [];
   return (
     <Detail
-      navigationTitle={(replay ? "Replay · " : "") + (running ? "Running…" : "Confirm and Run")}
+      navigationTitle={running ? "Running…" : "Confirm and Run"}
       isLoading={running}
       markdown={confirmMarkdown(props)}
       metadata={
         <Detail.Metadata>
-          {replay ? (
-            <Detail.Metadata.TagList title="Mode">
-              <Detail.Metadata.TagList.Item text="Replay" color={Color.Purple} />
-            </Detail.Metadata.TagList>
-          ) : null}
           <Detail.Metadata.Label
             title={price.kind === "exact" ? "Exact Price" : "Estimated Price"}
             text={price.short}
@@ -74,6 +79,7 @@ export function ConfirmView(props: ConfirmProps) {
               icon={{ source: Icon.Person, tintColor: Color.Green }}
             />
           ) : null}
+          {subject ? <Detail.Metadata.Label title="Subject" text={subject} /> : null}
           <Detail.Metadata.Separator />
           <Detail.Metadata.Label title="Wallet" text={budget.wallet} />
           <Detail.Metadata.Label title="Spent Today" text={budget.spentToday} />
@@ -82,15 +88,7 @@ export function ConfirmView(props: ConfirmProps) {
       }
       actions={
         <ActionPanel>
-          {running ? null : canRun ? (
-            <Action
-              title={replay ? price.confirmTitle.replace("Confirm and Run", "Confirm Replay") : price.confirmTitle}
-              icon={Icon.CheckCircle}
-              onAction={props.onConfirm}
-            />
-          ) : (
-            <Action title="Open Extension Preferences" icon={Icon.Gear} onAction={openExtensionPreferences} />
-          )}
+          {running ? null : <Action title={price.confirmTitle} icon={Icon.CheckCircle} onAction={props.onConfirm} />}
           {running ? null : <Action title="Cancel" icon={Icon.XMarkCircle} onAction={props.onCancel} />}
           <ActionPanel.Section>
             <Action.Push

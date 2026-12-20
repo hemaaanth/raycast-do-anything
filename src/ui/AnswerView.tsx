@@ -6,7 +6,9 @@ import type { Message } from "../agent/types";
 import { evaluate, type EvaluatedProgram } from "../openui";
 import { OpenUIScreen } from "../render";
 import { answerMarkdown, followUpHistory, routeIntent } from "./answer";
+import type { PinRecord } from "../pins/store";
 import { PinForm } from "./PinForm";
+import { PinSnapshotView } from "./PinSnapshotView";
 import { ReceiptView } from "./ReceiptView";
 import { RunToolScreen } from "./RunToolScreen";
 import type { Services } from "./services";
@@ -18,7 +20,8 @@ export interface AnswerProps {
   programText: string;
   tools: ToolDescriptor[];
   seed?: Record<string, QueryResult>;
-  replay: boolean;
+  /** A pin's saved widget data. Shown when the live answer cannot load without a new paid run. */
+  snapshot?: PinRecord["last"];
   history?: Message[];
   receipts?: Receipt[];
 }
@@ -34,20 +37,12 @@ const empty: EvaluatedProgram = {
 
 /** The rendered answer. Queries without a saved result run free or return the last saved data; nothing paid runs here. */
 export function AnswerView(props: AnswerProps) {
-  const { services, programText, tools, seed, replay } = props;
+  const { services, programText, tools, seed } = props;
   const { push } = useNavigation();
-  const [program, setProgram] = useState<EvaluatedProgram>({ ...empty, replay });
+  const [program, setProgram] = useState<EvaluatedProgram>(empty);
   const [error, setError] = useState<string>();
 
-  const runner: QueryRunner = useMemo(
-    () =>
-      replay
-        ? async () => {
-            throw new Error("Replay shows saved data only.");
-          }
-        : services.runner(),
-    [replay],
-  );
+  const runner: QueryRunner = useMemo(() => services.runner(), [services]);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -57,7 +52,6 @@ export function AnswerView(props: AnswerProps) {
       queryRunner: runner,
       tools,
       seed,
-      replay,
     })
       .then((next) => {
         if (abort.signal.aborted) return;
@@ -80,7 +74,7 @@ export function AnswerView(props: AnswerProps) {
   // The follow-up sees the data on this screen, not only the program source.
   const history = [...followUpHistory(props.history, props.request, programText), ...screenHistory(seed)];
   const followUp = (text: string) =>
-    push(<SessionView services={services} request={{ request: text, history }} replay={replay} />);
+    push(<SessionView services={services} request={{ request: text, history }} />);
   const pin = () =>
     push(<PinForm services={services} title={title} programText={programText} tools={tools} program={program} />);
 
@@ -97,7 +91,6 @@ export function AnswerView(props: AnswerProps) {
             provider={run.provider}
             endpoint={run.endpoint}
             input={run.input}
-            replay={replay}
           />,
         ),
     });
@@ -134,6 +127,8 @@ export function AnswerView(props: AnswerProps) {
       )}
     </>
   );
+
+  if (error && props.snapshot) return <PinSnapshotView title={title} last={props.snapshot} reason={error} />;
 
   return (
     <OpenUIScreen

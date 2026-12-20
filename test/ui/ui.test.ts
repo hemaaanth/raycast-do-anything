@@ -14,7 +14,7 @@ import { inboxDoneCopy, inboxPlan } from "../../src/ui/email";
 import { agentErrorEvent, errorAction, errorTitle } from "../../src/ui/errors";
 import { daySubtitle, groupByDay, spendSubtitle } from "../../src/ui/receipts";
 import { initialSession, sessionReducer, sessionView, type SessionState } from "../../src/ui/session";
-import { setupState } from "../../src/ui/setup";
+import { normalizePreferences, setupState } from "../../src/ui/setup";
 import { chargeToast, priceBlock, priceFor, receiptCost, resultNoun } from "../../src/ui/wording";
 
 const fixture = (name: string) =>
@@ -94,17 +94,14 @@ describe("setup states", () => {
   it("is ready with Raycast AI or an OpenAI key without a base URL", () => {
     expect(setupState({ dailySpendCapUsd: "1" }, "key", true)).toEqual({
       kind: "ready",
-      replay: false,
       dailyCapMicros: 1_000_000,
     });
     expect(setupState({ llmProvider: "openai", openaiApiKey: "k" }, "key", false).kind).toBe("ready");
   });
-  it("lets Replay run without a key", () => {
-    expect(setupState({ llmProvider: "replay" }, "", false)).toEqual({
-      kind: "ready",
-      replay: true,
-      dailyCapMicros: 0,
-    });
+  it("treats a stale Replay provider as Auto, so Replay never runs in Raycast", () => {
+    const prefs = normalizePreferences({ llmProvider: "replay" } as never);
+    expect(prefs.llmProvider).toBe("auto");
+    expect(setupState(prefs, "", true).kind).toBe("missing-monid");
   });
   it("reports a bad daily limit", () => {
     expect(setupState({ dailySpendCapUsd: "ten" }, "key", true).kind).toBe("bad-cap");
@@ -240,11 +237,11 @@ describe("agent session", () => {
     expect(sessionView(state)).toMatchObject({ screen: "receipt", receipt: { runId: "run_1" } });
   });
 
-  it("shows Cancelled after a decline and never a receipt", () => {
+  it("never shows Confirm or a receipt again after a decline", () => {
     let state = run(confirmEvent);
     state = sessionReducer(state, { type: "decide", id: "c1", approved: false });
     state = sessionReducer(state, { type: "event", event: { type: "done" } as AgentEvent });
-    expect(sessionView(state).screen).toBe("declined");
+    expect(sessionView(state).screen).not.toMatch(/confirm|receipt/);
   });
 
   it("shows a form for missing input and returns to work after an answer", () => {
@@ -259,10 +256,9 @@ describe("agent session", () => {
     expect(sessionView(state).screen).toBe("working");
   });
 
-  it("shows typed errors and marks replay", () => {
-    const state = run({ type: "error", code: "NO_LLM", message: "Set a key.", replay: true } as AgentEvent);
+  it("shows typed errors", () => {
+    const state = run({ type: "error", code: "NO_LLM", message: "Set a key." } as AgentEvent);
     expect(sessionView(state)).toEqual({ screen: "error", code: "NO_LLM", message: "Set a key." });
-    expect(state.replay).toBe(true);
   });
 });
 
@@ -394,24 +390,25 @@ describe("email setup", () => {
     ({ status: "needs_inbox", price: { kind: "exact", amountMicros } }) as const;
 
   it("confirms the inbox at the exact price Monid reported", () => {
-    const plan = inboxPlan(needsInbox(1_000_000), 2_000_000, false);
+    const plan = inboxPlan(needsInbox(1_000_000), 2_000_000, 0);
     expect(plan.ok && plan.price.title).toBe("Exact price: $1.00");
     expect(plan.ok && plan.price.maxCostMicros).toBe(1_000_000);
-    expect(inboxPlan(needsInbox(1_250_000), 2_000_000, false)).toMatchObject({
+    expect(inboxPlan(needsInbox(1_250_000), 2_000_000, 0)).toMatchObject({
       ok: true,
       price: { short: "$1.25" },
     });
   });
 
-  it("refuses estimates, Replay and prices over the daily limit", () => {
-    expect(inboxPlan({ status: "needs_inbox", price: { kind: "estimate", unitPriceMicros: 1 } }, 9e6, false).ok).toBe(
+  it("refuses estimates, a spent daily limit and prices over the daily limit", () => {
+    expect(inboxPlan({ status: "needs_inbox", price: { kind: "estimate", unitPriceMicros: 1 } }, 9e6, 0).ok).toBe(
       false,
     );
-    expect(inboxPlan(needsInbox(1_000_000), 9e6, true)).toMatchObject({
+    expect(inboxPlan(needsInbox(1_000_000), 2_000_000, 1_500_000)).toMatchObject({
       ok: false,
-      title: "Email setup needs a live run",
+      title: "Daily Spend Limit Reached",
+      reason: "You have used $1.50 of $2.00 today. Raise the limit in preferences or try tomorrow.",
     });
-    expect(inboxPlan(needsInbox(1_000_000), 500_000, false)).toMatchObject({
+    expect(inboxPlan(needsInbox(1_000_000), 500_000, 0)).toMatchObject({
       ok: false,
       title: "Raise your daily spend limit",
     });

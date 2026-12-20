@@ -13,23 +13,19 @@ export interface SessionState {
   steps: StepEvent[];
   confirm?: ConfirmEvent & { decision?: "approved" | "declined"; at: number };
   ask?: AskEvent;
-  draft: string;
   program?: ProgramEvent & { at: number };
   receipts: (Receipt & { at: number })[];
   error?: { code: string; message: string };
   done: boolean;
   cancelled: boolean;
-  replay: boolean;
 }
 
 export const initialSession: SessionState = {
   seq: 0,
   steps: [],
-  draft: "",
   receipts: [],
   done: false,
   cancelled: false,
-  replay: false,
 };
 
 export type SessionAction =
@@ -47,7 +43,7 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
   if (action.type === "answered") return state.ask?.id === action.id ? { ...state, ask: undefined } : state;
   const event = action.event;
   const seq = state.seq + 1;
-  const next = { ...state, seq, replay: state.replay || !!event.replay };
+  const next = { ...state, seq };
   switch (event.type) {
     case "step": {
       const index = state.steps.findIndex((step) => step.id === event.id);
@@ -60,10 +56,8 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       return { ...next, confirm: { ...event, at: seq } };
     case "ask_user":
       return { ...next, ask: event };
-    case "program_delta":
-      return { ...next, draft: state.draft + event.text };
     case "program":
-      return { ...next, program: { ...event, at: seq }, draft: "" };
+      return { ...next, program: { ...event, at: seq } };
     case "receipt":
       return { ...next, receipts: [...state.receipts, { ...event.receipt, at: seq }] };
     case "error":
@@ -81,22 +75,36 @@ export type SessionView =
   | { screen: "ask"; event: AskEvent }
   | { screen: "answer" }
   | { screen: "receipt"; receipt: Receipt }
-  | { screen: "error"; code: string; message: string }
-  | { screen: "declined" };
+  | { screen: "error"; code: string; message: string };
 
-/** One clear path: a pending decision first, then the newest answer, then the finished run's receipt. */
+/**
+ * One clear path: a pending decision first, then the newest answer, then the finished run's receipt.
+ * A run that already ended (error or done) never shows a live Confirm or Ask: nothing can act on it.
+ */
 export function sessionView(state: SessionState): SessionView {
   const { confirm } = state;
+  const ended = !!state.error || state.done;
   const confirmReceipt = confirm && state.receipts.find((r) => r.at > confirm.at);
-  if (confirm && !confirm.decision) return { screen: "confirm", event: confirm, running: false };
-  if (confirm?.decision === "approved" && !confirmReceipt && !state.error && !state.done && !state.program)
+  if (!ended && confirm && !confirm.decision) return { screen: "confirm", event: confirm, running: false };
+  if (!ended && confirm?.decision === "approved" && !confirmReceipt && !state.program)
     return { screen: "confirm", event: confirm, running: true };
-  if (state.ask) return { screen: "ask", event: state.ask };
+  if (!ended && state.ask) return { screen: "ask", event: state.ask };
   const programIsNewest = state.program && (!confirmReceipt || state.program.at > confirmReceipt.at);
   if (programIsNewest) return { screen: "answer" };
   // A finished run with no answer after it ends on its receipt. Until then the steps keep showing.
-  if (confirmReceipt && (state.done || state.error)) return { screen: "receipt", receipt: confirmReceipt };
+  if (confirmReceipt && ended) return { screen: "receipt", receipt: confirmReceipt };
   if (state.error) return { screen: "error", ...state.error };
-  if (confirm?.decision === "declined" && state.done) return { screen: "declined" };
+  // Done with no answer and no error. A declined Confirm pops the screen, so this is an unexpected end.
+  if (state.done && !state.cancelled)
+    return { screen: "error", code: "NO_ANSWER", message: "The request ended without an answer. Nothing more will run." };
   return { screen: "working" };
+}
+
+/** Field ids that would name who a message goes to. Sends only ever go to the owner, so the form never asks. */
+const recipientField = /^(to|recipients?|email|emails|phone|phones|phone_?number|cc|bcc)$/i;
+
+/** The ask-user fields the form shows, and whether any recipient-like field was dropped. */
+export function askFields(fields: AskEvent["fields"]) {
+  const shown = fields.filter((field) => !recipientField.test(field.id.trim()));
+  return { shown, droppedRecipient: shown.length < fields.length };
 }

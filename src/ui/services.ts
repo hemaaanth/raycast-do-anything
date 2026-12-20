@@ -8,10 +8,10 @@ import { MonidClient, createQueryRunner } from "../core/monid";
 import { getMonidApiKey, raycastKV } from "../core/storage/raycast";
 import { PinStore } from "../pins/store";
 import type { Approval } from "./confirm";
-import { setupState, type Preferences, type SetupState } from "./setup";
+import { normalizePreferences, setupState, type Preferences, type SetupState } from "./setup";
 
 export function preferences() {
-  return getPreferenceValues<Preferences>();
+  return normalizePreferences(getPreferenceValues<Preferences>());
 }
 
 export function currentSetup(): SetupState {
