@@ -1,6 +1,7 @@
 import { Action, Clipboard, Form, ActionPanel, Icon, Keyboard, open, showHUD, useNavigation } from "@raycast/api";
 import { useEffect, useMemo, useState } from "react";
 import type { QueryResult, QueryRunner, Receipt, ToolDescriptor } from "../core/contracts";
+import { screenHistory } from "../agent";
 import type { Message } from "../agent/types";
 import { evaluate, type EvaluatedProgram } from "../openui";
 import { OpenUIScreen } from "../render";
@@ -76,7 +77,8 @@ export function AnswerView(props: AnswerProps) {
     ...program.dataSources.flatMap(({ receipt }) => (receipt && !props.receipts?.includes(receipt) ? [receipt] : [])),
   ];
   const latest = receipts.at(-1);
-  const history = followUpHistory(props.history, props.request, programText);
+  // The follow-up sees the data on this screen, not only the program source.
+  const history = [...followUpHistory(props.history, props.request, programText), ...screenHistory(seed)];
   const followUp = (text: string) =>
     push(<SessionView services={services} request={{ request: text, history }} replay={replay} />);
   const pin = () =>
