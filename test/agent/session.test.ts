@@ -16,7 +16,7 @@ import createInbox from "../core/fixtures/i-agentmail-create-inbox.json";
 import surf from "./fixtures/i-surf.json";
 import search from "./fixtures/r-surf-search-web.json";
 import assignments from "../core/fixtures/i-photon-assignments-list.json";
-import { formatMicros, maxCostFor } from "../../src/core/ledger";
+import { Ledger, formatMicros, maxCostFor, parseUsd } from "../../src/core/ledger";
 import forecast from "./fixtures/run-crawl4ai-open-meteo-forecast.json";
 import { MonidClient, createQueryRunner } from "../../src/core/monid";
 import { MemoryKV } from "../../src/core/storage";
@@ -833,6 +833,90 @@ it("keeps two successful results and reports the failed tool without a charge", 
   const answer = events.find((e) => e.type === "program")!;
   expect(Object.keys(answer.seed)).toHaveLength(2);
   expect(answer.text).not.toContain(id(maps));
+});
+
+it("dispatches nothing when today's spend leaves room for only one approved read", async () => {
+  const runs = [reads[0], { tool: id(surf), input: { queryParams: { q: "local shows" } } }];
+  const { session, client, kv, deps } = setup(batchActions(runs));
+  const descriptor = await client.inspect(surf.provider, surf.endpoint);
+  vi.spyOn(client, "inspect").mockResolvedValue({
+    ...descriptor,
+    price: { type: "PER_CALL", amount: { value: 0.2, currency: "USD" } },
+  });
+  const dispatch = vi.spyOn(client, "run");
+  deps.makeQueryRunner = (confirmation) =>
+    createQueryRunner({ client, kv, dailyCapMicros: parseUsd("1"), confirmation });
+  const ledger = new Ledger(kv);
+  const events: AgentEvent[] = [];
+  for await (const event of session.events) {
+    events.push(event);
+    if (event.type === "confirm_needed") {
+      expect(event.totalMaxCostMicros).toBe(parseUsd("0.40"));
+      // A different command spends while the user reads Confirm.
+      await ledger.append({
+        ...search.receipt,
+        status: "COMPLETED",
+        source: "live",
+        costSource: "billing.reportedCost",
+        startedAt: Date.now(),
+        finishedAt: Date.now(),
+        maxCostMicros: parseUsd("0.70"),
+        reportedCostMicros: parseUsd("0.70"),
+      });
+      session.confirm(event.id, true);
+    }
+  }
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(await ledger.committedToday()).toBe(parseUsd("0.70"));
+  expect(events.filter((e) => e.type === "error")).toEqual([expect.objectContaining({ code: "DAILY_LIMIT" })]);
+  expect(events.some((e) => e.type === "receipt" || (e.type === "step" && e.status === "failed"))).toBe(false);
+  expect(events.at(-1)?.type).toBe("done");
+});
+
+it("holds the exact batch total before either POST and releases both rejected calls", async () => {
+  const runs = [reads[0], { tool: id(surf), input: { queryParams: { q: "local shows" } } }];
+  const { session, client, kv, deps } = setup(batchActions(runs));
+  const ledger = new Ledger(kv);
+  const dailyCapMicros = search.receipt.maxCostMicros * runs.length;
+  deps.makeQueryRunner = (confirmation) => createQueryRunner({ client, kv, dailyCapMicros, confirmation });
+  const committed: number[] = [];
+  vi.spyOn(client, "run").mockImplementation(async () => {
+    committed.push(await ledger.committedToday());
+    throw new monidApi.MonidError("NO_FUNDS", undefined, undefined, 402, true);
+  });
+  const events = await collect(session, true);
+  expect(committed).toEqual([dailyCapMicros, dailyCapMicros]);
+  expect(await ledger.committedToday()).toBe(0);
+  expect(events.find((e) => e.type === "error")?.code).toBe("NO_FUNDS");
+});
+
+it.each([true, false])("checks the full cap after a failed final inspection (fits = %s)", async (fits) => {
+  const runs = [reads[0], { tool: id(free), input: {} }];
+  const { session, deps, kv, client } = setup([...batchActions(runs), render(program)]);
+  deps.makeQueryRunner = (confirmation) =>
+    createQueryRunner({ client, kv, dailyCapMicros: fits ? search.receipt.maxCostMicros : 0, confirmation });
+  const dispatch = vi.spyOn(client, "run");
+  const events: AgentEvent[] = [];
+  for await (const event of session.events) {
+    events.push(event);
+    if (event.type === "confirm_needed") {
+      const original = client.inspect.bind(client);
+      vi.spyOn(client, "inspect").mockImplementation(async (provider, endpoint, options) => {
+        if (provider === surf.provider) throw new monidApi.MonidError("NETWORK");
+        return original(provider, endpoint, options);
+      });
+      session.confirm(event.id, true);
+    }
+  }
+  expect(await new Ledger(kv).committedToday()).toBe(0);
+  if (!fits) {
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(events.find((e) => e.type === "error")?.code).toBe("DAILY_LIMIT");
+    return;
+  }
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(dispatch.mock.calls[0][0].provider).toBe(free.provider);
+  expect(events.find((e) => e.type === "program")?.text).toBe(program);
 });
 
 it("runs an all-free batch without Confirm", async () => {

@@ -146,6 +146,11 @@ interface Hold extends Reservation {
   pending?: Receipt;
   startedAt: number;
 }
+interface PurchaseCheck {
+  checkedRunId?: string;
+  conflict: () => Error;
+}
+
 export class SpendGuard {
   constructor(
     private kv: KV,
@@ -154,69 +159,102 @@ export class SpendGuard {
     assertMicros(dailyCapMicros);
   }
   /** Check and reserve in the same critical section. Retries share their original hold. */
-  async check(
-    request: Reservation,
-    pinDailyCapMicros?: number,
-    purchase?: { checkedRunId?: string; conflict: () => Error },
+  async check(request: Reservation, pinDailyCapMicros?: number, purchase?: PurchaseCheck) {
+    return (await this.reserve([request], { pinDailyCapMicros, purchase }))[0];
+  }
+
+  /** Interactive reads must fit together, even when another process is spending concurrently. */
+  async checkBatch(requests: Reservation[], skippedMicros = 0) {
+    assertMicros(skippedMicros);
+    if (requests.some((r) => r.mode !== "interactive" || r.pinId !== undefined))
+      throw new Error("Only interactive runs can share a batch.");
+    if (new Set(requests.map((r) => r.id)).size !== requests.length)
+      throw new Error("Each run needs a separate approval key.");
+    return this.reserve(requests, { skippedMicros });
+  }
+
+  private async reserve(
+    requests: Reservation[],
+    options: { pinDailyCapMicros?: number; purchase?: PurchaseCheck; skippedMicros?: number },
   ) {
-    const { mode, maxCostMicros, pinId } = request;
-    assertMicros(maxCostMicros);
-    if (mode === "preview") throw new Error("Previews use saved results only.");
-    if (mode === "widget-refresh" && (!pinId || pinDailyCapMicros === undefined))
-      throw new Error("Approve this pin before refreshing.");
-    if (pinDailyCapMicros !== undefined) assertMicros(pinDailyCapMicros);
+    const { pinDailyCapMicros, purchase, skippedMicros = 0 } = options;
     return exclusive(this.kv, async () => {
       const now = Date.now();
       const reservations = await rows<Hold>(this.kv, hold);
-      // Check for an in-flight resource purchase under the same lock as the new reservation.
-      if (purchase && reservations.some((row) => row.fingerprint === request.fingerprint)) throw purchase.conflict();
-      // A fresh confirmation retries the same single-resource purchase after a lost response.
-      const retryKey = retry + request.fingerprint;
-      const previous = purchase ? await this.kv.get<Hold | string>(retryKey) : undefined;
-      // Early versions saved just the idempotency key.
-      const previousId = typeof previous === "string" ? previous : previous?.id;
-      const id = previousId ?? request.id;
-      const existing = reservations.find((row) => row.id === id);
-      if (
-        existing &&
-        (existing.fingerprint !== request.fingerprint ||
-          existing.maxCostMicros !== maxCostMicros ||
-          existing.mode !== mode ||
-          existing.pinId !== pinId ||
-          day(existing.startedAt) !== day(now))
-      )
-        throw new Error("This approval has changed or expired. Confirm again.");
-      if (existing?.pending) throw new Error("This run is pending. Check Monid Receipts.");
       const receipts = await rows<Receipt>(this.kv, prefix);
-      // A different worker may have finished a purchase during our free preflight.
-      if (purchase && latestCompleted(receipts, request.fingerprint)?.runId !== purchase.checkedRunId)
-        throw purchase.conflict();
-      let total = 0,
-        pinTotal = 0;
-      for (const row of receipts) {
-        if (row.source !== "live") continue;
-        if (row.approvalId === id) throw new Error("This approval was already used. Check Monid Receipts.");
-        if (day(row.startedAt) !== day(now)) continue;
-        // Unknown charges consume their reserved cap, but never appear as a charge.
-        const amount = row.reportedCostMicros ?? row.maxCostMicros;
-        total += amount;
-        if (row.pinId === pinId) pinTotal += amount;
+      const staged: Hold[] = [];
+      const approved: Hold[] = [];
+      let consumedRetry: string | undefined;
+      for (const request of requests) {
+        const { mode, maxCostMicros, pinId } = request;
+        assertMicros(maxCostMicros);
+        if (mode === "preview") throw new Error("Previews use saved results only.");
+        if (mode === "widget-refresh" && (!pinId || pinDailyCapMicros === undefined))
+          throw new Error("Approve this pin before refreshing.");
+        if (pinDailyCapMicros !== undefined) assertMicros(pinDailyCapMicros);
+        // Check for an in-flight resource purchase under the same lock as the new reservation.
+        if (purchase && reservations.some((row) => row.fingerprint === request.fingerprint)) throw purchase.conflict();
+        // A fresh confirmation retries the same single-resource purchase after a lost response.
+        const retryKey = retry + request.fingerprint;
+        const previous = purchase ? await this.kv.get<Hold | string>(retryKey) : undefined;
+        // Early versions saved just the idempotency key.
+        const previousId = typeof previous === "string" ? previous : previous?.id;
+        const id = previousId ?? request.id;
+        const existing = reservations.find((row) => row.id === id);
+        if (
+          existing &&
+          (existing.fingerprint !== request.fingerprint ||
+            existing.maxCostMicros !== maxCostMicros ||
+            existing.mode !== mode ||
+            existing.pinId !== pinId ||
+            day(existing.startedAt) !== day(now))
+        )
+          throw new Error("This approval has changed or expired. Confirm again.");
+        if (existing?.pending) throw new Error("This run is pending. Check Monid Receipts.");
+        // A different worker may have finished a purchase during our free preflight.
+        if (purchase && latestCompleted(receipts, request.fingerprint)?.runId !== purchase.checkedRunId)
+          throw purchase.conflict();
+        // Test the full approved amount even if a peer failed its free checks.
+        // Only reads still eligible to run need persistent holds.
+        let total = skippedMicros,
+          pinTotal = 0;
+        for (const row of receipts) {
+          if (row.source !== "live") continue;
+          if (row.approvalId === id) throw new Error("This approval was already used. Check Monid Receipts.");
+          if (day(row.startedAt) !== day(now)) continue;
+          // Unknown charges consume their reserved cap, but never appear as a charge.
+          const amount = row.reportedCostMicros ?? row.maxCostMicros;
+          total += amount;
+          if (row.pinId === pinId) pinTotal += amount;
+        }
+        for (const row of reservations) {
+          if (row.id === id || day(row.startedAt) !== day(now)) continue;
+          total += row.maxCostMicros;
+          if (row.pinId === pinId) pinTotal += row.maxCostMicros;
+        }
+        if (
+          (maxCostMicros > 0 || skippedMicros > 0) &&
+          (total + maxCostMicros > this.dailyCapMicros ||
+            (pinDailyCapMicros !== undefined && pinTotal + maxCostMicros > pinDailyCapMicros))
+        )
+          throw new DailyLimitError();
+        const reservation = existing ?? { ...request, id, startedAt: now };
+        if (!existing) {
+          staged.push(reservation);
+          reservations.push(reservation);
+        }
+        if (previousId) consumedRetry = retryKey;
+        approved.push(reservation);
       }
-      for (const row of reservations) {
-        if (row.id === id || day(row.startedAt) !== day(now)) continue;
-        total += row.maxCostMicros;
-        if (row.pinId === pinId) pinTotal += row.maxCostMicros;
+      // Validate the whole batch before writing any holds. Never roll back a prior retry's hold.
+      try {
+        for (const row of staged) await this.kv.set(hold + row.id, row);
+      } catch (error) {
+        await Promise.all(staged.map((row) => this.kv.remove(hold + row.id)));
+        throw error;
       }
-      if (
-        maxCostMicros > 0 &&
-        (total + maxCostMicros > this.dailyCapMicros ||
-          (pinDailyCapMicros !== undefined && pinTotal + maxCostMicros > pinDailyCapMicros))
-      )
-        throw new DailyLimitError();
-      const reservation = existing ?? { ...request, id, startedAt: now };
-      if (!existing) await this.kv.set(hold + id, reservation);
-      if (previousId) await this.kv.remove(retryKey);
-      return reservation;
+      if (consumedRetry) await this.kv.remove(consumedRetry);
+      return approved;
     });
   }
   /** Free only the hold we checked. A late run ID or a newer attempt wins the race. */

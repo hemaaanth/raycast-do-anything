@@ -1,5 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { Ledger, SpendGuard, formatMicros, parseUsd } from "../../../src/core/ledger";
 import { MemoryKV, FileKV } from "../../../src/core/storage";
 import type { Receipt } from "../../../src/core/contracts";
@@ -81,4 +81,30 @@ it("committedToday is the number the guard checks, and the guard throws a typed 
     code: "DAILY_LIMIT",
   });
   await expect(guard.check({ ...reserve, id: "fits", maxCostMicros: 1000 - committed })).resolves.toBeTruthy();
+});
+
+it("reserves one whole batch when concurrent batches compete for the same balance", async () => {
+  const kv = new MemoryKV();
+  const ledger = new Ledger(kv);
+  const guard = new SpendGuard(kv, 1000);
+  const batch = (key: string) => [1, 2].map((i) => ({ ...reserve, id: key + i, maxCostMicros: 300 }));
+  const results = await Promise.allSettled([guard.checkBatch(batch("a")), guard.checkBatch(batch("b"))]);
+  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  expect(results.find((r) => r.status === "rejected")?.reason).toMatchObject({ code: "DAILY_LIMIT" });
+  expect(await ledger.committedToday()).toBe(600);
+  await guard.check({ ...reserve, maxCostMicros: 400 });
+});
+
+it("rolls back only new batch holds if storage fails mid-write", async () => {
+  const kv = new MemoryKV();
+  const guard = new SpendGuard(kv, 2000);
+  const prior = await guard.check(reserve);
+  const write = kv.set.bind(kv);
+  vi.spyOn(kv, "set").mockImplementationOnce(write).mockRejectedValueOnce(new Error("Storage failed"));
+  await expect(guard.checkBatch([reserve, { ...reserve, id: "two" }, { ...reserve, id: "three" }])).rejects.toThrow(
+    "Storage failed",
+  );
+  const ledger = new Ledger(kv);
+  expect(await ledger.committedToday()).toBe(reserve.maxCostMicros);
+  expect(await ledger.reservation(reserve.fingerprint)).toEqual(prior);
 });

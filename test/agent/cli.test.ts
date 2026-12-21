@@ -37,12 +37,14 @@ it("runs the CLI with a scripted streaming provider and records a private offlin
   try {
     const client = new MonidClient({
       apiKey: "fixture",
-      fetch: async (url) => Response.json(String(url).endsWith("/inspect") ? list : finished),
+      fetch: async (url) =>
+        Response.json(String(url).endsWith("/inspect") ? list : { ...finished, billing: undefined, cost: undefined }),
     });
     vi.spyOn(client, "discover").mockImplementation(async () => [await client.inspect(list.provider, list.endpoint)]);
     const kv = new MemoryKV();
     await ask("List messaging platforms", client, kv, file);
     expect(output).toHaveBeenCalledWith(program);
+    expect(output).toHaveBeenCalledWith(expect.stringContaining("Cost not reported"));
     expect(output).toHaveBeenCalledWith(expect.stringContaining(finished.runId));
     const json = await readFile(file, "utf8");
     expect(json).not.toContain("test-credential");
@@ -65,7 +67,8 @@ it.each([
   { input: "yes\nyes\n", status: 0, count: 3 },
   { input: "yes\n", status: 1, count: 2 },
   { input: "", status: 1, count: 0 },
-])("reads piped approvals and saves $count receipt(s) before exiting", async ({ input, status, count }) => {
+  { input: "yes\nyes\n", status: 1, count: 2, capped: true },
+])("piped approvals save $count receipts (cap $capped)", async ({ input, status, count, capped = false }) => {
   await mkdir(".scratch", { recursive: true });
   const dir = await mkdtemp(".scratch/ask-");
   const path = join(dir, "run.json");
@@ -94,7 +97,7 @@ it.each([
           MONID_API_KEY: "fixture",
           ANTHROPIC_API_KEY: "fixture",
           OWNER_EMAIL: "owner@example.com",
-          DAILY_SPEND_CAP_USD: "0.01",
+          DAILY_SPEND_CAP_USD: capped ? "0.001" : "0.01",
           INBOX_READY: "1",
           ALLOWED_ACTION: "/send-messages",
         },
@@ -108,11 +111,16 @@ it.each([
     expect(approvals[0].runs).toHaveLength(2);
     expect(cli.stdout).toContain("Total " + formatMicros(approvals[0].totalMaxCostMicros));
     expect(cli.stdout).toContain("(free)");
-    expect(cli.stdout.match(/Type yes to run/g)).toHaveLength(approvals.length);
+    expect(cli.stdout.match(/Type yes to run/g)).toHaveLength(capped ? 1 : approvals.length);
     expect(cli.stdout.match(/Charged .+ · \d+ ms/g) ?? []).toHaveLength(count);
     expect(replay(recording).replay?.filter((e) => e.type === "receipt")).toHaveLength(count);
     if (count) expect(cli.stdout).toContain("for 1 result.");
-    if (status) {
+    if (capped) {
+      // Both actions fit separately. The second must see the first receipt before prompting.
+      expect(approvals).toHaveLength(2);
+      expect(cli.stderr.match(/daily spending limit/g)).toHaveLength(1);
+      expect(cli.stdout).not.toContain("Cancelled.");
+    } else if (status) {
       expect(cli.stdout).toContain("Cancelled.");
       expect(recording.events.at(-2)).toMatchObject({ type: "error", code: "DECLINED" });
     } else expect(cli.stdout).toContain("Email submitted");

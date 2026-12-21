@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { classifyPrice, type QueryResult, type ToolDescriptor } from "../core/contracts";
+import { classifyPrice, type QueryContext, type QueryResult, type ToolDescriptor } from "../core/contracts";
 import { assertMicros, maxCostFor } from "../core/ledger";
-import { MonidError } from "../core/monid";
+import { batchContexts, MonidError } from "../core/monid";
 import { queryKey } from "../openui";
 import { AgentError, emailTool, prepareInput, requiresOwnerApproval } from "./gates";
 import type { RunRequest } from "./protocol";
@@ -84,12 +84,12 @@ export async function prepareBatch(
   return { plans, runs, totalMaxCostMicros, needsApproval };
 }
 
-async function execute(plan: Plan, index: number, deps: AgentDeps, signal: AbortSignal) {
+async function execute(plan: Plan, index: number, deps: AgentDeps, context: QueryContext) {
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   try {
     const runner = deps.makeQueryRunner(plan.confirmation);
-    const result = await runner(plan.confirmation.query, { mode: "interactive", signal });
+    const result = await runner(plan.confirmation.query, context);
     if (plan.confirmation.query.tool === emailTool && !result.receipt)
       throw new AgentError("MISSING_RECEIPT", "Check Monid Receipts before retrying this email.");
     return { index, result, ms: elapsed(), receipt: result.receipt };
@@ -117,11 +117,27 @@ export async function* executeBatch(
   }));
   for (const step of steps) yield { ...step, status: "active", label: "Running " + step.tool } satisfies AgentEvent;
   signal.throwIfAborted();
-  const pending = new Map(plans.map((plan, i) => [i, execute(plan, i, deps, signal)]));
+  const contexts =
+    plans.length > 1
+      ? batchContexts(
+          plans.map((plan) => plan.confirmation.maxCostMicros),
+          signal,
+        )
+      : [];
+  const pending = new Map<number, ReturnType<typeof execute>>();
+  for (const [i, plan] of plans.entries()) {
+    const context = contexts[i];
+    // A failed preflight must wake peers waiting for the shared spending check.
+    pending.set(
+      i,
+      execute(plan, i, deps, context ?? { mode: "interactive", signal }).finally(() => context?.finish()),
+    );
+  }
   const outcomes: Awaited<ReturnType<typeof execute>>[] = [];
   while (pending.size) {
     const outcome = await Promise.race(pending.values());
     const { index, ms, receipt, error } = outcome;
+    if (error?.code === "DAILY_LIMIT") throw error;
     pending.delete(index);
     outcomes[index] = outcome;
     const step = steps[index];

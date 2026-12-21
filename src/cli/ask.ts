@@ -2,7 +2,7 @@ import { createInterface } from "node:readline/promises";
 import { stripVTControlCharacters } from "node:util";
 import { pickProvider, record, startAgent, type AgentDeps, type AgentPreferences } from "../agent";
 import type { KV } from "../core/contracts";
-import { formatMicros, parseUsd } from "../core/ledger";
+import { Ledger, formatMicros, parseUsd } from "../core/ledger";
 import { createQueryRunner, type MonidClient } from "../core/monid";
 
 export async function ask(request: string, client: MonidClient, kv: KV, recordPath?: string) {
@@ -45,6 +45,7 @@ export async function ask(request: string, client: MonidClient, kv: KV, recordPa
     return line.done ? undefined : line.value;
   }
   const receipts = [];
+  let overLimit = false;
   try {
     events: for await (const event of session.events) {
       switch (event.type) {
@@ -53,7 +54,7 @@ export async function ask(request: string, client: MonidClient, kv: KV, recordPa
           if (event.tool && !event.label.includes(event.tool) && event.detail !== event.tool)
             parts.splice(1, 0, event.tool);
           if (event.kind === "run" && event.status === "done")
-            parts.push("Charged " + formatMicros(event.costMicros ?? null));
+            parts.push(event.costMicros == null ? "Cost not reported" : "Charged " + formatMicros(event.costMicros));
           if (event.ms !== undefined) parts.push(event.ms + " ms");
           console.log(stripVTControlCharacters(parts.filter(Boolean).join(" · ")));
           break;
@@ -95,8 +96,12 @@ export async function ask(request: string, client: MonidClient, kv: KV, recordPa
           console.log(
             `${total} ${formatMicros(event.totalMaxCostMicros)} · CLI daily cap ${formatMicros(dailyCapMicros)}`,
           );
-          if (event.totalMaxCostMicros > dailyCapMicros) {
-            console.error("Set DAILY_SPEND_CAP_USD to allow this price.");
+          if (
+            event.totalMaxCostMicros > 0 &&
+            event.totalMaxCostMicros > dailyCapMicros - (await new Ledger(kv).committedToday())
+          ) {
+            overLimit = true;
+            console.error("This request would exceed the daily spending limit. Check DAILY_SPEND_CAP_USD.");
             session.confirm(event.id, false);
           } else session.confirm(event.id, (await question("Type yes to run > ")) === "yes");
           break;
@@ -108,8 +113,9 @@ export async function ask(request: string, client: MonidClient, kv: KV, recordPa
           receipts.push({ ...event.receipt, charged: formatMicros(event.receipt.reportedCostMicros) });
           break;
         case "error":
-          if (event.code === "DECLINED" || event.code === "CANCELLED") console.log("Cancelled.");
-          else console.error(stripVTControlCharacters(event.code + " · " + event.message));
+          if (event.code === "DECLINED" || event.code === "CANCELLED") {
+            if (!overLimit) console.log("Cancelled.");
+          } else console.error(stripVTControlCharacters(event.code + " · " + event.message));
           process.exitCode = 1;
           break;
       }

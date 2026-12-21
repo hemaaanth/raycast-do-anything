@@ -4,11 +4,21 @@ import {
   type KV,
   type Query,
   type QueryRunner,
+  type QueryContext,
   type QueryResult,
   type ToolDescriptor,
   type ToolInput,
 } from "../contracts";
-import { Ledger, SpendGuard, assertSendPolicy, ownerRouting, isAction, maxCostFor, type Owner } from "../ledger";
+import {
+  Ledger,
+  SpendGuard,
+  assertSendPolicy,
+  ownerRouting,
+  isAction,
+  maxCostFor,
+  type Owner,
+  type Reservation,
+} from "../ledger";
 import { MonidClient, MonidError } from "./client";
 import { runReserved } from "./execute";
 import { ownerEmailInput } from "./agentmail";
@@ -68,12 +78,66 @@ export function validateBounds(tool: ToolDescriptor, args: ToolInput, maxResults
   }
 }
 
+interface CheckedRun {
+  kv: KV;
+  dailyCapMicros: number;
+  request: Reservation;
+  deadline: number;
+}
+
+// Each read performs its free checks in parallel. No POST starts until the ledger
+// has reserved every eligible read under one lock. A failed inspect leaves no hold.
+class BatchContext implements QueryContext {
+  readonly mode = "interactive";
+  private submitted = false;
+  constructor(
+    readonly signal: AbortSignal,
+    private submit: (run?: CheckedRun) => void,
+    private holds: Promise<Awaited<ReturnType<SpendGuard["checkBatch"]>>>,
+  ) {}
+
+  async reserve(run: CheckedRun) {
+    if (this.submitted) throw new Error("This batch slot has already been used.");
+    this.submitted = true;
+    this.submit(run);
+    const reservation = (await this.holds).find((row) => row.id === run.request.id);
+    if (!reservation) throw new Error("Missing batch reservation.");
+    return reservation;
+  }
+
+  finish() {
+    if (!this.submitted) this.submit();
+    this.submitted = true;
+  }
+}
+
+export function batchContexts(caps: number[], signal: AbortSignal) {
+  const submit: ((run?: CheckedRun) => void)[] = [];
+  const checks = caps.map(() => new Promise<CheckedRun | undefined>((resolve) => submit.push(resolve)));
+  const holds = Promise.all(checks).then((entries) => {
+    const runs = entries.filter((entry) => entry !== undefined);
+    if (!runs.length) return [];
+    signal.throwIfAborted();
+    const { kv, dailyCapMicros } = runs[0];
+    if (runs.some((r) => r.kv !== kv || r.dailyCapMicros !== dailyCapMicros))
+      throw new Error("All runs must use the same spending ledger and limit.");
+    if (runs.some((r) => r.deadline <= Date.now())) throw new MonidError("TIMEOUT");
+    const skippedMicros = entries.reduce((sum, entry, i) => (entry ? sum : sum + caps[i]), 0);
+    return new SpendGuard(kv, dailyCapMicros).checkBatch(
+      runs.map((r) => r.request),
+      skippedMicros,
+    );
+  });
+  return submit.map((resolve) => new BatchContext(signal, resolve, holds));
+}
+
 export function createQueryRunner(options: RunnerOptions): QueryRunner {
   const { kv, client, dailyCapMicros } = options;
   const confirmation = structuredClone(options.confirmation);
   const pin = structuredClone(options.pin);
   const guard = new SpendGuard(kv, dailyCapMicros);
-  return async (raw, { mode, signal }) => {
+  return async (raw, context) => {
+    const { mode, signal } = context;
     const query: Query = JSON.parse(JSON.stringify(raw));
     if (!["interactive", "preview", "widget-refresh"].includes(mode)) throw new Error("Invalid query mode.");
     const split = query.tool.indexOf("/");
@@ -155,16 +219,17 @@ export function createQueryRunner(options: RunnerOptions): QueryRunner {
       throw new Error("Invalid confirmation key.");
     let reservation;
     try {
-      reservation = await guard.check(
-        {
-          mode,
-          id: idempotencyKey,
-          fingerprint: fingerprint({ tool: query.tool, args: input }),
-          maxCostMicros,
-          pinId: refresh ? pin?.id : undefined,
-        },
-        refresh ? pin?.dailyCapMicros : undefined,
-      );
+      const request = {
+        mode,
+        id: idempotencyKey,
+        fingerprint: fingerprint({ tool: query.tool, args: input }),
+        maxCostMicros,
+        pinId: refresh ? pin?.id : undefined,
+      };
+      reservation =
+        context instanceof BatchContext
+          ? await context.reserve({ kv, dailyCapMicros, request, deadline })
+          : await guard.check(request, refresh ? pin?.dailyCapMicros : undefined);
     } catch (error) {
       if (refresh && error instanceof Error) return cached(error);
       throw error;
