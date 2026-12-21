@@ -118,7 +118,7 @@ export function OpenUIScreen(props: ScreenProps) {
     const visible = showDetail ? facts.filter((fact) => /^.{1,12}$/.test(fact)).slice(0, 1) : facts.slice(0, 3);
     let pane;
     if (showDetail) {
-      const body = displayText(detail?.markdown) || subtitle || title;
+      const body = text(detail?.markdown) || subtitle || title;
       const shown = new Set([body, ...visible, ...nodes(detail?.metadata).map((m) => displayText(m.props.value))]);
       const extra = [...new Set([subtitle, ...facts])].filter((fact) => fact && !shown.has(fact));
       const markdown = [body, extra.join("  \n")].filter(Boolean).join("\n\n");

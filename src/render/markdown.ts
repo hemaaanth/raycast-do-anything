@@ -58,32 +58,26 @@ export function sanitizeMarkdown(markdown: string) {
     .map(inline)
     .filter((line) => !isBillingLine(line))
     .join("\n")
-    .trim();
+    .trimEnd();
   const hasAmount = /(?:\p{Sc}|\bUSD\b)[\s\p{Cf}*_~`+.,-]*\p{Nd}/iu.test(body.normalize("NFKC"));
   return hasAmount ? "**Tool text** · These amounts don’t indicate what Monid charged.\n\n" + body : body;
 }
 
-// Format individual cells after sanitizing. Keep the unformatted copy for actions.
+// Format contiguous prose together so inline code may span multiple lines.
 export function displayMarkdown(markdown: string) {
   const lines = markdown.split("\n");
-  let inTable = false;
-  return lines
-    .map((line, index) => {
-      if (!line.includes("|")) {
-        inTable = false;
-        return displayText(line);
-      }
-      // Tables may omit outer pipes. A separator row identifies those blocks.
-      if (/^\s*:?-+:?\s*\|/.test(lines[index + 1] ?? "")) inTable = true;
-      if (!inTable && !line.trimStart().startsWith("|")) return line;
-      return line
-        .split("|")
-        .map((cell) => {
-          const value = cell.trim();
-          const formatted = displayText(value);
-          return formatted === value ? cell : cell.replace(value, formatted);
-        })
-        .join("|");
-    })
-    .join("\n");
+  const result: string[] = [];
+  let fence = "";
+  let start = 0;
+  for (const [index, line] of lines.entries()) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (!fence && !marker && !/^(?: {4}|\t)/.test(line)) continue;
+    if (start < index) result.push(displayText(lines.slice(start, index).join("\n")));
+    if (!fence) fence = marker ?? "";
+    else if (marker?.startsWith(fence) && line.trim() === marker) fence = "";
+    result.push(line);
+    start = index + 1;
+  }
+  if (start < lines.length) result.push(displayText(lines.slice(start).join("\n")));
+  return result.join("\n");
 }

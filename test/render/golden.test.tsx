@@ -366,7 +366,7 @@ tile = Tile("List", [Entry(q.date, q.sunrise)])`;
   expect(queryRunner).toHaveBeenCalledWith({ tool, args: { body: { date: day.date } } }, expect.anything());
 });
 
-it.each(["List", "Grid"])("formats %s titles and subtitles and leaves embedded dates alone", async (kind) => {
+it.each(["List", "Grid"])("formats dates in %s titles, subtitles and navigation text", async (kind) => {
   const item =
     kind === "Grid"
       ? 'Picture("2026-12-20","https://example.com/a","2026-12-20T13:05:42")'
@@ -375,7 +375,7 @@ it.each(["List", "Grid"])("formats %s titles and subtitles and leaves embedded d
   const onIntent = vi.fn();
   const screen = OpenUIScreen({ program, onIntent });
   const row = descendants(screen).find((e) => name(e) === "Item")!;
-  expect(screen.props.navigationTitle).toBe("Forecast for 2026-12-20");
+  expect(screen.props.navigationTitle).toBe("Forecast for Sun, Dec 20");
   expect(row.props.title).toBe("Sun, Dec 20");
   expect(row.props.subtitle).toBe("Dec 20, 1:05 PM");
   if (kind === "List") {
@@ -393,7 +393,36 @@ it("formats standalone ISO values in Detail without shifting midnight or changin
   expect(screen.props.markdown).toContain("| Sun, Dec 20 | Dec 20, 12:05 AM +14:00 |");
   expect(screen.props.markdown).toContain("| Late | Dec 20, 11:55 PM -08:00 |");
   expect(screen.props.markdown).toContain("| UTC | Dec 20, 12:00 AM Z |");
-  expect(screen.props.markdown).toContain("| Notes | Dated 2026-12-20 |");
+  expect(screen.props.markdown).toContain("| Notes | Dated Sun, Dec 20 |");
   (descendants(screen).find((e) => name(e) === "Action")!.props.onAction as () => void)();
   expect(onIntent).toHaveBeenCalledWith({ type: "copy", text: value });
+});
+
+it("formats composed forecast fields on screen and tile while keeping the copy and stored spec raw", async () => {
+  const day = forecast.output.rows[0];
+  const tool = forecast.provider + forecast.endpoint;
+  const source = `root = Detail(q.date + " · " + q.place, summary, [], [Copy(summary)], tile)
+summary = "Sunrise " + q.sunrise + ", sunset " + q.sunset
+q = Query("${tool}", {})
+tile = Tile("List",[Entry(q.date + " · " + q.place, summary, "run-2026-12-20-abc")])`;
+  const program = await evaluate(source, {
+    ...options,
+    tools: [tool],
+    queryRunner: async () => ({ data: day, fetchedAt: 1, fromCache: false }),
+  });
+  const onIntent = vi.fn();
+  const screen = OpenUIScreen({ program, onIntent });
+  const title = "Sun, Dec 20 · New York, United States";
+  const body = "Sunrise Dec 20, 7:15 AM, sunset Dec 20, 4:31 PM";
+  expect(screen.props.navigationTitle).toBe(title);
+  expect(screen.props.markdown).toBe(body);
+  const spec = toWidgetSpec(program);
+  const entry = descendants(OpenUITile({ spec })).find((e) => name(e) === "Entry")!;
+  expect(entry.props.title).toBe(title);
+  expect(entry.props.subtitle).toBe(body);
+  expect(entry.props.id).toBe("run-2026-12-20-abc");
+  const raw = "Sunrise 2026-12-20T07:15, sunset 2026-12-20T16:31";
+  expect(spec.items[0].value).toBe(raw);
+  (descendants(screen).find((e) => name(e) === "Action")!.props.onAction as () => void)();
+  expect(onIntent).toHaveBeenCalledWith({ type: "copy", text: raw });
 });
