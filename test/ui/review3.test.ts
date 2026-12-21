@@ -5,7 +5,7 @@ import type { AgentEvent } from "../../src/agent/types";
 import type { ToolDescriptor } from "../../src/core/contracts";
 import type { WidgetSpec } from "../../src/render/spec";
 import { InboxPendingError } from "../../src/core/monid/agentmail";
-import { howToPin, plainTextBlock } from "../../src/ui/ask";
+import { howToPin } from "../../src/ui/ask";
 import { confirmMarkdown } from "../../src/ui/ConfirmView";
 import { inboxPendingCopy, inboxPlan, inboxSetupTitle, isInboxPending } from "../../src/ui/email";
 import { dailyLimitCopy, errorAction, errorMessage, errorTitle, overDailyLimit } from "../../src/ui/errors";
@@ -150,13 +150,6 @@ describe("review 3", () => {
   it("13. does not keep the raw program draft", () => {
     const state = run({ type: "program_delta", text: "root = Stack([])" } as unknown as AgentEvent);
     expect(state).not.toHaveProperty("draft");
-  });
-
-  it("14. shows the full selection as plain text, even with backticks", () => {
-    const block = plainTextBlock("a ``` b\n# not a heading");
-    expect(block.startsWith("````text\n")).toBe(true);
-    expect(block).toContain("a ``` b\n# not a heading");
-    expect(block.endsWith("\n````")).toBe(true);
   });
 
   it("says 1 email, never 1 results", () => {

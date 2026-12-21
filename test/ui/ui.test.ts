@@ -5,16 +5,7 @@ import type { AgentEvent } from "../../src/agent/types";
 import type { ActionIntent, Query, QueryResult, Receipt, ToolDescriptor } from "../../src/core/contracts";
 import { MemoryKV } from "../../src/core/storage";
 import { answerMarkdown, followUpHistory, routeIntent, type IntentHandlers } from "../../src/ui/answer";
-import {
-  addRecent,
-  buildRequest,
-  examples,
-  loadRecents,
-  rememberRequest,
-  selectionDomain,
-  selectionLabel,
-  selectionSuggestion,
-} from "../../src/ui/ask";
+import { addRecent, buildRequest, examples, loadRecents, rememberRequest, shownRecents } from "../../src/ui/ask";
 import { ConfirmController } from "../../src/ui/confirm";
 import { pinMath, pinPrice, refreshesPerDay } from "../../src/ui/pinPlan";
 import { planRun } from "../../src/ui/plan";
@@ -352,14 +343,6 @@ describe("ask", () => {
     for (const example of examples) expect(example.icon && example.tint).toBeTruthy();
   });
 
-  it("suggests a company dossier when the selection is a domain or URL", () => {
-    expect(selectionSuggestion("vercel.com")).toBe("Company dossier for vercel.com");
-    expect(selectionSuggestion("  https://www.Vercel.com/about?x=1 ")).toBe("Company dossier for vercel.com");
-    expect(selectionDomain("http://linear.app")).toBe("linear.app");
-    for (const text of [undefined, "", "hello world", "vercel", "Visit vercel.com today", "a@b.co", "1.2"])
-      expect(selectionSuggestion(text)).toBeUndefined();
-  });
-
   it("keeps five recent requests, newest first, without duplicates", async () => {
     const kv = new MemoryKV();
     for (const text of ["a", "b", "c", "d", "e", "f", "B"]) await rememberRequest(kv, text);
@@ -367,12 +350,25 @@ describe("ask", () => {
     expect(addRecent(["x"], "  ")).toEqual(["x"]);
   });
 
-  it("uses the selection only when the toggle is on", () => {
-    expect(buildRequest("Summarize", "Some text", true)).toEqual({ request: "Summarize", selection: "Some text" });
-    expect(buildRequest("Summarize", "Some text", false)).toEqual({ request: "Summarize", selection: undefined });
-    expect(buildRequest("", "Some text", true)?.selection).toBe("Some text");
-    expect(buildRequest("", undefined, true)).toBeNull();
-    expect(selectionLabel("x".repeat(100))).toHaveLength("Use selection: ".length + 80);
+  it("sends only the typed request", () => {
+    expect(buildRequest("  Summarize this  ")).toEqual({ request: "Summarize this" });
+    expect(buildRequest("   ")).toBeNull();
+  });
+
+  it("shows the starters first, then at most three recent requests, then pinned answers", () => {
+    const source = readFileSync(new URL("../../src/do-anything.tsx", import.meta.url), "utf8");
+    const at = (text: string) => source.indexOf(text);
+    expect(at('title="Try"')).toBeGreaterThan(0);
+    expect(at('title="Try"')).toBeLessThan(at('title="Recent"'));
+    expect(at('title="Recent"')).toBeLessThan(at('title="Pinned Answers"'));
+    expect(shownRecents).toBe(3);
+    expect(source).toContain(".slice(0, shownRecents)");
+  });
+
+  it("has no selected-text feature left", () => {
+    const manifest = readFileSync(new URL("../../package.json", import.meta.url), "utf8");
+    const ask = readFileSync(new URL("../../src/do-anything.tsx", import.meta.url), "utf8");
+    for (const text of [manifest, ask]) expect(text).not.toMatch(/selection|selected text/i);
   });
 });
 

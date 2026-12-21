@@ -1,9 +1,7 @@
 import {
   Action,
   ActionPanel,
-  Clipboard,
   Color,
-  Detail,
   Icon,
   Keyboard,
   LaunchType,
@@ -18,45 +16,25 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import type { PinRecord, PinSlot } from "./pins/store";
 import { AnswerView } from "./ui/AnswerView";
-import {
-  buildRequest,
-  cleanSelection,
-  examples,
-  howToPin,
-  launchSelection,
-  loadRecents,
-  matchesSearch,
-  plainTextBlock,
-  rememberRequest,
-  selectionLabel,
-  selectionSuggestion,
-  type SelectionContext,
-} from "./ui/ask";
+import { buildRequest, examples, howToPin, loadRecents, matchesSearch, rememberRequest, shownRecents } from "./ui/ask";
 import { OwnerEmailSetupView } from "./ui/OwnerEmailSetupView";
 import { OwnerSetupView } from "./ui/OwnerSetupView";
 import { currentSetup, services as makeServices, type Services } from "./ui/services";
 import { SessionView } from "./ui/SessionView";
 import { SetupView } from "./ui/SetupView";
 
-type Launch = LaunchProps<{ launchContext?: { pinId?: string } & SelectionContext }>;
+type Launch = LaunchProps<{ launchContext?: { pinId?: string } }>;
 
-/**
- * Opening this view never reads the selection: in an open view, getSelectedText() can copy through the
- * front app and hide the Raycast window. "Ask About Selection" reads it first and passes it in launchContext.
- */
 export default function Command(props: Launch) {
   const setup = useMemo(currentSetup, []);
-  const launched = useMemo(() => launchSelection(props.launchContext), [props.launchContext]);
   if (setup.kind !== "ready") return <SetupView state={setup} />;
-  return <Ask pinId={props.launchContext?.pinId} launched={launched} />;
+  return <Ask pinId={props.launchContext?.pinId} />;
 }
 
-function Ask({ pinId, launched }: { pinId?: string; launched: ReturnType<typeof launchSelection> }) {
+function Ask({ pinId }: { pinId?: string }) {
   const services = useMemo(makeServices, []);
   const { push } = useNavigation();
   const [search, setSearch] = useState("");
-  const [selection, setSelection] = useState<string | undefined>(launched.selection);
-  const [useSelection, setUseSelection] = useState(true);
   const [recents, setRecents] = useState<string[]>([]);
   const [pins, setPins] = useState<{ slot: PinSlot; record?: PinRecord }[]>([]);
   const [openPin, setOpenPin] = useState<PinRecord>();
@@ -85,23 +63,11 @@ function Ask({ pinId, launched }: { pinId?: string; launched: ReturnType<typeof 
     };
   }, [services, pinId]);
 
-  useEffect(() => {
-    if (launched.noSelection) void showToast({ style: Toast.Style.Failure, title: "No text selected" });
-  }, [launched]);
-
-  // The clipboard can be read without moving focus, so this is safe inside the open view.
-  const useClipboard = async () => {
-    const text = cleanSelection(await Clipboard.readText().catch(() => undefined));
-    if (!text) return void showToast({ style: Toast.Style.Failure, title: "Clipboard has no text" });
-    setSelection(text);
-    setUseSelection(true);
-  };
-
   // A widget opened this command for one pin: show that answer directly.
   if (openPin) return <PinnedAnswerView services={services} pin={openPin} />;
 
-  const run = (text: string, withSelection = useSelection) => {
-    const request = buildRequest(text, selection, withSelection);
+  const run = (text: string) => {
+    const request = buildRequest(text);
     if (!request) return;
     if (text.trim()) {
       setRecents((list) =>
@@ -113,19 +79,9 @@ function Ask({ pinId, launched }: { pinId?: string; launched: ReturnType<typeof 
   };
 
   const more = <MoreActions services={services} />;
-  const toggle = selection ? (
-    <Action
-      title={useSelection ? "Stop Using Selection" : "Use Selection"}
-      icon={useSelection ? Icon.Circle : Icon.CheckCircle}
-      shortcut={{ modifiers: ["cmd"], key: "t" }}
-      onAction={() => setUseSelection((value) => !value)}
-    />
-  ) : null;
   const typed = search.trim();
-  const shownRecents = recents.filter((item) => matchesSearch(item, search) && item !== typed);
-  const filled = pins.filter((pin) => pin.record);
-  const firstRun = !loading && !recents.length && !filled.length && !typed;
-  const suggestion = typed ? undefined : selectionSuggestion(selection);
+  // Starters first, so a first open shows them without scrolling. Then a few recent requests, then pins.
+  const recent = recents.filter((item) => matchesSearch(item, search) && item !== typed).slice(0, shownRecents);
 
   return (
     <List
@@ -136,68 +92,20 @@ function Ask({ pinId, launched }: { pinId?: string; launched: ReturnType<typeof 
       searchBarPlaceholder="What would you like to do?"
       navigationTitle="Do Anything"
     >
-      <List.Section>
-        {suggestion ? (
-          <List.Item
-            icon={{ source: Icon.Building, tintColor: Color.Purple }}
-            title={suggestion}
-            accessories={[{ text: "Funding · Profile · News" }]}
-            actions={
-              <ActionPanel>
-                <Action title="Run Request" icon={Icon.ArrowRight} onAction={() => run(suggestion, false)} />
-                <Action title="Edit Request" icon={Icon.Pencil} onAction={() => setSearch(suggestion)} />
-                {more}
-              </ActionPanel>
-            }
-          />
-        ) : null}
-        {typed ? (
+      {typed ? (
+        <List.Section>
           <List.Item
             icon={{ source: Icon.Stars, tintColor: Color.Blue }}
             title={typed}
-            subtitle={selection && useSelection ? "With selected text" : undefined}
             actions={
               <ActionPanel>
                 <Action title="Run Request" icon={Icon.ArrowRight} onAction={() => run(typed)} />
-                {toggle}
                 {more}
               </ActionPanel>
             }
           />
-        ) : null}
-        {selection ? (
-          <List.Item
-            icon={useSelection ? { source: Icon.CheckCircle, tintColor: Color.Green } : Icon.Circle}
-            title={selectionLabel(selection)}
-            subtitle={useSelection ? undefined : "Off"}
-            actions={
-              <ActionPanel>
-                {typed ? (
-                  <Action title="Run Request" icon={Icon.ArrowRight} onAction={() => run(typed)} />
-                ) : (
-                  <Action title="Ask About Selection" icon={Icon.ArrowRight} onAction={() => run("", true)} />
-                )}
-                {toggle}
-                <Action.Push title="Show Selection" icon={Icon.Eye} target={<SelectionView text={selection} />} />
-                {more}
-              </ActionPanel>
-            }
-          />
-        ) : typed ? null : (
-          <List.Item
-            icon={Icon.Text}
-            title="Ask About Selected Text"
-            subtitle="Select text in any app, then run Ask About Selection"
-            actions={
-              <ActionPanel>
-                <Action title="Use Clipboard Text" icon={Icon.Clipboard} onAction={useClipboard} />
-                {more}
-              </ActionPanel>
-            }
-          />
-        )}
-      </List.Section>
-      {firstRun ? (
+        </List.Section>
+      ) : (
         <List.Section title="Try">
           {examples.map((example) => (
             <List.Item
@@ -207,7 +115,7 @@ function Ask({ pinId, launched }: { pinId?: string; launched: ReturnType<typeof 
               accessories={[{ text: example.tool }]}
               actions={
                 <ActionPanel>
-                  <Action title="Run Example" icon={Icon.ArrowRight} onAction={() => run(example.title, false)} />
+                  <Action title="Run Example" icon={Icon.ArrowRight} onAction={() => run(example.title)} />
                   <Action title="Edit Example" icon={Icon.Pencil} onAction={() => setSearch(example.title)} />
                   {more}
                 </ActionPanel>
@@ -215,17 +123,17 @@ function Ask({ pinId, launched }: { pinId?: string; launched: ReturnType<typeof 
             />
           ))}
         </List.Section>
-      ) : null}
-      {shownRecents.length ? (
+      )}
+      {recent.length ? (
         <List.Section title="Recent">
-          {shownRecents.map((text) => (
+          {recent.map((text) => (
             <List.Item
               key={text}
               icon={Icon.Clock}
               title={text}
               actions={
                 <ActionPanel>
-                  <Action title="Run Again" icon={Icon.ArrowRight} onAction={() => run(text, false)} />
+                  <Action title="Run Again" icon={Icon.ArrowRight} onAction={() => run(text)} />
                   <Action
                     title="Edit Request"
                     icon={Icon.Pencil}
@@ -287,21 +195,6 @@ function PinnedAnswerView({ services, pin }: { services: Services; pin: PinRecor
       tools={pin.tools}
       snapshot={pin.last}
       receipts={pin.last?.receipts}
-    />
-  );
-}
-
-/** The full selected text, shown as plain text in a code block so nothing in it renders as Markdown. */
-function SelectionView({ text }: { text: string }) {
-  return (
-    <Detail
-      navigationTitle="Selected Text"
-      markdown={plainTextBlock(text)}
-      actions={
-        <ActionPanel>
-          <Action.CopyToClipboard title="Copy Selection" content={text} />
-        </ActionPanel>
-      }
     />
   );
 }

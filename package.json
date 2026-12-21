@@ -33,17 +33,9 @@
     {
       "name": "do-anything",
       "title": "Do Anything",
-      "description": "Ask a question or use selected text with Monid tools",
+      "description": "Ask a question and get a live answer from Monid tools",
       "icon": "icon.png",
       "mode": "view"
-    },
-    {
-      "name": "ask-about-selection",
-      "title": "Ask About Selection",
-      "subtitle": "Do Anything",
-      "description": "Use the selected text as context for a request",
-      "icon": "icon.png",
-      "mode": "no-view"
     },
     {
       "name": "receipts",
