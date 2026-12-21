@@ -125,7 +125,9 @@ export function ConfirmView(props: ConfirmProps) {
             title={recipient ? `To ${recipient} (you)` : "To You"}
             subtitle={preview}
             accessories={
-              messageRows(input).length ? [{ text: "⌘I", tooltip: "Inspect Details shows the full message" }] : []
+              messageRows(input).length
+                ? [{ text: "Full Message ⌘I", tooltip: "Inspect Details shows the full message" }]
+                : []
             }
             actions={actions}
           />

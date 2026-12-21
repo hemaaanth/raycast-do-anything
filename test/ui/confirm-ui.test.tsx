@@ -177,6 +177,9 @@ describe("Confirm screen", () => {
     expect(items).toHaveLength(2);
     expect(items[1].title).toBe("To owner@example.com (you)");
     expect(items[1].subtitle).toBe("Weekly");
+    expect(items[1].accessories).toEqual([
+      { text: "Full Message ⌘I", tooltip: "Inspect Details shows the full message" },
+    ]);
     expect(items[0].icon).toEqual({ source: "Envelope", tintColor: "blue" });
     expect(props(named(tree, "Section")[0]).title).toBe("Send an Email");
     // Inspect Details renders confirmMarkdown: the whole message with its line breaks, and the estimate warning.
@@ -323,7 +326,7 @@ describe("double confirm runs once", () => {
 
   it("SessionView guards ↵ per confirm id before it shows the toast", () => {
     const source = read("src/ui/SessionView.tsx");
-    expect(source).toContain("if (run.current?.id === event.id) return;");
+    expect(source).toContain("if (run.current?.tracker.runId === event.id) return;");
     expect(source).not.toContain("running={");
   });
 });

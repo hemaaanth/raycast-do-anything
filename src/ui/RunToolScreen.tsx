@@ -1,17 +1,17 @@
-import { Action, ActionPanel, Color, Icon, List, Toast, showToast, useNavigation } from "@raycast/api";
+import { Action, ActionPanel, Color, Detail, Icon, List, Toast, showToast, useNavigation } from "@raycast/api";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Receipt, ToolInput } from "../core/contracts";
-import { chargeToast } from "./wording";
 import { ConfirmController, type ConfirmOutcome } from "./confirm";
-import { ConfirmView } from "./ConfirmView";
+import { ConfirmView, confirmMarkdown } from "./ConfirmView";
 import { DailyLimitView } from "./DailyLimitView";
 import { overDailyLimit, runFailure } from "./errors";
 import { planRun, type RunPlan } from "./plan";
 import { ReceiptView } from "./ReceiptView";
 import type { Services } from "./services";
 import { WalletEmptyView } from "./SetupView";
-import { WorkingList } from "./SessionView";
-import { receiptFailed, runRow, runningTitle, toolName } from "./tools";
+import { receiptToast } from "./pump";
+import { WorkingActions, WorkingList, settleToast } from "./SessionView";
+import { runRow, runningTitle, toastPrice, toolName } from "./tools";
 import { useBudget } from "./useBudget";
 
 interface Props {
@@ -114,21 +114,21 @@ export function RunToolScreen({ services, provider, endpoint, input }: Props) {
     const toast = showToast({
       style: Toast.Style.Animated,
       title: runningTitle(ready.tool, ready.isSend),
-      message: ready.price.short,
+      message: toastPrice(ready.price),
     });
     void Promise.all([outcome, toast]).then(([result, t]) => finish(result, t));
   }
 
   // The same toast ends the run: the charge from the receipt, or why it failed. The screen updates only while it is open.
+  // "Show Receipt" on the toast opens the Receipts command once this screen is gone; while open, the screen shows it.
   function finish(outcome: ConfirmOutcome, toast: Toast) {
     if (outcome.status === "busy") return;
     const open = mounted.current;
     if (open) setRunning(false);
+    const shown = () => mounted.current;
     if (outcome.status === "ran") {
       const r = outcome.result.receipt;
-      toast.style = r && receiptFailed(r) ? Toast.Style.Failure : Toast.Style.Success;
-      toast.title = r ? chargeToast(r) : "Done";
-      toast.message = undefined;
+      settleToast(toast, r ? receiptToast(r) : { style: "success", title: "Done" }, shown);
       if (!open) return;
       if (r) setReceipt(r);
       else pop();
@@ -145,7 +145,7 @@ export function RunToolScreen({ services, provider, endpoint, input }: Props) {
       toast.title = "Wallet empty";
       if (open) setNoFunds(true);
     } else if (failure.kind === "receipt") {
-      toast.title = failure.message;
+      settleToast(toast, { style: "failure", title: failure.message, receipt: failure.receipt }, shown);
       if (open) setReceipt(failure.receipt);
     } else {
       toast.title = failure.title;
@@ -160,7 +160,13 @@ export function RunToolScreen({ services, provider, endpoint, input }: Props) {
         request={toolName(plan.tool)}
         rows={[runRow({ id: "run", tool: plan.tool, input: plan.input, isSend: plan.isSend }, "active")]}
         approvedPaid={plan.price.maxCostMicros > 0}
-        onCancel={pop}
+        actions={
+          <WorkingActions
+            approved
+            inspect={<Detail navigationTitle="Approved Run" markdown={confirmMarkdown(plan)} />}
+            onClose={pop}
+          />
+        }
       />
     );
 

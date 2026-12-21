@@ -439,7 +439,7 @@ describe("pending runs", () => {
     expect(receiptCost(pending)).toBe("Pending");
     expect(chargeToast(pending)).not.toMatch(/\$/);
     expect(chargeToast(receipt())).toBe("Charged $0.00095");
-    expect(chargeToast(receipt({ reportedCostMicros: null }))).toBe("Done. Monid did not report a charge");
+    expect(chargeToast(receipt({ reportedCostMicros: null }))).toBe("Done · Monid did not report a charge");
   });
 
   it("counts pending runs apart from charges", () => {

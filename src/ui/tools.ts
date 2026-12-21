@@ -98,6 +98,11 @@ export function priceTag(price: RunnablePrice): string {
   return `Est. · ${formatMicros(price.maxCostMicros)}`;
 }
 
+/** The running toast's message: "$0.00095", or "Est. $0.005 for 5 results" so an estimate never reads as a charge. */
+export function toastPrice(price: RunnablePrice): string {
+  return price.kind === "estimate" ? `Est. ${price.short}` : price.short;
+}
+
 /** What a send does, by channel. */
 export function sendVerb(tool: ToolLike): string {
   const categories = tool.categories ?? [];

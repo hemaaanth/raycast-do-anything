@@ -2,19 +2,23 @@ import {
   Action,
   ActionPanel,
   Color,
+  Detail,
   Form,
   Icon,
+  LaunchType,
   List,
   Toast,
+  launchCommand,
   openExtensionPreferences,
   showToast,
   useNavigation,
 } from "@raycast/api";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import type { AgentRequest } from "../agent/types";
+import type { Receipt } from "../core/contracts";
 import { formatMicros } from "../core/ledger";
 import { AnswerView } from "./AnswerView";
-import { ConfirmView } from "./ConfirmView";
+import { ConfirmView, confirmMarkdown } from "./ConfirmView";
 import { OwnerSetupView } from "./OwnerSetupView";
 import { DailyLimitView } from "./DailyLimitView";
 import { errorAction, errorMessage, errorTitle, overDailyLimit } from "./errors";
@@ -25,9 +29,10 @@ import type { Services } from "./services";
 import { askFields, sessionView, type AskEvent, type ConfirmEvent, type StepEvent } from "./session";
 import { WalletEmptyView } from "./SetupView";
 import { useAgentSession } from "./useAgentSession";
-import { receiptFailed, runningTitle, workingRows, type WorkRow } from "./tools";
+import { RunToast, type ToastUpdate } from "./pump";
+import { runningTitle, toastPrice, workingRows, type WorkRow } from "./tools";
 import { useBudget } from "./useBudget";
-import { chargeToast, isEmailSend, priceBlock, resultNoun, truncate } from "./wording";
+import { isEmailSend, priceBlock, resultNoun, truncate } from "./wording";
 
 interface Props {
   services: Services;
@@ -37,51 +42,41 @@ interface Props {
 /** One agent turn: steps while it works, then Confirm, Ask, Answer or Receipt. */
 export function SessionView({ services, request }: Props) {
   const { pop, push } = useNavigation();
-  const { state, decide, answer, cancel } = useAgentSession(services, request);
+  // One toast per approved run. It starts the moment ↵ is pressed and ends on the run's receipt, error or end.
+  // It follows the agent's events, not this screen, so it still ends on the charge after the screen closed.
+  const run = useRef<{ tracker: RunToast; toast: Promise<Toast> }>(undefined);
+  const mounted = useRef(true);
+  const { state, decide, answer, cancel, runInFlight } = useAgentSession(services, request, (event) => {
+    const current = run.current;
+    const update = current?.tracker.next(event);
+    if (current && update)
+      void current.toast.then((toast) =>
+        settleToast(toast, update, (receipt) => {
+          if (!mounted.current) return false;
+          push(<ReceiptView receipt={receipt} />);
+          return true;
+        }),
+      );
+  });
   const view = sessionView(state);
-  // One toast per approved run. It starts the moment ↵ is pressed and ends on the receipt, an error or the end.
-  const run = useRef<{ id: string; toast: Promise<Toast>; settled: boolean }>(undefined);
 
-  const approve = (event: ConfirmEvent, priceShort: string) => {
-    if (run.current?.id === event.id) return;
+  const approve = (event: ConfirmEvent, message: string) => {
+    if (run.current?.tracker.runId === event.id) return;
+    // A run still spinning from an earlier Confirm ended without news. Never leave it over this one.
+    if (run.current && !run.current.tracker.done) void run.current.toast.then((toast) => toast.hide());
     decide(event.id, true);
     run.current = {
-      id: event.id,
-      settled: false,
-      toast: showToast({
-        style: Toast.Style.Animated,
-        title: runningTitle(event.tool, event.isSend),
-        message: priceShort,
-      }),
+      tracker: new RunToast(event.id),
+      toast: showToast({ style: Toast.Style.Animated, title: runningTitle(event.tool, event.isSend), message }),
     };
   };
 
-  const confirmReceipt = state.confirm && state.receipts.find((r) => r.at > state.confirm!.at);
-  useEffect(() => {
-    const current = run.current;
-    if (!current || current.settled) return;
-    const receipt = state.confirm?.id === current.id ? confirmReceipt : undefined;
-    const error = state.error;
-    if (!receipt && !error && !state.done && !state.cancelled) return;
-    current.settled = true;
-    void current.toast.then((t) => {
-      if (receipt) {
-        // The charge text comes only from the receipt.
-        t.style = receiptFailed(receipt) ? Toast.Style.Failure : Toast.Style.Success;
-        t.title = chargeToast(receipt);
-        t.message = undefined;
-        t.primaryAction = { title: "Show Receipt", onAction: () => push(<ReceiptView receipt={receipt} />) };
-      } else if (error) {
-        t.style = Toast.Style.Failure;
-        t.title = errorTitle(error.code);
-        t.message = undefined;
-      } else void t.hide();
-    });
-  }, [confirmReceipt, state.error, state.done, state.cancelled]);
-  // Never leave a spinning toast behind when the screen closes.
   useEffect(
     () => () => {
-      if (run.current && !run.current.settled) void run.current.toast.then((t) => t.hide());
+      mounted.current = false;
+      // An approved run in flight keeps its toast: it ends on the charge. Anything else must not keep spinning.
+      const current = run.current;
+      if (current && !current.tracker.done && !runInFlight()) void current.toast.then((toast) => toast.hide());
     },
     [],
   );
@@ -92,7 +87,7 @@ export function SessionView({ services, request }: Props) {
         <AgentConfirm
           services={services}
           event={view.event}
-          onConfirm={(priceShort) => approve(view.event, priceShort)}
+          onConfirm={(message) => approve(view.event, message)}
           onCancel={() => {
             decide(view.event.id, false);
             pop();
@@ -154,20 +149,50 @@ export function SessionView({ services, request }: Props) {
       );
   }
 
+  const approved = state.confirm?.decision === "approved" ? state.confirm : undefined;
+  const approvedReceipt = approved && state.receipts.find((receipt) => receipt.at > approved.at);
   return (
     <WorkingList
       request={request.request}
       rows={workingRows(state)}
-      // Once a paid run is approved it is at Monid. Closing stops the agent, not the charge.
-      approvedPaid={
-        !!state.confirm && state.confirm.decision === "approved" && state.confirm.maxCostMicros > 0 && !confirmReceipt
+      // Once a paid run is approved it is at Monid. Closing ends the agent after the run, never the run.
+      approvedPaid={!!approved && approved.maxCostMicros > 0 && !approvedReceipt}
+      actions={
+        approved ? (
+          <WorkingActions approved inspect={<RunDetails services={services} event={approved} />} onClose={pop} />
+        ) : (
+          <WorkingActions
+            onCancel={() => {
+              cancel();
+              pop();
+            }}
+          />
+        )
       }
-      onCancel={() => {
-        cancel();
-        pop();
-      }}
     />
   );
+}
+
+/**
+ * Ends an approved run's toast in place. "Show Receipt" opens the receipt here while the screen is open,
+ * else the Receipts command, where the run's receipt is recorded.
+ */
+export function settleToast(toast: Toast, update: ToastUpdate, openReceipt?: (receipt: Receipt) => boolean) {
+  if (update === "hide") {
+    void toast.hide();
+    return;
+  }
+  toast.style = update.style === "failure" ? Toast.Style.Failure : Toast.Style.Success;
+  toast.title = update.title;
+  toast.message = undefined;
+  const receipt = update.receipt;
+  if (receipt)
+    toast.primaryAction = {
+      title: "Show Receipt",
+      onAction: () => {
+        if (!openReceipt?.(receipt)) void launchCommand({ name: "receipts", type: LaunchType.UserInitiated });
+      },
+    };
 }
 
 export function stepIcon(status: StepEvent["status"]) {
@@ -194,14 +219,32 @@ function useSpinner(active: boolean) {
   return spinner[frame];
 }
 
-/** Steps while the agent works. After an approved paid run, "Cancel" becomes "Close": the charge is already at Monid. */
-export function WorkingList(props: { request: string; rows: WorkRow[]; approvedPaid: boolean; onCancel: () => void }) {
-  const spin = useSpinner(props.rows.some((row) => row.active));
-  const actions = (
+/**
+ * The Working list's actions. Before approval ↵ is Cancel.
+ * After approval ↵ only inspects the run: a second or held ↵ can never stop, close or cancel anything.
+ * Close (⌘↵ or Esc) leaves the screen; the approved run still finishes and records its receipt.
+ */
+export function WorkingActions(
+  props: { approved: true; inspect: ReactElement; onClose: () => void } | { approved?: false; onCancel: () => void },
+) {
+  if (!props.approved)
+    return (
+      <ActionPanel>
+        <Action title="Cancel" icon={Icon.XMarkCircle} onAction={props.onCancel} />
+      </ActionPanel>
+    );
+  return (
     <ActionPanel>
-      <Action title={props.approvedPaid ? "Close" : "Cancel"} icon={Icon.XMarkCircle} onAction={props.onCancel} />
+      <Action.Push title="Inspect Run" icon={Icon.Eye} target={props.inspect} />
+      <Action title="Close" icon={Icon.XMarkCircle} onAction={props.onClose} />
     </ActionPanel>
   );
+}
+
+/** Steps while the agent works. After an approved paid run the subtitle says closing does not stop the charge. */
+export function WorkingList(props: { request: string; rows: WorkRow[]; approvedPaid: boolean; actions: ReactElement }) {
+  const spin = useSpinner(props.rows.some((row) => row.active));
+  const actions = props.actions;
   return (
     <List
       isLoading
@@ -210,10 +253,7 @@ export function WorkingList(props: { request: string; rows: WorkRow[]; approvedP
       filtering={false}
       actions={actions}
     >
-      <List.Section
-        title={truncate(props.request, 80)}
-        subtitle={props.approvedPaid ? "Approved · closing does not stop the charge" : undefined}
-      >
+      <List.Section title={truncate(props.request, 80)} subtitle={props.approvedPaid ? approvedSubtitle : undefined}>
         {props.rows.map((row) => (
           <List.Item
             key={row.id}
@@ -229,6 +269,43 @@ export function WorkingList(props: { request: string; rows: WorkRow[]; approvedP
   );
 }
 
+/** Closing never stops an approved run or loses its receipt, so this line is the whole truth. */
+export const approvedSubtitle = "Approved · closing does not stop the charge";
+
+/** The run the user approved, read-only. It has no actions, so ↵ here does nothing. */
+export function RunDetails(props: { services: Services; event: ConfirmEvent }) {
+  const { event } = props;
+  const price = eventPrice(event);
+  if (price.kind === "unsupported")
+    return <Detail navigationTitle="Approved Run" markdown="Monid did not report a price." />;
+  return (
+    <Detail
+      navigationTitle="Approved Run"
+      markdown={confirmMarkdown({
+        tool: event.tool,
+        input: event.input,
+        isSend: event.isSend,
+        price,
+        recipient: eventRecipient(props.services, event),
+      })}
+    />
+  );
+}
+
+function eventPrice(event: ConfirmEvent) {
+  return priceBlock(
+    event.classification,
+    event.maxResults ?? 1,
+    event.tool.price?.type,
+    resultNoun(event.tool),
+    isEmailSend(event.tool),
+  );
+}
+
+function eventRecipient(services: Services, event: ConfirmEvent) {
+  return event.recipient ?? (isAgentMailSend(event.tool) ? services.owner.ownerEmail : undefined);
+}
+
 export function capCopy(priceMicros: number, capMicros: number) {
   return capMicros > 0
     ? `This run can cost up to ${formatMicros(priceMicros)}. Your daily limit is ${formatMicros(capMicros)}. Nothing was run.`
@@ -239,18 +316,13 @@ export function capCopy(priceMicros: number, capMicros: number) {
 function AgentConfirm(props: {
   services: Services;
   event: ConfirmEvent;
-  onConfirm: (priceShort: string) => void;
+  /** Receives the running toast's message: the price, marked "Est." when it is an estimate. */
+  onConfirm: (message: string) => void;
   onCancel: () => void;
 }) {
   const { event } = props;
   const budget = useBudget(props.services);
-  const price = priceBlock(
-    event.classification,
-    event.maxResults ?? 1,
-    event.tool.price?.type,
-    resultNoun(event.tool),
-    isEmailSend(event.tool),
-  );
+  const price = eventPrice(event);
   // Never show a price that differs from the cap the agent will send.
   if (price.kind === "unsupported" || price.maxCostMicros !== event.maxCostMicros)
     return (
@@ -298,9 +370,9 @@ function AgentConfirm(props: {
       input={event.input}
       price={price}
       isSend={event.isSend}
-      recipient={event.recipient ?? (isAgentMailSend(event.tool) ? props.services.owner.ownerEmail : undefined)}
+      recipient={eventRecipient(props.services, event)}
       budget={budget}
-      onConfirm={() => props.onConfirm(price.short)}
+      onConfirm={() => props.onConfirm(toastPrice(price))}
       onCancel={props.onCancel}
     />
   );
