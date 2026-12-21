@@ -63,7 +63,21 @@ export function scalar(value: unknown) {
   return /^(?:undefined|null|—)$/i.test(raw) ? "" : raw;
 }
 
+function wallTime(value: unknown) {
+  const raw = scalar(value);
+  const match = /^(?:\d{4}-\d{2}-\d{2}T)?([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/.exec(
+    raw,
+  );
+  if (!match) return raw;
+  const hour = Number(match[1]);
+  const zone = match[3];
+  return (
+    (hour % 12 || 12) + ":" + match[2] + (hour < 12 ? " AM" : " PM") + (zone === "Z" ? " UTC" : zone ? " " + zone : "")
+  );
+}
+
 export function formatValue(value: unknown, kind: unknown, currency?: unknown) {
+  if (kind === "time") return Array.isArray(value) ? value.map(wallTime).filter(Boolean).join(" → ") : wallTime(value);
   if (kind === "minimum") return numberText(minimum(value)?.raw ?? "", true, scalar(currency));
   const raw = scalar(value);
   if (!raw) return "";

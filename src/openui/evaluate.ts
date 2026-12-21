@@ -1,6 +1,7 @@
 import { isAction, assertSendPolicy } from "../core/ledger/policy";
 import { evaluate as expression, evaluateRoot, isElementNode } from "@openuidev/lang-core";
 import type { Query, QueryResult, ToolDescriptor } from "../core/contracts";
+import { checkCollections, checkRows } from "./bindings";
 import { library } from "./library";
 import { bounded, parseProgram } from "./parse";
 import { OpenUIError, type ParsedProgram, type EvaluateOptions, type EvaluatedProgram } from "./types";
@@ -85,7 +86,13 @@ export async function evaluate(program: string | ParsedProgram, options: Evaluat
     }
   }
   signal?.throwIfAborted();
-  const root = bounded(() => evaluateRoot(parsed, { ctx, library, store: null }));
+  const root = bounded(() => {
+    const validate = !streaming && mode !== "widget-refresh" && values.size > 0;
+    if (validate) checkCollections(parsed.root, values);
+    const screen = evaluateRoot(parsed, { ctx, library, store: null });
+    if (validate) checkRows(screen, values);
+    return screen;
+  });
   // The parser already omits null display nodes. Do not turn those omissions into error rows.
   const optionalDisplay = new Set([
     "Item",
