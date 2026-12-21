@@ -46,6 +46,7 @@ const inspect = { action: "inspect", tools: [list, lookup] };
 type Options = {
   cap?: number;
   decline?: boolean;
+  cancelAfterReceipt?: boolean;
   omitRead?: string;
   priceType?: string;
   change?: "price" | "method" | "action";
@@ -133,6 +134,7 @@ async function scenario(actions: (object | string)[], options: Options = {}) {
   );
   for await (const event of session.events) {
     events.push(event);
+    if (event.type === "receipt" && options.cancelAfterReceipt) session.cancel();
     if (event.type === "confirm_needed") {
       expect(dispatches).toHaveLength(0);
       confirmed = !options.decline;
@@ -350,4 +352,28 @@ it("keeps the script preview inside the observation budget and releases unused h
   expect(last).toContain(lookup);
   expect(program).toBeDefined();
   expect(await ledger.committedToday()).toBe(search.receipt.reportedCostMicros);
+});
+
+it("cancels between calls, retaining one charge and releasing the rest", async () => {
+  const { dispatches, ledger, receipts, errors } = await scenario(
+    [discover, inspect, script(one + again + "return [];", [tools[1]])],
+    { cancelAfterReceipt: true },
+  );
+  expect(dispatches).toHaveLength(1);
+  expect(receipts).toHaveLength(1);
+  expect(errors[0].code).toBe("CANCELLED");
+  await expect.poll(() => ledger.committedToday()).toBe(search.receipt.reportedCostMicros);
+});
+
+it("refuses a duplicate read and never issues a second charge", async () => {
+  const { dispatches, receipts, results, errors } = await scenario([
+    discover,
+    inspect,
+    script(one + one + "return [];", [tools[1]]),
+    paidScreen,
+  ]);
+  expect(errors).toEqual([]);
+  expect(dispatches).toHaveLength(1);
+  expect(receipts).toHaveLength(1);
+  expect(results[0].scriptError).toContain("Duplicate");
 });

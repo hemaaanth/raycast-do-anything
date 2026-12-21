@@ -233,18 +233,20 @@ export function createQueryRunner(options: RunnerOptions): QueryRunner {
         context instanceof BatchContext
           ? await context.reserve({ kv, dailyCapMicros, request, deadline })
           : context instanceof ScriptContext
-            ? await context.reserve(kv, dailyCapMicros, tool, request, deadline)
+            ? await context.reserve(kv, dailyCapMicros, tool, request)
             : await guard.check(request, refresh ? pin?.dailyCapMicros : undefined);
     } catch (error) {
       if (refresh && error instanceof Error) return cached(error);
       throw error;
     }
+    const runOptions = requestOptions();
+    if (context instanceof ScriptContext) context.dispatch(reservation.id);
     const { run, receipt } = await runReserved(
       client,
       guard,
       reservation,
       { provider, endpoint, input, maxCostMicros, idempotencyKey },
-      requestOptions(),
+      runOptions,
     );
     const result = { data: run.output, fetchedAt: receipt.finishedAt, fromCache: false, receipt };
     if (!action) await kv.set(cacheKey, result);

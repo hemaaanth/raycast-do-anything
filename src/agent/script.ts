@@ -39,8 +39,11 @@ export async function prepareScript(
     assertMicros(totalMaxCostMicros);
     searchNames.add(q);
     const suffix = maxCalls === 1 ? "up to 1 call" : "up to " + maxCalls + " calls";
-    const label = purpose.safeParse(tool.title.slice(0, 46 - suffix.length).trim());
-    const title = (label.success && label.data) || action.purpose?.slice(0, 46 - suffix.length) || "Read";
+    const label = purpose.safeParse(tool.title.split(/[,.;]/, 1)[0]);
+    const description = (label.success && label.data) || action.purpose || "Read";
+    const limit = 46 - suffix.length;
+    const title =
+      description.length <= limit ? description : description.slice(0, limit - 1).replace(/\s+\S*$/, "") + "…";
     return {
       tool,
       maxCalls,
@@ -131,7 +134,10 @@ export async function* executeScript(
         : "Script failed.";
     return groupObservation("results", [{ scriptError: reason }, ...successes, ...failures]);
   } finally {
-    await script.return(undefined);
-    await context.release();
+    try {
+      await script.return(undefined);
+    } finally {
+      await context.release();
+    }
   }
 }

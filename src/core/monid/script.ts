@@ -10,7 +10,7 @@ export interface ScriptLimit {
 
 // The agent also verifies membership in Monid's readonly discovery results.
 // Check the inspected method and action names again on the fresh runner inspect.
-export function scriptRead(tool: ToolDescriptor) {
+export function scriptRead(tool: ToolDescriptor): tool is ToolDescriptor & { method: "GET" | "POST" } {
   return (
     (tool.method === "GET" || tool.method === "POST") &&
     !isAction(tool) &&
@@ -43,7 +43,7 @@ export class ScriptContext implements QueryContext {
         if (this.slots.has(id)) throw new Error("Duplicate script approval key.");
         this.slots.set(id, {
           name,
-          method: tool.method!,
+          method: tool.method,
           taken: false,
           request: { mode: this.mode, id, maxCostMicros: price.amountMicros, fingerprint: "script:" + id },
         });
@@ -62,7 +62,7 @@ export class ScriptContext implements QueryContext {
   }
 
   /** Acquire all holds under the batch lock before the first POST. Only inputs are deferred. */
-  async reserve(kv: KV, cap: number, tool: ToolDescriptor, request: Reservation, deadline: number) {
+  async reserve(kv: KV, cap: number, tool: ToolDescriptor, request: Reservation) {
     const slot = this.slots.get(request.id);
     const price = classifyPrice(tool.price);
     if (
@@ -87,10 +87,14 @@ export class ScriptContext implements QueryContext {
       throw new Error("This script call has no matching reservation.");
     const bound = await this.ledger.guard.bindScriptInput(hold, request.fingerprint);
     this.signal.throwIfAborted();
-    if (Date.now() >= deadline) throw new Error("The tool deadline expired.");
-    // From dispatch onward runReserved owns this hold, even on a lost response.
-    this.ledger.unused.delete(request.id);
     return bound;
+  }
+
+  // The runner transfers ownership only after its last deadline check. Once
+  // dispatched, even a lost response may have been billed.
+  dispatch(id: string) {
+    this.signal.throwIfAborted();
+    if (!this.ledger?.unused.delete(id)) throw new Error("This script slot was already used.");
   }
 
   async release() {
