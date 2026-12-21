@@ -2,7 +2,7 @@ import { Action, ActionPanel, Color, Icon, List, Toast, showToast, useNavigation
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Receipt, ToolInput } from "../core/contracts";
 import { chargeToast } from "./wording";
-import { ConfirmController } from "./confirm";
+import { ConfirmController, type ConfirmOutcome } from "./confirm";
 import { ConfirmView } from "./ConfirmView";
 import { DailyLimitView } from "./DailyLimitView";
 import { overDailyLimit, runFailure } from "./errors";
@@ -10,6 +10,8 @@ import { planRun, type RunPlan } from "./plan";
 import { ReceiptView } from "./ReceiptView";
 import type { Services } from "./services";
 import { WalletEmptyView } from "./SetupView";
+import { WorkingList } from "./SessionView";
+import { receiptFailed, runRow, runningTitle, toolName } from "./tools";
 import { useBudget } from "./useBudget";
 
 interface Props {
@@ -94,8 +96,7 @@ export function RunToolScreen({ services, provider, endpoint, input }: Props) {
     );
 
   // Same pre-check as the agent Confirm: the ledger's committed total plus this run's cap.
-  if (!running && budget.committedMicros === undefined)
-    return <List isLoading navigationTitle="Checking Price…" />;
+  if (!running && budget.committedMicros === undefined) return <List isLoading navigationTitle="Checking Price…" />;
   if (
     !running &&
     budget.committedMicros != null &&
@@ -103,39 +104,65 @@ export function RunToolScreen({ services, provider, endpoint, input }: Props) {
   )
     return <DailyLimitView services={services} committedMicros={budget.committedMicros} onCancel={pop} />;
 
-  async function confirm() {
+  const ready = plan;
+  function confirm() {
     const current = controller.current;
     if (!current || current.running) return;
+    // confirm() marks the controller running before its first await, so a second ↵ is "busy" and runs nothing.
+    const outcome = current.confirm();
     setRunning(true);
-    const toast = await showToast({ style: Toast.Style.Animated, title: "Running…" });
-    const outcome = await current.confirm();
-    if (!mounted.current) return;
-    setRunning(false);
+    const toast = showToast({
+      style: Toast.Style.Animated,
+      title: runningTitle(ready.tool, ready.isSend),
+      message: ready.price.short,
+    });
+    void Promise.all([outcome, toast]).then(([result, t]) => finish(result, t));
+  }
+
+  // The same toast ends the run: the charge from the receipt, or why it failed. The screen updates only while it is open.
+  function finish(outcome: ConfirmOutcome, toast: Toast) {
+    if (outcome.status === "busy") return;
+    const open = mounted.current;
+    if (open) setRunning(false);
     if (outcome.status === "ran") {
       const r = outcome.result.receipt;
-      toast.style = Toast.Style.Success;
+      toast.style = r && receiptFailed(r) ? Toast.Style.Failure : Toast.Style.Success;
       toast.title = r ? chargeToast(r) : "Done";
+      toast.message = undefined;
+      if (!open) return;
       if (r) setReceipt(r);
       else pop();
       return;
     }
     if (outcome.status !== "failed") {
-      toast.hide();
+      void toast.hide();
       return;
     }
     const failure = runFailure(outcome.error);
     toast.style = Toast.Style.Failure;
+    toast.message = undefined;
     if (failure.kind === "no-funds") {
       toast.title = "Wallet empty";
-      setNoFunds(true);
+      if (open) setNoFunds(true);
     } else if (failure.kind === "receipt") {
       toast.title = failure.message;
-      setReceipt(failure.receipt);
+      if (open) setReceipt(failure.receipt);
     } else {
       toast.title = failure.title;
       toast.message = failure.message;
     }
   }
+
+  // After ↵ the run is at Monid. Show it in flight, icon first, the same way the agent's Working list does.
+  if (running)
+    return (
+      <WorkingList
+        request={toolName(plan.tool)}
+        rows={[runRow({ id: "run", tool: plan.tool, input: plan.input, isSend: plan.isSend }, "active")]}
+        approvedPaid={plan.price.maxCostMicros > 0}
+        onCancel={pop}
+      />
+    );
 
   return (
     <ConfirmView
@@ -144,7 +171,6 @@ export function RunToolScreen({ services, provider, endpoint, input }: Props) {
       price={plan.price}
       isSend={plan.isSend}
       recipient={plan.recipient}
-      running={running}
       budget={budget}
       onConfirm={confirm}
       onCancel={pop}

@@ -25,6 +25,7 @@ import type { Services } from "./services";
 import { askFields, sessionView, type AskEvent, type ConfirmEvent, type StepEvent } from "./session";
 import { WalletEmptyView } from "./SetupView";
 import { useAgentSession } from "./useAgentSession";
+import { receiptFailed, runningTitle, workingRows, type WorkRow } from "./tools";
 import { useBudget } from "./useBudget";
 import { chargeToast, isEmailSend, priceBlock, resultNoun, truncate } from "./wording";
 
@@ -38,19 +39,52 @@ export function SessionView({ services, request }: Props) {
   const { pop, push } = useNavigation();
   const { state, decide, answer, cancel } = useAgentSession(services, request);
   const view = sessionView(state);
-  const toasted = useRef(false);
+  // One toast per approved run. It starts the moment ↵ is pressed and ends on the receipt, an error or the end.
+  const run = useRef<{ id: string; toast: Promise<Toast>; settled: boolean }>(undefined);
 
-  // After a confirmed run, the answer opens with a toast that leads to the receipt.
+  const approve = (event: ConfirmEvent, priceShort: string) => {
+    if (run.current?.id === event.id) return;
+    decide(event.id, true);
+    run.current = {
+      id: event.id,
+      settled: false,
+      toast: showToast({
+        style: Toast.Style.Animated,
+        title: runningTitle(event.tool, event.isSend),
+        message: priceShort,
+      }),
+    };
+  };
+
   const confirmReceipt = state.confirm && state.receipts.find((r) => r.at > state.confirm!.at);
   useEffect(() => {
-    if (view.screen !== "answer" || !confirmReceipt || toasted.current) return;
-    toasted.current = true;
-    void showToast({
-      style: Toast.Style.Success,
-      title: chargeToast(confirmReceipt),
-      primaryAction: { title: "Show Receipt", onAction: () => push(<ReceiptView receipt={confirmReceipt} />) },
+    const current = run.current;
+    if (!current || current.settled) return;
+    const receipt = state.confirm?.id === current.id ? confirmReceipt : undefined;
+    const error = state.error;
+    if (!receipt && !error && !state.done && !state.cancelled) return;
+    current.settled = true;
+    void current.toast.then((t) => {
+      if (receipt) {
+        // The charge text comes only from the receipt.
+        t.style = receiptFailed(receipt) ? Toast.Style.Failure : Toast.Style.Success;
+        t.title = chargeToast(receipt);
+        t.message = undefined;
+        t.primaryAction = { title: "Show Receipt", onAction: () => push(<ReceiptView receipt={receipt} />) };
+      } else if (error) {
+        t.style = Toast.Style.Failure;
+        t.title = errorTitle(error.code);
+        t.message = undefined;
+      } else void t.hide();
     });
-  }, [view.screen, confirmReceipt]);
+  }, [confirmReceipt, state.error, state.done, state.cancelled]);
+  // Never leave a spinning toast behind when the screen closes.
+  useEffect(
+    () => () => {
+      if (run.current && !run.current.settled) void run.current.toast.then((t) => t.hide());
+    },
+    [],
+  );
 
   switch (view.screen) {
     case "confirm":
@@ -58,8 +92,7 @@ export function SessionView({ services, request }: Props) {
         <AgentConfirm
           services={services}
           event={view.event}
-          running={view.running}
-          onConfirm={() => decide(view.event.id, true)}
+          onConfirm={(priceShort) => approve(view.event, priceShort)}
           onCancel={() => {
             decide(view.event.id, false);
             pop();
@@ -124,7 +157,11 @@ export function SessionView({ services, request }: Props) {
   return (
     <WorkingList
       request={request.request}
-      steps={state.steps}
+      rows={workingRows(state)}
+      // Once a paid run is approved it is at Monid. Closing stops the agent, not the charge.
+      approvedPaid={
+        !!state.confirm && state.confirm.decision === "approved" && state.confirm.maxCostMicros > 0 && !confirmReceipt
+      }
       onCancel={() => {
         cancel();
         pop();
@@ -132,8 +169,6 @@ export function SessionView({ services, request }: Props) {
     />
   );
 }
-
-/** Show a charge only when Monid reported one. */
 
 export function stepIcon(status: StepEvent["status"]) {
   switch (status) {
@@ -146,10 +181,25 @@ export function stepIcon(status: StepEvent["status"]) {
   }
 }
 
-function WorkingList(props: { request: string; steps: StepEvent[]; onCancel: () => void }) {
+const spinner = [Icon.CircleProgress25, Icon.CircleProgress50, Icon.CircleProgress75, Icon.CircleProgress100];
+
+/** A quarter-turn every 300 ms while something is in flight. It shows motion, not a percentage. */
+function useSpinner(active: boolean) {
+  const [frame, setFrame] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setFrame((current) => (current + 1) % spinner.length), 300);
+    return () => clearInterval(timer);
+  }, [active]);
+  return spinner[frame];
+}
+
+/** Steps while the agent works. After an approved paid run, "Cancel" becomes "Close": the charge is already at Monid. */
+export function WorkingList(props: { request: string; rows: WorkRow[]; approvedPaid: boolean; onCancel: () => void }) {
+  const spin = useSpinner(props.rows.some((row) => row.active));
   const actions = (
     <ActionPanel>
-      <Action title="Cancel" icon={Icon.XMarkCircle} onAction={props.onCancel} />
+      <Action title={props.approvedPaid ? "Close" : "Cancel"} icon={Icon.XMarkCircle} onAction={props.onCancel} />
     </ActionPanel>
   );
   return (
@@ -160,26 +210,21 @@ function WorkingList(props: { request: string; steps: StepEvent[]; onCancel: () 
       filtering={false}
       actions={actions}
     >
-      {props.steps.length === 0 ? (
-        <List.EmptyView
-          icon={Icon.Stars}
-          title="Planning"
-          description={truncate(props.request, 120)}
-          actions={actions}
-        />
-      ) : (
-        <List.Section title={truncate(props.request, 80)}>
-          {props.steps.map((step) => (
-            <List.Item
-              key={step.id}
-              icon={stepIcon(step.status)}
-              title={step.label}
-              subtitle={step.detail}
-              actions={actions}
-            />
-          ))}
-        </List.Section>
-      )}
+      <List.Section
+        title={truncate(props.request, 80)}
+        subtitle={props.approvedPaid ? "Approved · closing does not stop the charge" : undefined}
+      >
+        {props.rows.map((row) => (
+          <List.Item
+            key={row.id}
+            icon={{ source: Icon[row.icon], tintColor: row.tint ? Color[row.tint] : undefined }}
+            title={row.title}
+            subtitle={row.subtitle}
+            accessories={row.active ? [{ icon: { source: spin, tintColor: Color.SecondaryText } }] : []}
+            actions={actions}
+          />
+        ))}
+      </List.Section>
     </List>
   );
 }
@@ -194,8 +239,7 @@ export function capCopy(priceMicros: number, capMicros: number) {
 function AgentConfirm(props: {
   services: Services;
   event: ConfirmEvent;
-  running: boolean;
-  onConfirm: () => void;
+  onConfirm: (priceShort: string) => void;
   onCancel: () => void;
 }) {
   const { event } = props;
@@ -240,11 +284,8 @@ function AgentConfirm(props: {
       </List>
     );
   // The ledger's committed total is what the spend guard checks. Wait for it so Confirm never shows a run it will refuse.
-  // Once approved, this run's own hold is in the total, so the check runs only before approval.
-  if (!props.running && budget.committedMicros === undefined)
-    return <List isLoading navigationTitle="Confirm and Run" />;
+  if (budget.committedMicros === undefined) return <List isLoading navigationTitle="Confirm" />;
   if (
-    !props.running &&
     budget.committedMicros != null &&
     overDailyLimit(budget.committedMicros, event.maxCostMicros, props.services.dailyCapMicros)
   )
@@ -258,9 +299,8 @@ function AgentConfirm(props: {
       price={price}
       isSend={event.isSend}
       recipient={event.recipient ?? (isAgentMailSend(event.tool) ? props.services.owner.ownerEmail : undefined)}
-      running={props.running}
       budget={budget}
-      onConfirm={props.onConfirm}
+      onConfirm={() => props.onConfirm(price.short)}
       onCancel={props.onCancel}
     />
   );

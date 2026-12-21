@@ -36,7 +36,7 @@ describe("Confirm: Monid notes", () => {
   const confirm = (name: string) => {
     const tool = fixture(name);
     const price = priceBlock({ kind: "exact", amountMicros: 1000 }, 1, tool.price?.type);
-    return { tool, md: confirmMarkdown({ tool, input: {}, isSend: false, running: false, price } as never) };
+    return { tool, md: confirmMarkdown({ tool, input: {}, isSend: false, price } as never) };
   };
 
   it("lists every note in full in the body, right under the price", () => {

@@ -56,7 +56,6 @@ describe("review 3", () => {
       input: { body: { to: "owner@example.com", subject: "Weekly", text: body } },
       isSend: true,
       recipient: "owner@example.com",
-      running: false,
       price: {
         kind: "exact",
         title: "Exact price: $0.001",

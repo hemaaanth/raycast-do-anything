@@ -1,5 +1,6 @@
-import { Action, ActionPanel, Color, Detail, Icon, Keyboard } from "@raycast/api";
+import { Action, ActionPanel, Color, Detail, Icon, Keyboard, List, useNavigation } from "@raycast/api";
 import type { ToolDescriptor, ToolInput } from "../core/contracts";
+import { confirmHeading, inputSummary, messagePreview, priceTag, runTitle, toolLook, toolName } from "./tools";
 import type { Budget } from "./useBudget";
 import {
   actionSentence,
@@ -21,7 +22,6 @@ export interface ConfirmProps {
   price: RunnablePrice;
   isSend: boolean;
   recipient?: string;
-  running: boolean;
   budget: Budget;
   onConfirm: () => void;
   onCancel: () => void;
@@ -33,13 +33,22 @@ export function priceNotes(tool: ConfirmProps["tool"]) {
   return Array.isArray(notes) ? notes.filter((n): n is string => typeof n === "string" && n.trim() !== "") : [];
 }
 
-export function confirmMarkdown(
-  p: Pick<ConfirmProps, "tool" | "input" | "isSend" | "recipient" | "running" | "price">,
-) {
+/** The price tag tooltip: Monid's notes, and for an estimate the sentence that it is not a hard limit. */
+export function priceTooltip(price: RunnablePrice, tool: ConfirmProps["tool"]) {
+  return [price.title, ...(price.kind === "estimate" ? [price.detail] : []), ...priceNotes(tool)].join("\n");
+}
+
+/** One quiet line under the title: what today already cost and the limit. */
+export function budgetLine(budget: Budget) {
+  if (budget.dailyCap.startsWith("$")) return `Today ${budget.spentToday} of ${budget.dailyCap}`;
+  return `Wallet ${budget.wallet}`;
+}
+
+/** Everything the run will do, in full: the body of Inspect Details. */
+export function confirmMarkdown(p: Pick<ConfirmProps, "tool" | "input" | "isSend" | "recipient" | "price">) {
   const rows = inputRows(p.input);
   const messages = messageRows(p.input);
   const lines = [`## ${escapeMarkdown(actionSentence(p.tool, p.input, p))}`, ""];
-  if (p.running) lines.push("*Running. Keep this window open until the receipt appears.*", "");
   lines.push(`**${escapeMarkdown(p.price.title)}**`, "", escapeMarkdown(p.price.detail), "");
   // Monid's price notes go in the body, not in metadata labels: Raycast cuts long label text in the middle.
   const notes = priceNotes(p.tool);
@@ -54,13 +63,86 @@ export function confirmMarkdown(
   return lines.join("\n");
 }
 
+/** One calm screen: the tool with its icon and price, and for a send who receives it. ↵ runs it. */
 export function ConfirmView(props: ConfirmProps) {
-  const { tool, price, budget, running, isSend, recipient } = props;
+  const { tool, price, budget, isSend, recipient, input } = props;
+  const look = toolLook(tool);
+  const run = runTitle(price, tool, isSend);
+  const summary = inputSummary(input);
+  const preview = messagePreview(input);
+  const actions = (
+    <ActionPanel>
+      <Action title={run} icon={Icon.CheckCircle} onAction={props.onConfirm} />
+      <Action title="Cancel" icon={Icon.XMarkCircle} onAction={props.onCancel} />
+      <ActionPanel.Section>
+        <Action.Push
+          title="Inspect Details"
+          icon={Icon.Eye}
+          shortcut={{ modifiers: ["cmd"], key: "i" }}
+          target={<ConfirmDetails {...props} />}
+        />
+        <Action.Push
+          title="Show Raw Input"
+          icon={Icon.Code}
+          shortcut={{ modifiers: ["cmd"], key: "j" }}
+          target={
+            <Detail navigationTitle="Raw Input" markdown={"```json\n" + JSON.stringify(input, null, 2) + "\n```"} />
+          }
+        />
+        <Action.CopyToClipboard
+          title="Copy Input as JSON"
+          content={JSON.stringify(input, null, 2)}
+          shortcut={Keyboard.Shortcut.Common.Copy}
+        />
+      </ActionPanel.Section>
+    </ActionPanel>
+  );
+  return (
+    <List
+      navigationTitle="Confirm"
+      filtering={false}
+      searchBarPlaceholder={isSend ? "Press ↵ to send, Esc to cancel" : "Press ↵ to run, Esc to cancel"}
+      actions={actions}
+    >
+      <List.Section title={confirmHeading(tool, isSend)} subtitle={budgetLine(budget)}>
+        <List.Item
+          id="tool"
+          icon={{ source: Icon[look.icon], tintColor: Color[look.tint] }}
+          title={toolName(tool)}
+          subtitle={summary || undefined}
+          accessories={[
+            {
+              tag: { value: priceTag(price), color: price.kind === "exact" ? Color.Green : Color.Orange },
+              tooltip: priceTooltip(price, tool),
+            },
+          ]}
+          actions={actions}
+        />
+        {isSend ? (
+          <List.Item
+            id="recipient"
+            icon={{ source: Icon.Person, tintColor: Color.Green }}
+            title={recipient ? `To ${recipient} (you)` : "To You"}
+            subtitle={preview}
+            accessories={
+              messageRows(input).length ? [{ text: "⌘I", tooltip: "Inspect Details shows the full message" }] : []
+            }
+            actions={actions}
+          />
+        ) : null}
+      </List.Section>
+    </List>
+  );
+}
+
+/** ⌘I: the full picture. Every input row, the whole message, Monid's notes and the budget. */
+function ConfirmDetails(props: ConfirmProps) {
+  const { pop } = useNavigation();
+  const { tool, price, budget, isSend, recipient } = props;
   const subject = subjectOf(props.input);
   return (
     <Detail
-      navigationTitle={running ? "Running…" : "Confirm and Run"}
-      isLoading={running}
+      navigationTitle="Details"
       markdown={confirmMarkdown(props)}
       metadata={
         <Detail.Metadata>
@@ -89,26 +171,15 @@ export function ConfirmView(props: ConfirmProps) {
       }
       actions={
         <ActionPanel>
-          {running ? null : <Action title={price.confirmTitle} icon={Icon.CheckCircle} onAction={props.onConfirm} />}
-          {running ? null : <Action title="Cancel" icon={Icon.XMarkCircle} onAction={props.onCancel} />}
-          <ActionPanel.Section>
-            <Action.Push
-              title="Show Raw Input"
-              icon={Icon.Code}
-              shortcut={{ modifiers: ["cmd"], key: "j" }}
-              target={
-                <Detail
-                  navigationTitle="Raw Input"
-                  markdown={"```json\n" + JSON.stringify(props.input, null, 2) + "\n```"}
-                />
-              }
-            />
-            <Action.CopyToClipboard
-              title="Copy Input as JSON"
-              content={JSON.stringify(props.input, null, 2)}
-              shortcut={Keyboard.Shortcut.Common.Copy}
-            />
-          </ActionPanel.Section>
+          <Action
+            title={runTitle(price, tool, isSend)}
+            icon={Icon.CheckCircle}
+            onAction={() => {
+              pop();
+              props.onConfirm();
+            }}
+          />
+          <Action title="Back" icon={Icon.ArrowLeft} onAction={pop} />
         </ActionPanel>
       }
     />

@@ -215,9 +215,10 @@ describe("agent session", () => {
 
   it("waits on Confirm, then shows the answer after the receipt", () => {
     let state = run(confirmEvent);
-    expect(sessionView(state)).toMatchObject({ screen: "confirm", running: false });
+    expect(sessionView(state)).toMatchObject({ screen: "confirm" });
     state = sessionReducer(state, { type: "decide", id: "c1", approved: true });
-    expect(sessionView(state)).toMatchObject({ screen: "confirm", running: true });
+    // Approval leaves Confirm at once: the Working list shows the run while it is at Monid.
+    expect(sessionView(state)).toEqual({ screen: "working" });
     state = sessionReducer(state, { type: "decide", id: "c1", approved: false });
     expect(state.confirm?.decision).toBe("approved");
     state = sessionReducer(state, { type: "event", event: { type: "receipt", receipt: receipt() } as AgentEvent });

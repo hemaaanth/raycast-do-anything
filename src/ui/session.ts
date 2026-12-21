@@ -73,7 +73,7 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
 
 export type SessionView =
   | { screen: "working" }
-  | { screen: "confirm"; event: ConfirmEvent; running: boolean }
+  | { screen: "confirm"; event: ConfirmEvent }
   | { screen: "ask"; event: AskEvent }
   | { screen: "answer" }
   | { screen: "receipt"; receipt: Receipt }
@@ -87,9 +87,8 @@ export function sessionView(state: SessionState): SessionView {
   const { confirm } = state;
   const ended = !!state.error || state.done;
   const confirmReceipt = confirm && state.receipts.find((r) => r.at > confirm.at);
-  if (!ended && confirm && !confirm.decision) return { screen: "confirm", event: confirm, running: false };
-  if (!ended && confirm?.decision === "approved" && !confirmReceipt && !state.program)
-    return { screen: "confirm", event: confirm, running: true };
+  // Once approved, Confirm is gone: the Working list shows the run in the same frame as the key press.
+  if (!ended && confirm && !confirm.decision) return { screen: "confirm", event: confirm };
   if (!ended && state.ask) return { screen: "ask", event: state.ask };
   const programIsNewest = state.program && (!confirmReceipt || state.program.at > confirmReceipt.at);
   if (programIsNewest) return { screen: "answer" };
