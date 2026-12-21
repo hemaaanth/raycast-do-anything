@@ -4,6 +4,8 @@ A Raycast extension that turns one request into the right native screen. It find
 
 **[Watch the demo](docs/demo.mp4)**: ask for a company dossier, approve three tools on one Confirm, ask a follow-up that emails the brief to yourself, run a chained script behind one capped Confirm, then pin a live flight watch to Root Search. Recorded live in Raycast.
 
+**[See five live examples](https://hemaaanth.github.io/raycast-do-anything/)** on the landing page: each one with its request, the tools the agent chose, the price on Confirm, the charge Monid reported and the screens.
+
 No data source is built in. There is no flights command and no company command in this code. The agent discovers each tool on Monid, reads its input schema and price, and writes the screen for the data that comes back. A tool that Monid adds tomorrow can be used without a change to this code. See [Real Monid usage](#real-monid-usage).
 
 Entered in the **Application** track of [Burn The Chat](https://www.burnthechat.com/) and for **Best Use of Monid**.
