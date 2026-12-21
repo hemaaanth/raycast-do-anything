@@ -59,10 +59,13 @@ function numberText(raw: string, money: boolean, currency: string) {
     }
   }
   let digits = String(magnitude);
-  if (suffix) digits += suffix;
-  else if (magnitude >= 1000) digits = english.format(magnitude).replace(/K$/, "k");
+  if (suffix) digits += suffix.toUpperCase();
+  else if (magnitude >= 1000) digits = english.format(magnitude).replace(/K$/, money ? "K" : "k");
   else if (mark === "$" && !Number.isInteger(magnitude))
-    digits = magnitude.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    digits = magnitude.toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: magnitude < 1 ? 6 : 2,
+    });
   return (n < 0 ? "-" : "") + mark + digits;
 }
 
@@ -87,6 +90,11 @@ function wallTime(value: unknown) {
 }
 
 function duration(raw: string, unit: string) {
+  const iso = /^PT(?=\d)(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i.exec(raw);
+  if (iso) {
+    raw = String(Number(iso[1] ?? 0) * 3600 + Number(iso[2] ?? 0) * 60 + Number(iso[3] ?? 0));
+    unit = "seconds";
+  }
   const match = /^(\d+(?:\.\d+)?)\s*(minutes?|mins?|m|seconds?|secs?|s)?$/i.exec(raw);
   if (!match) return raw;
   const scale = (match[2] || unit || "minutes").toLowerCase();

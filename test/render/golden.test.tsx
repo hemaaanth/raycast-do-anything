@@ -807,8 +807,16 @@ tile = Tile("Stats",[Entry("Valuation",Format(f.data.company.latest_valuation_us
   const meta = descendants(screen.props.metadata);
   const label = (title: string) => meta.find((e) => e.props.title === title)?.props;
   expect(label("Valuation")).toMatchObject({ text: "$9.3B", icon: { source: "chart", tintColor: "purple" } });
-  expect(label("Total raised")).toMatchObject({
+  const fields = meta.filter((e) => name(e) === "Label");
+  expect(fields).toHaveLength(7);
+  expect(fields[1].props).toMatchObject({
+    title: "Total raised",
     text: "863M",
+    icon: { source: "coins", tintColor: "green" },
+  });
+  expect(fields[0].props).toMatchObject({
+    title: "Company",
+    text: profile.data.name,
     icon: { source: profile.data.logo, mask: "rounded", tintColor: "primary" },
   });
   expect(label("Amount")?.text).toBe("$300M");
@@ -924,7 +932,7 @@ it("moves the cheapest highlight and minimum Stats reading when the ordering cha
 it("shows one heading with a tinted logo before any amount notice", async () => {
   for (const shade of ["black", "white"]) {
     const program = await evaluate(
-      `root = Detail("Example","## Example\\n\\nRevenue grew by $500",[Meta("Stage","Private")],[],null,"https://example.org/${shade}.svg")`,
+      `root = Detail("Example","## Example\\n\\nRevenue grew by $500",[],[],null,"https://example.org/${shade}.svg")`,
       options,
     );
     const screen = OpenUIScreen({ program, onIntent: vi.fn() });
@@ -1136,4 +1144,29 @@ ${query}`,
   const screen = descendants(OpenUIScreen({ program, onIntent: vi.fn() }));
   expect(screen.find((e) => name(e) === "EmptyView")?.props.title).toBe("No results");
   expect(screen.find((e) => name(e) === "Item")).toBeUndefined();
+});
+
+it("trims missing joins in row text and accessories without changing the Copy payload", async () => {
+  const program = await evaluate(
+    `root = List("News",@Each(q.rows,"r",Item(r.t+" · "+r.src,r.src+" | "+r.author,null,[Accessory(r.t+" · "+r.src+" · "+r.author),Tag("Stage: "+r.stage),Accessory(r.delta)],null,[Copy(r.t+" · "+r.src)])))
+${query}`,
+    {
+      ...options,
+      mode: "preview",
+      queryRunner: async () => ({
+        data: { rows: [{ t: "A", author: "B", delta: "-12.4" }] },
+        fromCache: true,
+        fetchedAt: 1,
+      }),
+    },
+  );
+  const onIntent = vi.fn();
+  const row = descendants(OpenUIScreen({ program, onIntent })).find((e) => name(e) === "Item")!;
+  expect(row.props).toMatchObject({
+    title: "A",
+    subtitle: "B",
+    accessories: [{ text: "A · B" }, { tag: { value: "Stage" } }, { text: "-12.4" }],
+  });
+  (descendants(row).find((e) => name(e) === "Action")!.props.onAction as () => void)();
+  expect(onIntent).toHaveBeenCalledWith({ type: "copy", text: "A · " });
 });

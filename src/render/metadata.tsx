@@ -48,18 +48,14 @@ export function metadataRows(value: unknown, heading = "") {
 
 // The app overlays its action bar at the bottom of both metadata panes.
 // Bound each group and reserve the last separator for scrolling clearance.
-function sidebar(rows: Row[], logo?: string): Row[] {
+function sidebar(rows: Row[]): Row[] {
   const fields = rows.filter((row) => row.kind === "label").slice(0, 6);
   const groups = rows.filter((row) => row.kind === "tags");
   const links = rows.filter((row) => row.kind === "link").slice(0, 3);
   const compact: Row[] = [];
   for (const row of rows) {
     if (row.kind === "label" && fields.includes(row)) {
-      const icon =
-        !compact.length && logo
-          ? { source: logo, mask: Image.Mask.RoundedRectangle, tintColor: Color.PrimaryText }
-          : row.icon;
-      compact.push({ ...row, icon });
+      compact.push(row);
     } else if (
       row.kind === "divider" &&
       compact.length &&
@@ -84,7 +80,7 @@ function sidebar(rows: Row[], logo?: string): Row[] {
   return compact;
 }
 
-export function metadata(rows: Row[], overflow?: string[], logo?: string) {
+export function metadata(rows: Row[], overflow?: string[], company?: { title: string; logo: string }) {
   const Meta = overflow ? List.Item.Detail.Metadata : Detail.Metadata;
   const shown = new Set(
     rows.flatMap((row) =>
@@ -94,7 +90,14 @@ export function metadata(rows: Row[], overflow?: string[], logo?: string) {
   const extra: Label[] = (overflow ?? [])
     .filter((fact) => !shown.has(fact))
     .map((fact, i) => ({ kind: "label", title: i === 0 ? "Details" : "", text: fact }));
-  const visible = sidebar([...rows, ...extra], link(logo));
+  const visible = sidebar([...rows, ...extra]);
+  if (company && link(company.logo))
+    visible.unshift({
+      kind: "label",
+      title: "Company",
+      text: company.title,
+      icon: { source: company.logo, mask: Image.Mask.RoundedRectangle, tintColor: Color.PrimaryText },
+    });
   if (!visible.length) return;
   return (
     <Meta>

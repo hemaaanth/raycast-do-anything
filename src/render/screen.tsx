@@ -56,7 +56,11 @@ export function OpenUIScreen(props: ScreenProps) {
         {...shared}
         navigationTitle={logo ? (replay ? "Replay · Do Anything" : "Do Anything") : title}
         markdown={withBottomSpace(displayMarkdown(markdown), news) || (isLoading ? "" : "No details available")}
-        metadata={metadata(metadataRows(p.metadata, title), undefined, logo)}
+        metadata={metadata(
+          metadataRows(p.metadata, title),
+          undefined,
+          logo ? { title: displayValue(p.title), logo } : undefined,
+        )}
         actions={panel(props, actions, markdown ? { type: "copy", text: markdown } : undefined)}
       />
     );

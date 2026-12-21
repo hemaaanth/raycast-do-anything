@@ -45,10 +45,26 @@ function formatDate(raw: string, date: string, hour?: string, minute?: string, z
   return `${monthDay.format(day)}${year}, ${h % 12 || 12}:${minute} ${h < 12 ? "AM" : "PM"}${suffix}`;
 }
 
+// Missing join operands can leave a separator at either edge, or two
+// separators between values. Preserve signs, clock times and Markdown syntax.
+function tidyLine(line: string, markdown: boolean) {
+  if (markdown && (/^\s*(?:\||- )/.test(line) || line.includes("`"))) return line;
+  const trimmed = line.trim();
+  const result = trimmed
+    .replace(/([·|—,:-])(?:[ \t]+\1)+(?=\s|$)/g, "$1")
+    .replace(/^(?:[·|—-](?:\s+|$)|[,:]\s*)/, "")
+    .replace(/(?:(?:^|\s)[·|—-]|[,:])$/, "")
+    .trim();
+  return markdown && result === trimmed ? line : result;
+}
+
 // Split out code delimiters, link destinations and URLs, including query strings.
 const protectedParts = /(`+|\]\([^\n()]*\)|\b(?:[a-z][\w+.-]{0,31}:\/\/|www\.)[^\s<>|`]+)/gi;
-export function displayText(value: unknown) {
-  const raw = cleanText(value);
+export function displayText(value: unknown, markdown = false) {
+  const raw = cleanText(value)
+    .split("\n")
+    .map((line) => tidyLine(line, markdown))
+    .join("\n");
   if (!/\d{4}-\d{2}-\d{2}/.test(raw)) return raw;
   let ticks = "";
   return raw

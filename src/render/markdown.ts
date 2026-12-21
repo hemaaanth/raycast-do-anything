@@ -105,13 +105,13 @@ export function displayMarkdown(markdown: string) {
   for (const [index, line] of lines.entries()) {
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
     if (!fence && !marker && !/^(?: {4}|\t)/.test(line)) continue;
-    if (start < index) result.push(displayText(lines.slice(start, index).join("\n")));
+    if (start < index) result.push(displayText(lines.slice(start, index).join("\n"), true));
     if (!fence) fence = marker ?? "";
     else if (marker?.startsWith(fence) && line.trim() === marker) fence = "";
     result.push(line);
     start = index + 1;
   }
-  if (start < lines.length) result.push(displayText(lines.slice(start).join("\n")));
+  if (start < lines.length) result.push(displayText(lines.slice(start).join("\n"), true));
   return result.join("\n");
 }
 
