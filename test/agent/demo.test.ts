@@ -24,7 +24,7 @@ const forecastDemo = {
   result: undefined,
   kind: "List",
   rows: forecast.output.rows.map((row) => row.date),
-  list: `@Each(q.rows, "r", Item(r.date, ${summary}, "Cloud", [r.precipitation_chance + "%"], Detail(r.date, r.weather, [Meta("Max wind", r.wind_max)])))`,
+  list: `@Each(q.rows, "r", Item(r.date, ${summary}, "Cloud", [r.precipitation_chance + "%"]))`,
   tile: `@Each(q.rows, "r", Entry(r.date, ${summary}))`,
 };
 
@@ -34,6 +34,7 @@ const demos = [
     ...forecastDemo,
     request: "Weather in New York for 3 days with today's numbers on the tile",
     kind: "Stats",
+    list: `@Each(q.rows, "r", Item(r.date, null, "Cloud", [r.temp_max + " / " + r.temp_min], Detail(r.date, ${summary}, [Meta("Rain", r.precipitation_chance + "%"), Meta("Max wind", r.wind_max)])))`,
     tile: '[Entry("High", q.rows[0].temp_max), Entry("Low", q.rows[0].temp_min), Entry("Rain", q.rows[0].precipitation_chance + "%")]',
   },
   {
@@ -136,8 +137,16 @@ tile = Tile("${demo.kind}", ${tile})`;
       subtitle: `${row.weather} · High ${row.temp_max} · Low ${row.temp_min}`,
       accessories: [row.precipitation_chance + "%"],
     }));
-    expect(screen.root?.props.items).toMatchObject(expected.map((props) => ({ props })));
     if (demo.kind === "Stats") {
+      expect(screen.root?.props.items).toMatchObject(
+        forecast.output.rows.map((row, i) => ({
+          props: {
+            title: row.date,
+            accessories: [`${row.temp_max} / ${row.temp_min}`],
+            detail: { props: { markdown: expected[i].subtitle } },
+          },
+        })),
+      );
       expect(spec).toMatchObject(firstRowStats(forecast.output.rows[0]));
       const next = forecast.output.rows.slice(1);
       const refreshed = await evaluate(answer.text, {
@@ -147,6 +156,7 @@ tile = Tile("${demo.kind}", ${tile})`;
       });
       expect(toWidgetSpec(refreshed)).toMatchObject(firstRowStats(next[0]));
     } else {
+      expect(screen.root?.props.items).toMatchObject(expected.map((props) => ({ props })));
       expect(spec).toMatchObject({
         kind: "List",
         items: expected.map(({ title, subtitle }) => ({ title, value: subtitle })),
@@ -163,10 +173,10 @@ tile = Tile("${demo.kind}", ${tile})`;
 it("keeps forecast labels plain when the tool omits units", () => {
   const prompt = instructions([], 0);
   expect(prompt).toContain("New York · 3-Day Forecast");
-  expect(prompt).toContain("Never infer or invent units");
+  expect(prompt).toContain("Never add unreported units or unit symbols such as °");
   expect(prompt).toContain("precipitation_mm → mm, precipitation_chance → %");
   expect(prompt).toContain('bare numbers under plain labels like "High", "Low" and "Max wind"');
-  expect(prompt).toContain("a bare degree sign as in 6.7° but never °C or °F");
+  expect(prompt).not.toContain("may use a bare degree sign");
   expect(prompt).toContain("at most one short note in a Detail body");
   expect(prompt).not.toContain("label the unit as not reported");
 });
@@ -185,8 +195,11 @@ function firstRowStats(row: (typeof forecast.output.rows)[number]) {
 it("asks for useful row subtitles and query values on every tile", () => {
   const prompt = instructions([], 0);
   expect(prompt).toContain("row label as the Item title");
-  expect(prompt).toContain("2 or 3 key facts in plain words in the subtitle");
-  expect(prompt).toContain("at most one short accessory");
+  expect(prompt).toContain("With a detail pane, only the title and one accessory are visible");
+  expect(prompt).toContain("most important fact in that accessory");
+  expect(prompt).toContain("every fact in Detail");
+  expect(prompt).toContain("Without a detail pane, put 2 or 3 key facts in the subtitle");
+  expect(prompt).toContain("up to three accessories");
   expect(prompt).toContain("Every tile must show at least one real Query value as text");
   expect(prompt).toContain("Stats with 2 to 4");
   expect(prompt).toContain('Entry("High", q.rows[0].temp_max)');
