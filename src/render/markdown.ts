@@ -1,4 +1,4 @@
-import { link } from "./values";
+import { displayText, link } from "./values";
 
 // This heuristic hides common receipt labels. It cannot identify every way
 // of describing a charge, so we also label blocks with monetary amounts.
@@ -61,4 +61,29 @@ export function sanitizeMarkdown(markdown: string) {
     .trim();
   const hasAmount = /(?:\p{Sc}|\bUSD\b)[\s\p{Cf}*_~`+.,-]*\p{Nd}/iu.test(body.normalize("NFKC"));
   return hasAmount ? "**Tool text** · These amounts don’t indicate what Monid charged.\n\n" + body : body;
+}
+
+// Format individual cells after sanitizing. Keep the unformatted copy for actions.
+export function displayMarkdown(markdown: string) {
+  const lines = markdown.split("\n");
+  let inTable = false;
+  return lines
+    .map((line, index) => {
+      if (!line.includes("|")) {
+        inTable = false;
+        return displayText(line);
+      }
+      // Tables may omit outer pipes. A separator row identifies those blocks.
+      if (/^\s*:?-+:?\s*\|/.test(lines[index + 1] ?? "")) inTable = true;
+      if (!inTable && !line.trimStart().startsWith("|")) return line;
+      return line
+        .split("|")
+        .map((cell) => {
+          const value = cell.trim();
+          const formatted = displayText(value);
+          return formatted === value ? cell : cell.replace(value, formatted);
+        })
+        .join("|");
+    })
+    .join("\n");
 }

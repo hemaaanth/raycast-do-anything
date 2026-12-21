@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { sanitizeMarkdown } from "../../src/render/markdown";
+import { displayMarkdown, sanitizeMarkdown } from "../../src/render/markdown";
 
 it("keeps ordinary Markdown, comparisons and safe HTTPS links", () => {
   const value =
@@ -51,4 +51,12 @@ it("labels amounts in tool text and tables and omits a runId field", () => {
     expect.soft(sanitizeMarkdown(body)).toBe(notice + "\n\n" + body);
   }
   expect.soft(sanitizeMarkdown("runId: 01MAAQ...")).toBe("");
+});
+
+it("formats only complete dates in table cells and leaves dates in prose alone", () => {
+  const prose = "Trip | 2026-12-20\nSunrise 2026-12-20T07:15";
+  const table = "Date | Event\n--- | ---\n2026-12-20 | 2026-12-20T12:15\n2026-02-30 | 2026-12-20T24:00";
+  expect(displayMarkdown(prose + "\n\n" + table)).toBe(
+    prose + "\n\nDate | Event\n--- | ---\nSun, Dec 20 | Dec 20, 12:15 PM\n2026-02-30 | 2026-12-20T24:00",
+  );
 });

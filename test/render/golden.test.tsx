@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { evaluate } from "../../src/openui";
 import { OpenUIScreen, OpenUITile, toWidgetSpec } from "../../src/render";
 import run from "../core/fixtures/r0-photon-platforms-list.json";
+import forecast from "../agent/fixtures/run-crawl4ai-open-meteo-forecast.json";
 
 vi.mock("@raycast/api", () => {
   const component = (name: string, children: Record<string, unknown> = {}) =>
@@ -333,4 +334,66 @@ it("keeps up to three accessories in full-width lists", async () => {
   const row = descendants(OpenUIScreen({ program, onIntent: vi.fn() })).find((e) => name(e) === "Item")!;
   expect(row.props.subtitle).toBe("Overcast");
   expect(row.props.accessories).toEqual([{ text: "Rain 6%" }, { text: "0 mm" }, { text: "Wind 19.8 km/h" }]);
+});
+
+it("displays the forecast date and sunrise in rows, details and widgets while copying and querying raw values", async () => {
+  const day = forecast.output.rows[0];
+  const tool = forecast.provider + forecast.endpoint;
+  const table = "| Event | Local time |\n|---|---|\n| Sunrise | " + day.sunrise + " |";
+  const source = `root = List(q.date, [Item(q.date, q.weather, null, [q.date], Detail("Day", q.table, [Meta("Sunrise", q.sunrise)]), [Copy(q.sunrise)])], [], tile)
+q = Query("${tool}", {body:{date:"${day.date}"}})
+tile = Tile("List", [Entry(q.date, q.sunrise)])`;
+  const queryRunner = vi.fn(async () => ({ data: { ...day, table }, fetchedAt: 1, fromCache: false }));
+  const program = await evaluate(source, { ...options, tools: [tool], queryRunner });
+  const onIntent = vi.fn();
+  const screen = OpenUIScreen({ program, onIntent });
+  const all = descendants(screen);
+  const row = all.find((e) => name(e) === "Item")!;
+  expect(screen.props.navigationTitle).toBe("Sun, Dec 20");
+  expect(row.props.title).toBe("Sun, Dec 20");
+  expect(row.props.accessories).toEqual([{ text: "Sun, Dec 20" }]);
+  expect((row.props.detail as ReactElement<{ markdown: string }>).props.markdown).toContain(
+    "| Sunrise | Dec 20, 7:15 AM |",
+  );
+  expect(all.find((e) => e.props.title === "Sunrise")?.props.text).toBe("Dec 20, 7:15 AM");
+  const spec = toWidgetSpec(program);
+  expect(spec.items[0]).toMatchObject({ id: day.date, title: day.date, value: day.sunrise });
+  const entry = descendants(OpenUITile({ spec })).find((e) => name(e) === "Entry")!;
+  expect(entry.props.title).toBe("Sun, Dec 20");
+  expect(entry.props.subtitle).toBe("Dec 20, 7:15 AM");
+  (all.find((e) => name(e) === "Action")!.props.onAction as () => void)();
+  expect(onIntent).toHaveBeenCalledWith({ type: "copy", text: day.sunrise });
+  expect(queryRunner).toHaveBeenCalledWith({ tool, args: { body: { date: day.date } } }, expect.anything());
+});
+
+it.each(["List", "Grid"])("formats %s titles and subtitles and leaves embedded dates alone", async (kind) => {
+  const item =
+    kind === "Grid"
+      ? 'Picture("2026-12-20","https://example.com/a","2026-12-20T13:05:42")'
+      : 'Item("2026-12-20","2026-12-20T13:05:42")';
+  const program = await evaluate(`root = ${kind}("Forecast for 2026-12-20", [${item}])`, options);
+  const onIntent = vi.fn();
+  const screen = OpenUIScreen({ program, onIntent });
+  const row = descendants(screen).find((e) => name(e) === "Item")!;
+  expect(screen.props.navigationTitle).toBe("Forecast for 2026-12-20");
+  expect(row.props.title).toBe("Sun, Dec 20");
+  expect(row.props.subtitle).toBe("Dec 20, 1:05 PM");
+  if (kind === "List") {
+    (descendants(row).find((e) => name(e) === "Action")!.props.onAction as () => void)();
+    expect(onIntent).toHaveBeenCalledWith({ type: "copy", text: "2026-12-20" });
+  }
+});
+
+it("formats standalone ISO values in Detail without shifting midnight or changing the copied table", async () => {
+  const value =
+    "| Date | Time |\n| --- | --- |\n| 2026-12-20 | 2026-12-20T00:05:00+14:00 |\n| Late | 2026-12-20T23:55-08:00 |\n| UTC | 2026-12-20T00:00Z |\n| Notes | Dated 2026-12-20 |";
+  const program = await evaluate(`root = Detail("Times", ${JSON.stringify(value)})`, options);
+  const onIntent = vi.fn();
+  const screen = OpenUIScreen({ program, onIntent });
+  expect(screen.props.markdown).toContain("| Sun, Dec 20 | Dec 20, 12:05 AM +14:00 |");
+  expect(screen.props.markdown).toContain("| Late | Dec 20, 11:55 PM -08:00 |");
+  expect(screen.props.markdown).toContain("| UTC | Dec 20, 12:00 AM Z |");
+  expect(screen.props.markdown).toContain("| Notes | Dated 2026-12-20 |");
+  (descendants(screen).find((e) => name(e) === "Action")!.props.onAction as () => void)();
+  expect(onIntent).toHaveBeenCalledWith({ type: "copy", text: value });
 });

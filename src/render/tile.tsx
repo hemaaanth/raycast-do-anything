@@ -1,5 +1,6 @@
 import { Action, ActionPanel, Widget } from "@raycast/api";
 import type { ReactElement } from "react";
+import { displayText } from "./values";
 import type { WidgetSpec } from "./spec";
 
 interface Props {
@@ -11,7 +12,7 @@ interface Props {
 }
 
 export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoading = spec.isLoading }: Props) {
-  const label = (title: string) => (spec.replay ? "Replay · " + title : title);
+  const label = (title: string) => (spec.replay ? "Replay · " : "") + displayText(title);
   const shared = { actions, isLoading };
   const entries = error ? [] : spec.items;
   const first = entries[0];
@@ -32,7 +33,7 @@ export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoad
       return (
         <Widget.Stats {...shared}>
           {entries.map((i, n) => (
-            <Widget.Stats.Item key={i.id} {...props[n]} value={i.value ?? "—"} />
+            <Widget.Stats.Item key={i.id} {...props[n]} value={displayText(i.value) || "—"} />
           ))}
           {empty}
         </Widget.Stats>
@@ -59,7 +60,7 @@ export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoad
       return (
         <Widget.List {...shared} layout="rows">
           {entries.map((i, n) => (
-            <Widget.List.Item key={i.id} {...props[n]} subtitle={i.value} />
+            <Widget.List.Item key={i.id} {...props[n]} subtitle={displayText(i.value) || undefined} />
           ))}
           {empty}
         </Widget.List>
@@ -72,7 +73,14 @@ export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoad
       );
     case "Media":
       return (
-        <Widget.Media {...shared} media={first?.media ? { ...first.media, title: label(first.title) } : undefined}>
+        <Widget.Media
+          {...shared}
+          media={
+            first?.media
+              ? { ...first.media, title: label(first.title), artist: displayText(first.media.artist) || undefined }
+              : undefined
+          }
+        >
           {empty}
         </Widget.Media>
       );
@@ -81,7 +89,7 @@ export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoad
         <Widget.Status
           {...shared}
           title={first ? label(first.title) : emptyTitle}
-          subtitle={first?.value ?? emptySubtitle}
+          subtitle={displayText(first?.value) || emptySubtitle}
         />
       );
   }

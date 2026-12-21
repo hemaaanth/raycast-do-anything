@@ -1,7 +1,7 @@
 import { Detail, Form, Grid, Icon, List } from "@raycast/api";
 import type { ElementNode } from "@openuidev/lang-core";
-import { element, link, nodes, text } from "./values";
-import { isBillingLine, sanitizeMarkdown } from "./markdown";
+import { displayText, element, link, nodes, text } from "./values";
+import { displayMarkdown, isBillingLine, sanitizeMarkdown } from "./markdown";
 import { panel, fieldPath, type ScreenProps } from "./actions";
 
 function metadata(value: unknown, inline = false) {
@@ -13,7 +13,7 @@ function metadata(value: unknown, inline = false) {
     return (
       <Meta>
         {labels.map(({ props }, i) => (
-          <Meta.Label key={i} title={text(props.title)} text={text(props.value) || "—"} />
+          <Meta.Label key={i} title={displayText(props.title)} text={displayText(props.value) || "—"} />
         ))}
       </Meta>
     );
@@ -21,7 +21,7 @@ function metadata(value: unknown, inline = false) {
 
 function field({ props: p }: ElementNode) {
   const id = text(p.id);
-  const shared = { id, title: text(p.title) || id };
+  const shared = { id, title: displayText(p.title) || id };
   switch (p.kind) {
     case "dropdown": {
       const choices = Array.isArray(p.choices) ? [...new Set(p.choices.map(text).filter(Boolean))] : [];
@@ -29,7 +29,7 @@ function field({ props: p }: ElementNode) {
         return (
           <Form.Dropdown key={id} {...shared} defaultValue={text(p.initial) || undefined}>
             {choices.map((c) => (
-              <Form.Dropdown.Item key={c} title={c} value={c} />
+              <Form.Dropdown.Item key={c} title={displayText(c)} value={c} />
             ))}
           </Form.Dropdown>
         );
@@ -49,7 +49,7 @@ export function OpenUIScreen(props: ScreenProps) {
   const { program, error } = props;
   const { root, replay, warnings } = program;
   const p = root?.props ?? {};
-  const title = (replay ? "Replay · " : "") + (text(p.title) || "Do Anything");
+  const title = (replay ? "Replay · " : "") + (displayText(p.title) || "Do Anything");
   const isLoading = !error && (props.isLoading ?? program.isLoading);
   const shared = { navigationTitle: title, isLoading };
   const actions = nodes(p.actions);
@@ -66,7 +66,7 @@ export function OpenUIScreen(props: ScreenProps) {
     return (
       <Detail
         {...shared}
-        markdown={markdown || (isLoading ? "" : "No details available")}
+        markdown={displayMarkdown(markdown) || (isLoading ? "" : "No details available")}
         metadata={metadata(p.metadata)}
         actions={panel(props, actions, markdown ? { type: "copy", text: markdown } : undefined)}
       />
@@ -96,8 +96,9 @@ export function OpenUIScreen(props: ScreenProps) {
     (i.typeName === "Section" ? nodes(i.props.items) : [i]).some((row) => element(row.props.detail)),
   );
   function row({ typeName, props: p }: ElementNode, index: number) {
-    const title = text(p.title) || "Untitled";
-    const subtitle = text(p.subtitle) || undefined;
+    const rawTitle = text(p.title) || "Untitled";
+    const title = displayText(rawTitle);
+    const subtitle = displayText(p.subtitle) || undefined;
     const detail = element(p.detail) ? p.detail.props : undefined;
     const local = [...nodes(p.actions), ...nodes(detail?.actions), ...actions];
     if (isGrid) {
@@ -113,17 +114,17 @@ export function OpenUIScreen(props: ScreenProps) {
       );
     }
     const icon = text(p.icon);
-    const facts = Array.isArray(p.accessories) ? p.accessories.map(text).filter(Boolean) : [];
+    const facts = Array.isArray(p.accessories) ? p.accessories.map(displayText).filter(Boolean) : [];
     const visible = showDetail ? facts.filter((fact) => /^.{1,12}$/.test(fact)).slice(0, 1) : facts.slice(0, 3);
     let pane;
     if (showDetail) {
-      const body = text(detail?.markdown) || subtitle || title;
-      const shown = new Set([body, ...visible, ...nodes(detail?.metadata).map((m) => text(m.props.value))]);
+      const body = displayText(detail?.markdown) || subtitle || title;
+      const shown = new Set([body, ...visible, ...nodes(detail?.metadata).map((m) => displayText(m.props.value))]);
       const extra = [...new Set([subtitle, ...facts])].filter((fact) => fact && !shown.has(fact));
       const markdown = [body, extra.join("  \n")].filter(Boolean).join("\n\n");
       pane = (
         <List.Item.Detail
-          markdown={sanitizeMarkdown(markdown) || "No details available"}
+          markdown={displayMarkdown(sanitizeMarkdown(markdown)) || "No details available"}
           metadata={metadata(detail?.metadata, true)}
         />
       );
@@ -135,7 +136,7 @@ export function OpenUIScreen(props: ScreenProps) {
         subtitle={showDetail ? undefined : subtitle}
         icon={Object.hasOwn(Icon, icon) ? Icon[icon as keyof typeof Icon] : link(icon)}
         accessories={visible.map((text) => ({ text }))}
-        actions={panel(props, local, { type: "copy", text: title })}
+        actions={panel(props, local, { type: "copy", text: rawTitle })}
         detail={pane}
       />
     );
@@ -144,7 +145,7 @@ export function OpenUIScreen(props: ScreenProps) {
     if (node.typeName !== "Section") return row(node, i);
     const Section = isGrid ? Grid.Section : List.Section;
     return (
-      <Section key={i} title={text(node.props.title)}>
+      <Section key={i} title={displayText(node.props.title)}>
         {nodes(node.props.items).map(row)}
       </Section>
     );
