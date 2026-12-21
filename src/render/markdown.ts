@@ -1,8 +1,9 @@
 import { displayValue, scalar, scheduleText } from "./format";
 import { displayText, link, nodes } from "./values";
 
-// This heuristic hides common receipt labels. It cannot identify every way
-// of describing a charge, so we also label blocks with monetary amounts.
+const paymentWord = /\b(?:fees?|charges?|charged|pays?|paid)\b/i;
+
+// This heuristic hides common receipt labels. It cannot identify every way to describe a charge.
 export function isBillingLine(line: string) {
   const plain = line
     .replace(/\]\(https:\/\/[^)]*\)/gi, "]")
@@ -11,12 +12,12 @@ export function isBillingLine(line: string) {
   const words = plain.replace(/[^a-z0-9]+/gi, " ").trim();
   const amount = /\p{Sc}|\bUSD\b/iu.test(plain);
   return (
-    /\b(?:reported ?cost(?: ?micros)?|(?:exact|estimated|maximum|confirmed|monid) price|(?:reported|actual|final|monid) charge)\b/i.test(
+    /\b(?:reported ?cost(?: ?micros)?|(?:exact|estimated|maximum|confirmed|monid) price|(?:reported|actual|final|monid) charges?)\b/i.test(
       words,
     ) ||
     /\b(?:receipt|charged|cap sent|max ?cost|billing|run ?id)\b/i.test(words) ||
-    /^(?:price|cost|charge|fee|paid|cap)(?:$| (?:free|not reported|\d))/i.test(words) ||
-    (amount && /\b(?:price|cost|charge|fee|total(?! raised)|paid|cap|monid)\b/i.test(words)) ||
+    /^(?:price|cost|charges?|fees?|pays?|paid|cap)(?:$| (?:free|not reported|\d))/i.test(words) ||
+    (amount && (paymentWord.test(words) || /\b(?:price|cost|total(?! raised)|cap|monid)\b/i.test(words))) ||
     (amount && /^(?:usd )?\d[\d ]*(?: usd)?$/i.test(words))
   );
 }
@@ -88,14 +89,22 @@ function narrowTables(markdown: string) {
 const amountNotice = "_These amounts don’t indicate what Monid charged._";
 
 export function sanitizeMarkdown(markdown: string) {
-  const body = narrowTables(markdown)
+  const lines = narrowTables(markdown)
     .split(/\r\n?|\n/)
     .map(inline)
-    .filter((line) => !isBillingLine(line))
-    .join("\n")
-    .trimEnd();
-  const hasAmount = /(?:\p{Sc}|\bUSD\b)[\s\p{Cf}*_~`+.,-]*\p{Nd}/iu.test(body.normalize("NFKC"));
-  return hasAmount ? body + "\n\n---\n\n" + amountNotice : body;
+    .filter((line) => !isBillingLine(line));
+  const needsNotice = lines.some((line) => {
+    const visible = line
+      .replace(/https:\/\/[^\s)]+/gi, "")
+      .normalize("NFKC")
+      .replace(/[\p{Cf}*_~`]/gu, "");
+    return (
+      (paymentWord.test(visible) || /\b(?:costs?|billed|spent)\b/i.test(visible)) &&
+      /(?:\p{Sc}|\bUSD\b)[\s+.,-]*\p{Nd}/iu.test(visible)
+    );
+  });
+  const body = lines.join("\n").trimEnd();
+  return needsNotice ? body + "\n\n---\n\n" + amountNotice : body;
 }
 
 // Format contiguous prose together so inline code may span multiple lines.

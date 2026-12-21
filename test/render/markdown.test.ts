@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { displayMarkdown, sanitizeMarkdown } from "../../src/render/markdown";
+import { displayMarkdown, isBillingLine, sanitizeMarkdown } from "../../src/render/markdown";
 
 beforeAll(() => vi.useFakeTimers({ now: new Date(2026, 11, 20), toFake: ["Date"] }));
 afterAll(() => vi.useRealTimers());
@@ -41,19 +41,32 @@ it("removes formatted cost claims without losing surrounding lines", () => {
   expect(sanitizeMarkdown(input)).toBe("Hello\nDone");
 });
 
-it("labels amounts in tool text and tables and omits a runId field", () => {
+it("labels only visible amounts with a payment word on the same line", () => {
   const notice = "_These amounts don’t indicate what Monid charged._";
-  for (const body of [
-    "Spent today: $0.00",
-    "Billed $0.02",
-    "Fees: $0.00",
-    "Costs $0.01 per run",
-    "Amount: $0.00",
-    "| Tool | Cost |\n| Weather | $0.00 |",
-  ]) {
+  for (const body of ["Spent today: $0.00", "Billed $0.02", "This lookup costs $0.02", "This lookup COSTS USD 0.02"]) {
     expect.soft(sanitizeMarkdown(body)).toBe(body + "\n\n---\n\n" + notice);
   }
-  expect.soft(sanitizeMarkdown("runId: 01MAAQ...")).toBe("");
+  expect(sanitizeMarkdown("This lookup cost $0.02")).toBe("");
+  expect(sanitizeMarkdown("runId: 01MAAQ...")).toBe("");
+});
+
+it.each(["Fees: $0.00", "Fees: $2.00", "Charges: $5.00", "You will pay $20", "The user pays $20"])(
+  "removes a payment claim without losing adjacent news in %s",
+  (line) => {
+    expect(isBillingLine(line)).toBe(true);
+    expect(sanitizeMarkdown(line + "\nToken Pass now starts at $5")).toBe("Token Pass now starts at $5");
+  },
+);
+
+it.each([
+  "Token Pass now starts at $5",
+  "Token Pass now starts at $5\nWhat it costs",
+  "[Token Pass now starts at $5](https://example.org/costs)",
+  "Prepaid plans start at $10",
+  "Amount: $0.00",
+  "| Tool | Cost |\n| Search | $0.00 |",
+])("omits the charge notice for ordinary prices in %s", (body) => {
+  expect(sanitizeMarkdown(body)).toBe(body);
 });
 
 it("formats dates in prose and table cells but skips invalid dates", () => {

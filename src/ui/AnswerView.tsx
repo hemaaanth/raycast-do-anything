@@ -1,11 +1,13 @@
-import { Action, Clipboard, Form, ActionPanel, Icon, Keyboard, open, showHUD, useNavigation } from "@raycast/api";
+import { Action, Clipboard, Icon, Keyboard, open, showHUD, useNavigation } from "@raycast/api";
 import { useEffect, useMemo, useState } from "react";
 import type { QueryResult, QueryRunner, Receipt, ToolDescriptor } from "../core/contracts";
 import { screenHistory } from "../agent";
 import type { Message } from "../agent/types";
 import { evaluate, type EvaluatedProgram } from "../openui";
 import { OpenUIScreen } from "../render";
-import { answerMarkdown, followUpHistory, routeIntent, withoutProgramPin } from "./answer";
+import { answerMarkdown, displayTitle, followUpHistory, routeIntent, withoutProgramPin } from "./answer";
+import { followUpSuggestions, threadTurns } from "./followUp";
+import { FollowUpView } from "./FollowUpView";
 import type { PinRecord } from "../pins/store";
 import { PinForm } from "./PinForm";
 import { PinSnapshotView } from "./PinSnapshotView";
@@ -68,7 +70,7 @@ export function AnswerView(props: AnswerProps) {
     return () => abort.abort();
   }, [programText]);
 
-  const title = String(program.root?.props.title ?? "") || props.request;
+  const title = displayTitle(program.root) || props.request;
   // Every run of this request, once each.
   const receipts = uniqueReceipts([
     ...(props.receipts ?? []),
@@ -101,7 +103,15 @@ export function AnswerView(props: AnswerProps) {
           title="Ask Follow-Up"
           icon={Icon.Bubble}
           shortcut={{ modifiers: ["cmd"], key: "f" }}
-          target={<FollowUpForm onSubmit={followUp} />}
+          target={
+            <FollowUpView
+              title={title}
+              markdown={answerMarkdown(program.root)}
+              suggestions={followUpSuggestions(program.root, services.owner.ownerEmail)}
+              turns={threadTurns(props.history, props.request, title)}
+              onSubmit={followUp}
+            />
+          }
         />
       }
       {receipts.length ? (
@@ -136,35 +146,5 @@ export function AnswerView(props: AnswerProps) {
       error={error}
       appActions={appActions}
     />
-  );
-}
-
-/** A short form for the next question. The answer so far goes along as history. */
-export function FollowUpForm({ onSubmit }: { onSubmit: (text: string) => void }) {
-  const [error, setError] = useState<string>();
-  return (
-    <Form
-      navigationTitle="Ask Follow-Up"
-      actions={
-        <ActionPanel>
-          <Action.SubmitForm
-            title="Ask"
-            icon={Icon.ArrowRight}
-            onSubmit={({ text }: { text: string }) => {
-              if (!text.trim()) return setError("Type a question.");
-              onSubmit(text.trim());
-            }}
-          />
-        </ActionPanel>
-      }
-    >
-      <Form.TextArea
-        id="text"
-        title="Follow-Up"
-        placeholder="What next?"
-        error={error}
-        onChange={() => setError(undefined)}
-      />
-    </Form>
   );
 }

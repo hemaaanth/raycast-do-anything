@@ -934,7 +934,7 @@ it("moves the cheapest highlight and minimum Stats reading when the ordering cha
 it("shows one heading with a tinted logo before any amount notice", async () => {
   for (const shade of ["black", "white"]) {
     const program = await evaluate(
-      `root = Detail("Example","## Example\\n\\nRevenue grew by $500",[],[],null,"https://example.org/${shade}.svg")`,
+      `root = Detail("Example","## Example\\n\\nThis lookup costs $0.02",[],[],null,"https://example.org/${shade}.svg")`,
       options,
     );
     const screen = OpenUIScreen({ program, onIntent: vi.fn() });
@@ -947,7 +947,7 @@ it("shows one heading with a tinted logo before any amount notice", async () => 
     });
     expect(screen.props.markdown.match(/Example/g)).toHaveLength(1);
     expect(screen.props.markdown).toMatch(
-      /^# Example\n\nRevenue grew by \$500\n\n---\n\n_These amounts.*_(?:\n\n\u200b){3}$/,
+      /^# Example\n\nThis lookup costs \$0\.02\n\n---\n\n_These amounts.*_(?:\n\n\u200b){3}$/,
     );
   }
   const program = await evaluate('root = Detail("Example","## Example\\n\\nSummary")', options);
@@ -1061,6 +1061,30 @@ it("does not expose broken interpolation in a streaming preview or a legacy widg
   expect(visible).toHaveLength(2);
   expect(visible[0].props.title).toBe("undefined, retained");
   expect(visible[1].props.subtitle).toBeUndefined();
+});
+
+it("shows supplied currency for compact dossier fields without labeling news prices as charges", async () => {
+  const program = await evaluate(
+    `root = Detail("Profile","Summary",[Meta("Total raised",Format(p.data.metrics.raised,"money","USD")),Meta("Valuation",Format(p.data.metrics.valuation,"money","USD"))],[],null,null,[Link("News","Token Pass now starts at $5","https://example.org/story"),Link("News","New $10 plan","https://example.org/plan")])
+p = Query("${tool}", {})`,
+    {
+      ...options,
+      queryRunner: async () => ({
+        data: { data: { metrics: { raised: "863M", valuation: "9.3 B" } } },
+        fromCache: true,
+        fetchedAt: 1,
+      }),
+    },
+  );
+  const screen = OpenUIScreen({ program, onIntent: vi.fn() });
+  expect(
+    descendants(screen.props.metadata)
+      .filter((e) => name(e) === "Label")
+      .map((e) => e.props.text),
+  ).toEqual(["$863M", "$9.3B"]);
+  expect(screen.props.markdown).toContain("Token Pass now starts at $5");
+  expect(screen.props.markdown).toContain("New $10 plan");
+  expect(screen.props.markdown).not.toContain("Monid charged");
 });
 
 it("keeps reported USD for compact values through OpenUI and Raycast metadata", async () => {

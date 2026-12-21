@@ -2,13 +2,33 @@
 // One fact per slot: a second fact goes to its own accessory or is dropped.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Receipt } from "../../src/core/contracts";
 import { examples } from "../../src/ui/ask";
 import { daySubtitle, receiptTotal } from "../../src/ui/receipts";
 import { initialSession, sessionReducer, type SessionState } from "../../src/ui/session";
 import { batchHeading, batchRunTitle, plainDetail, workingRows } from "../../src/ui/tools";
 import type { AgentEvent } from "../../src/agent/types";
+import { followUpSuggestions, threadTurns } from "../../src/ui/followUp";
+import { FollowUpList } from "../../src/ui/FollowUpView";
+
+vi.mock("@raycast/api", () => {
+  const component = (name: string, children: Record<string, unknown> = {}) =>
+    Object.assign(() => null, { displayName: name }, children);
+  return {
+    List: component("List", {
+      Item: component("Item", { Detail: component("ItemDetail") }),
+      Section: component("Section"),
+      EmptyView: component("EmptyView"),
+    }),
+    Icon: new Proxy({}, { get: (_, key) => String(key) }),
+    Color: new Proxy({}, { get: (_, key) => String(key) }),
+    Detail: component("Detail"),
+    Keyboard: { Shortcut: { Common: { Copy: { modifiers: ["cmd", "shift"], key: "c" } } } },
+    ActionPanel: component("Actions"),
+    Action: component("Action", { CopyToClipboard: component("Copy"), Push: component("Push") }),
+  };
+});
 
 const dot = "·";
 
@@ -117,5 +137,32 @@ describe("a repaired screen draft is not an error", () => {
   it("stays a red error when it was the final failure", () => {
     const [row] = workingRows(session([failed]));
     expect(row).toMatchObject({ title: "Screen validation failed", icon: "XMarkCircle", tint: "Red" });
+  });
+});
+
+describe("the Follow-Up screen has one fact per slot", () => {
+  it("draws no dot or bar join in any row, section or detail", () => {
+    const root = {
+      type: "element",
+      typeName: "Detail",
+      props: {
+        title: "Example Co",
+        items: [{ type: "element", typeName: "Meta", props: { title: "Stage", value: "Seed" } }],
+        actions: [{ type: "element", typeName: "FollowUp", props: { text: "Who are the founders?" } }],
+      },
+    } as never;
+    const tree = FollowUpList({
+      title: "Example Co",
+      markdown: "# Example Co\n\n- **Stage:** Seed",
+      suggestions: followUpSuggestions(root, "owner"),
+      turns: threadTurns([], "tell me about example co", "Example Co"),
+      text: "founders",
+      onTextChange: () => undefined,
+      onSubmit: () => undefined,
+    });
+    const shown = strings(tree).join("\n");
+    expect(shown).toContain("Who are the founders?");
+    expect(shown).not.toContain(dot);
+    expect(shown).not.toMatch(/ \| | \u2014 /);
   });
 });
