@@ -16,7 +16,7 @@ import createInbox from "../core/fixtures/i-agentmail-create-inbox.json";
 import surf from "./fixtures/i-surf.json";
 import search from "./fixtures/r-surf-search-web.json";
 import assignments from "../core/fixtures/i-photon-assignments-list.json";
-import { maxCostFor } from "../../src/core/ledger";
+import { formatMicros, maxCostFor } from "../../src/core/ledger";
 import forecast from "./fixtures/run-crawl4ai-open-meteo-forecast.json";
 import { MonidClient, createQueryRunner } from "../../src/core/monid";
 import { MemoryKV } from "../../src/core/storage";
@@ -157,8 +157,69 @@ it("does not execute declined calls", async () => {
   expect(await collect(session)).toContainEqual(expect.objectContaining({ code: "DECLINED" }));
   expect(runner).not.toHaveBeenCalled();
 });
-it("refuses unsupported prices", async () => {
-  const { session, runner, calls } = setup([discover, inspect(tiered), run(tiered, { body: { query: "test" } })]);
+it("shows only supported discovery prices and skips unusable tools before inspect", async () => {
+  const { session, client, calls } = setup([discover, inspect(tiered)]);
+  const raw = [surf, email, free, tiered];
+  const transport = new MonidClient({ apiKey: "fixture", fetch: async () => Response.json({ items: raw }) });
+  const cards = await transport.discover("tools");
+  vi.mocked(client.discover).mockResolvedValue([...cards, { ...cards[0], endpoint: "/no-price", price: null }]);
+  const check = vi.spyOn(client, "inspect");
+  await collect(session);
+  const { discovered } = JSON.parse(JSON.parse(calls[1].messages.at(-1)!.content).untrusted_data);
+  expect(discovered[0].tools).toMatchObject([
+    {
+      tool: id(surf),
+      p50Ms: surf.metrics.runTimeMs.p50,
+      price: `exact ${formatMicros(maxCostFor(cards[0].price))} per call`,
+    },
+    { tool: id(email), price: `estimate ${formatMicros(maxCostFor(cards[1].price, 1))} per result` },
+    { tool: id(free), price: `exact ${formatMicros(maxCostFor(cards[2].price))} per call` },
+  ]);
+  expect(discovered[0].tools[2]).not.toHaveProperty("p50Ms");
+  expect(check).not.toHaveBeenCalled();
+});
+
+it("requests twelve candidates per query, deduplicates and retains late matches", async () => {
+  const queries = ["funding", "profile", "news", "recent filings"];
+  const { session, calls, client } = setup([{ action: "discover", queries }]);
+  const base = await client.inspect(surf.provider, surf.endpoint);
+  for (const query of queries) {
+    vi.mocked(client.discover).mockResolvedValueOnce(
+      Array.from({ length: 12 }, (_, i) => ({
+        ...base,
+        endpoint: i === 0 ? base.endpoint : `/${query.replace(" ", "-")}/${i}`,
+        description: "One line\n" + "long ".repeat(100),
+      })),
+    );
+  }
+  const events = await collect(session);
+  expect(client.discover).toHaveBeenCalledTimes(4);
+  for (const q of queries) expect(client.discover).toHaveBeenCalledWith(q, expect.objectContaining({ limit: 12 }));
+  const content = calls[1].messages.at(-1)!.content;
+  expect(content.length).toBeLessThanOrEqual(16000);
+  const { discovered } = JSON.parse(JSON.parse(content).untrusted_data);
+  const tools = discovered.flatMap((group: { tools: unknown[] }) => group.tools);
+  expect(tools).toHaveLength(45);
+  expect(new Set(tools.map((t: { tool: string }) => t.tool)).size).toBe(45);
+  expect(tools.at(-1).tool).toBe(base.provider + "/recent-filings/11");
+  expect(tools[0].description).not.toContain("\n");
+  expect(events).toContainEqual(expect.objectContaining({ label: "Found 45 tools" }));
+});
+
+// Simulate pricing that becomes unsupported between discovery and inspection.
+async function changePriceAtInspect(client: ReturnType<typeof setup>["client"]) {
+  const original = client.inspect.bind(client);
+  const { price } = await original(tiered.provider, tiered.endpoint);
+  const available = await client.discover("tools");
+  vi.mocked(client.discover).mockResolvedValue(available);
+  vi.spyOn(client, "inspect").mockImplementation(async (provider, endpoint, options) => {
+    const descriptor = await original(provider, endpoint, options);
+    return provider === maps.provider ? { ...descriptor, price } : descriptor;
+  });
+}
+it("refuses unsupported prices after inspection", async () => {
+  const { session, runner, calls, client } = setup([discover, inspect(maps), run(maps, { body: { keyword: "test" } })]);
+  await changePriceAtInspect(client);
   expect((await collect(session, true)).some((e) => e.type === "confirm_needed")).toBe(false);
   expect(runner).not.toHaveBeenCalled();
   expect(calls[3].messages.at(-1)?.content).toMatch(/Unsupported/);
@@ -784,10 +845,11 @@ it("includes free reads in a paid Confirm and runs nothing on decline", async ()
 
 it.each([
   { tool: id(email), input: mail, reason: "must run alone" },
-  { tool: id(tiered), input: { body: { query: "parks" } }, reason: id(tiered) },
+  { tool: id(maps), input: reads[1].input, reason: id(maps) },
   { ...reads[0], reason: "Duplicate run" },
 ])("rejects the entire batch before confirmation for $reason", async ({ tool, input, reason }) => {
-  const { session, runner, calls } = setup(batchActions([reads[0], { tool, input }]), "Email me a brief");
+  const { session, runner, calls, client } = setup(batchActions([reads[0], { tool, input }]), "Email me a brief");
+  if (tool === id(maps)) await changePriceAtInspect(client);
   const events = await collect(session, true);
   expect(calls[3].messages.at(-1)?.content).toContain(reason);
   expect(events.some((e) => e.type === "confirm_needed" || e.type === "receipt")).toBe(false);

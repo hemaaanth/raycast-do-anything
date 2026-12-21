@@ -44,6 +44,10 @@ const endpoint = z.looseObject({
   summary: z.string().optional(),
   description: z.string().optional(),
   displayName: z.string().optional(),
+  metrics: z
+    .object({ runTimeMs: z.object({ p50: z.number().nonnegative() }) })
+    .optional()
+    .catch(undefined),
   displayDescription: z.string().optional(),
   input: object.optional(),
   inputSchema: object.optional(),
@@ -58,6 +62,7 @@ function descriptor(item: z.infer<typeof endpoint>): ToolDescriptor {
   return {
     provider: item.provider,
     method: item.method,
+    p50Ms: item.metrics?.runTimeMs.p50,
     categories: item.categories,
     notes: item.notes,
     endpoint: item.endpoint,

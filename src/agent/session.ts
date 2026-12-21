@@ -192,15 +192,27 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
         if (action.action === "discover") {
           yield progress("active", "Finding tools");
           const queries = [...new Set(action.queries)];
-          const lists = await Promise.all(queries.map((q) => deps.monid.discover(q, { limit: 8, signal })));
+          const lists = await Promise.all(queries.map((q) => deps.monid.discover(q, { limit: 12, signal })));
           const found = new Set<string>();
           const groups = lists.map((list, i) => ({
             query: queries[i],
-            tools: list.map((t) => {
+            tools: list.flatMap((t) => {
               const tool = t.provider + t.endpoint;
+              const price = classifyPrice(t.price);
+              if (price.kind === "unsupported" || found.has(tool)) return [];
               discovered.set(tool, t);
               found.add(tool);
-              return { tool, title: t.title, description: modelTool(t).description.slice(0, 400), price: t.price };
+              return [
+                {
+                  tool,
+                  description: (modelTool(t).description || t.title).replace(/\s+/g, " ").trim().slice(0, 140),
+                  price:
+                    price.kind === "exact"
+                      ? `exact ${formatMicros(price.amountMicros)} per call`
+                      : `estimate ${formatMicros(price.unitPriceMicros)} per result`,
+                  p50Ms: t.p50Ms,
+                },
+              ];
             }),
           }));
           messages.push({ role: "user", content: groupObservation("discovered", groups) });

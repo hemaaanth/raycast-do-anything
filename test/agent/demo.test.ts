@@ -112,6 +112,12 @@ it("asks for independent reads in one batch and leaves screen design to OpenUI",
   const prompt = instructions([], 0);
   expect(prompt).toContain("discover together, inspect together");
   expect(prompt).toContain("ONE run action");
+  expect(prompt).toContain("one discover query per kind of fact");
+  expect(prompt).toContain("total raised, valuation, latest round, investors");
+  expect(prompt).toContain("logo, headcount, tech stack");
+  expect(prompt).toContain("general web search");
+  expect(prompt).toContain("exact per-call prices over per-result estimates");
+  expect(prompt).toContain("only one discovered tool per kind of fact");
   expect(prompt).toContain("10 steps and 6 runs");
   expect(prompt).toContain("Every tile must show a real Query value as text");
   expect(prompt).toContain("Never invent facts, prices, costs, recipients, receipts, units or unit symbols");

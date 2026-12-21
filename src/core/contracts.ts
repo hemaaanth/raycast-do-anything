@@ -47,6 +47,8 @@ export interface ToolPrice {
   [field: string]: unknown;
 }
 export interface ToolDescriptor {
+  /** Median runtime in milliseconds, when Monid supplies it. */
+  p50Ms?: number;
   method?: string;
   categories?: string[];
   notes?: string[];

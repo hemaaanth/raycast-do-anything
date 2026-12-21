@@ -6,6 +6,7 @@ const micros = z.number().int().nonnegative();
 const fields = z.record(text, z.unknown());
 const tool = z.object({
   provider: text,
+  p50Ms: z.number().nonnegative().optional(),
   endpoint: text.startsWith("/"),
   title: text,
   description: text,
