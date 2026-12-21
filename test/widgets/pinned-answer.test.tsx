@@ -1,7 +1,8 @@
+import { Children, isValidElement } from "react";
 import { expect, it, vi } from "vitest";
 import type { PinRecord } from "../../src/pins/store";
 import { refreshPin, type PinRefresh } from "../../src/pins/refresh";
-import { OpenUITile } from "../../src/render/tile";
+import { PinnedTile } from "../../src/widgets/pinned-tile";
 import { PinnedAnswer } from "../../src/widgets/pinned-answer";
 
 const hooks = vi.hoisted(() => ({
@@ -25,8 +26,17 @@ vi.mock("react", async (load) => ({
 vi.mock("@raycast/api", () => ({
   Action: "Action",
   ActionPanel: "ActionPanel",
-  Icon: { ArrowRight: "right" },
-  Widget: { List: "Widget.List", EmptyState: "Widget.EmptyState" },
+  Icon: { ArrowRight: "right", ExclamationMark: "warning" },
+  Widget: {
+    List: Object.assign(() => null, { Item: "Widget.List.Item" }),
+    Stats: Object.assign(() => null, { Item: "Widget.Stats.Item" }),
+    Charts: Object.assign(() => null, { Item: "Widget.Charts.Item" }),
+    Gauges: Object.assign(() => null, { Item: "Widget.Gauges.Item" }),
+    Status: "Widget.Status",
+    Timer: "Widget.Timer",
+    Media: "Widget.Media",
+    EmptyState: "Widget.EmptyState",
+  },
 }));
 
 vi.mock("../../src/pins/refresh", () => ({ refreshPin: vi.fn() }));
@@ -78,8 +88,8 @@ it.each([
     expect(pending.props.isLoading).toBe(true);
     expect(pending.props.error).toBeUndefined();
     if (cached?.last) {
-      expect(pending.type).toBe(OpenUITile);
-      expect(OpenUITile(pending.props).props.isLoading).toBe(true);
+      expect(pending.type).toBe(PinnedTile);
+      expect(PinnedTile(pending.props).props.isLoading).toBe(true);
     }
 
     finish({ pin: cached, error: failure });
@@ -90,4 +100,51 @@ it.each([
   } finally {
     cleanup?.();
   }
+});
+
+const entries = [
+  { id: "hi", title: "High", value: "6.7", points: [1, 2], fraction: 0.7 },
+  { id: "lo", title: "Low", value: "-1.6", points: [0, 1], fraction: 0.2 },
+];
+
+it.each(["Stats", "Gauges"] as const)("keeps %s labels and values ahead of the last item's short age", (kind) => {
+  const tile = PinnedTile({
+    spec: { kind, items: entries, replay: false, isLoading: false },
+    age: "5m ago",
+    spend: { reportedMicros: 950, hasUnreported: true },
+    reason: "Daily limit reached.",
+  });
+  const items = Children.toArray(tile.props.children).filter(isValidElement<Record<string, unknown>>);
+  expect(items[0].props.title).toBe("High");
+  expect(items[1].props.title).toBe("Low · 5m ago");
+  expect(items[1].props.tooltip).toBe("Daily limit reached. · Spent today $0.00095 · Charge pending");
+  expect(items[1].props.isStale).toBe(true);
+  if (kind === "Stats") expect(items.map((item) => item.props.value).slice(0, 2)).toEqual(["6.7", "-1.6"]);
+});
+
+it.each(["List", "Charts"] as const)("uses a single accessory to keep all %s titles intact", (kind) => {
+  const tile = PinnedTile({
+    spec: { kind, items: entries, replay: false, isLoading: false },
+    age: "5m ago",
+    reason: "Price changed. Open to approve again.",
+    spend: { reportedMicros: null, hasUnreported: true },
+  });
+  const items = Children.toArray(tile.props.children).filter(isValidElement<Record<string, unknown>>);
+  expect(items.map((item) => item.props.title).slice(0, 2)).toEqual(["High", "Low"]);
+  expect(items[0].props.accessories).toEqual([
+    { text: "5m ago", tooltip: "Price changed. Open to approve again. · Charge pending", icon: "warning" },
+  ]);
+  expect(items[1].props.accessories).toBeUndefined();
+});
+
+it("puts today's reported total and freshness in the native Status subtitle", () => {
+  const spec = { kind: "Status", items: entries.slice(0, 1), replay: false, isLoading: false } as const;
+  const props = { spec: { ...spec, items: [...spec.items] }, age: "5m ago" };
+  expect(PinnedTile({ ...props, spend: { reportedMicros: 3800, hasUnreported: false } }).props).toMatchObject({
+    title: "High",
+    subtitle: "6.7 · 5m ago · Spent today $0.0038",
+  });
+  expect(PinnedTile({ ...props, spend: { reportedMicros: null, hasUnreported: false } }).props.subtitle).toBe(
+    "6.7 · 5m ago",
+  );
 });

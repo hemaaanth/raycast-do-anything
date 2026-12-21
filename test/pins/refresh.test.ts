@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import type { KV, QueryRunner, Receipt, ToolDescriptor } from "../../src/core/contracts";
-import { Ledger } from "../../src/core/ledger";
+import { Ledger, SpendGuard } from "../../src/core/ledger";
 import { MonidClient, createQueryRunner, type PinApproval } from "../../src/core/monid";
 import { FileKV, MemoryKV } from "../../src/core/storage";
 import { refreshPin } from "../../src/pins/refresh";
@@ -10,6 +10,7 @@ import { paidPinMinIntervalSeconds, PinStore, type PinRecord } from "../../src/p
 import weather from "../core/fixtures/i-weather.json";
 import send from "../core/fixtures/i-agentmail-send.json";
 import flight from "./fixtures/i-flight.json";
+import forecast from "./fixtures/run-weather.json";
 
 const now = Date.now;
 const cap = Math.round(weather.price.amount.value * 1_000_000);
@@ -121,6 +122,48 @@ it.each([config, preview])(
     expect(result.spend).toEqual({ reportedMicros: cap - 1, hasUnreported: true });
   },
 );
+
+it("displays the recorded amount after a paid forecast refresh and resets it at UTC midnight", async () => {
+  const kv = new MemoryKV();
+  const pin = saved(await fromFixture(weather), approved());
+  const runStart = Date.parse("2026-12-20T23:59:00Z");
+  pin.last!.fetchedAt = runStart - 3_600_000;
+  pin.programText = `q = Query("${forecast.provider}${forecast.endpoint}", {body: {place: "New York", days: 3}})
+root = List("Forecast", [Item(q.rows[0].weather)], [], Tile("Stats", [Entry("High", q.rows[0].temp_max), Entry("Low", q.rows[0].temp_min)]))`;
+  await new PinStore(kv).savePin(1, pin);
+  vi.useFakeTimers({ now: runStart, toFake: ["Date"] });
+  const options = makeOptions(kv);
+  options.fetch.mockResolvedValueOnce(Response.json(weather)).mockResolvedValueOnce(Response.json(forecast));
+  const result = await refreshPin(1, { ...options, now: Date.now });
+  expect(result.error).toBeUndefined();
+  expect(result.pin?.last?.spec.items.map((item) => item.title)).toEqual(["High", "Low"]);
+  expect(result.pin?.last?.receipts[0]?.reportedCostMicros).toBe(cap);
+  expect(await new Ledger(kv).list()).toEqual([
+    expect.objectContaining({ pinId: pin.id, runId: forecast.runId, reportedCostMicros: cap }),
+  ]);
+  expect(result.spend).toEqual({ reportedMicros: cap, hasUnreported: false });
+
+  vi.setSystemTime(Date.parse("2026-12-21T00:00:00Z"));
+  const nextDay = await refreshPin(1, { ...options, now: Date.now });
+  expect(nextDay.spend).toEqual({ reportedMicros: null, hasUnreported: false });
+  expect(options.fetch).toHaveBeenCalledTimes(2);
+});
+
+it("preserves a reported zero charge alongside an outstanding reservation", async () => {
+  const kv = new MemoryKV();
+  const pin = saved(await fromFixture(weather), approved());
+  pin.last!.fetchedAt = now() - 60_000;
+  await new PinStore(kv).savePin(1, pin);
+  await new Ledger(kv).append(receiptForPin(pin, 0));
+  await new SpendGuard(kv, cap).check(
+    { id: "pending", fingerprint: "pending", pinId: pin.id, mode: "widget-refresh", maxCostMicros: cap },
+    cap,
+  );
+  const options = makeOptions(kv);
+  const result = await refreshPin(1, options);
+  expect(result.spend).toEqual({ reportedMicros: 0, hasUnreported: true, reservedMicros: cap });
+  expect(options.fetch).not.toHaveBeenCalled();
+});
 
 it("keeps the saved spec when live inspect reports a changed price", async () => {
   const kv = new MemoryKV();

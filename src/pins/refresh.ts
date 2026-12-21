@@ -54,9 +54,8 @@ export async function refreshPin(
     const amounts = receipts.flatMap((receipt) =>
       receipt.reportedCostMicros === null ? [] : [receipt.reportedCostMicros],
     );
-    const reported = amounts.reduce((sum, value) => sum + value, 0);
     return {
-      reportedMicros: amounts.length && (reported || !reservedMicros) ? reported : null,
+      reportedMicros: amounts.length ? amounts.reduce((sum, value) => sum + value, 0) : null,
       hasUnreported: reservedMicros > 0 || receipts.length > amounts.length,
       ...(reservedMicros > 0 && { reservedMicros }),
     };
