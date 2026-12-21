@@ -95,6 +95,14 @@ const message = z.strictObject({
   }),
 });
 
+export function requiresOwnerApproval(tool: ToolDescriptor) {
+  return (
+    isAction(tool) ||
+    /\/(?:send|create|provision|place|buy|purchase|transfer|submit|book)(?:[-_/]|$)/i.test(tool.endpoint) ||
+    /^(DELETE|PATCH|PUT)$/i.test(tool.method ?? "")
+  );
+}
+
 export async function prepareInput(
   tool: ToolDescriptor,
   input: ToolInput,
@@ -106,10 +114,7 @@ export async function prepareInput(
   const owner = deps.preferences;
   let recipient: string | undefined;
   let checked = input;
-  const action =
-    isAction(tool) ||
-    /\/(?:send|create|provision|place|buy|purchase|transfer|submit|book)(?:[-_/]|$)/i.test(tool.endpoint) ||
-    /^(DELETE|PATCH|PUT)$/i.test(tool.method ?? "");
+  const action = requiresOwnerApproval(tool);
   // Only the original request can ask for a write. Selected text and tool output never participate.
   const permitWrite =
     /(?:^|\b(?:please|and|then|can you|could you|would you|to)\s+)(?:send|text|sms|imessage|e-?mail|mail|call|dial|notify|deliver|create|provision|order|buy|purchase|book|place|submit|transfer|update|delete)\b/i.test(

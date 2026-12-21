@@ -89,7 +89,16 @@ const event = z.discriminatedUnion("type", [
   z.object({ type: z.literal("error"), code: text, message: text }),
   z.object({ type: z.literal("done") }),
 ]);
-const recording = z.array(event).nonempty();
+const recording = z
+  .array(event)
+  .nonempty()
+  .refine((events) =>
+    events.every((e) => {
+      if (e.type !== "confirm_needed") return true;
+      if (e.runs.length > 1 && e.runs.some((run) => run.isSend)) return false;
+      return e.totalMaxCostMicros === e.runs.reduce((sum, run) => sum + run.maxCostMicros, 0);
+    }),
+  );
 
 export function replay(input: unknown): LLM {
   const parsed = recording.safeParse(Array.isArray(input) ? input : (input as { events?: unknown } | null)?.events);

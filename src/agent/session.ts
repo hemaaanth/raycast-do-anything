@@ -1,12 +1,12 @@
 import { evaluate as expression, isElementNode, type ASTNode } from "@openuidev/lang-core";
-import { randomUUID } from "node:crypto";
-import { classifyPrice, type ActionIntent, type ToolDescriptor, type QueryResult } from "../core/contracts";
-import { maxCostFor, formatMicros } from "../core/ledger";
+import { executeBatch, prepareBatch } from "./batch";
+import { classifyPrice, type ToolDescriptor, type QueryResult } from "../core/contracts";
+import { formatMicros } from "../core/ledger";
 import { MonidError } from "../core/monid";
-import { evaluate, parseProgram, queryKey, OpenUIError } from "../openui";
+import { evaluate, parseProgram, OpenUIError } from "../openui";
 import { bounded } from "../openui/parse";
-import { AgentError, prepareInput, modelTool, emailTool } from "./gates";
-import { instructions, observation, recentHistory, turn } from "./protocol";
+import { AgentError, prepareInput, modelTool } from "./gates";
+import { instructions, groupObservation, recentHistory, turn } from "./protocol";
 import type { AgentRequest, AgentDeps, AgentSession, AgentEvent, Message } from "./types";
 
 function priceLabel(tool: ToolDescriptor) {
@@ -133,7 +133,7 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
     let inputRepairs = 0,
       renderRepairs = 0,
       protocolRepairs = 0;
-    for (let step = 1; step <= 8; step++) {
+    for (let step = 1; step <= 10; step++) {
       signal.throwIfAborted();
       const id = String(step);
       const tools = [...inspected.values()];
@@ -173,6 +173,7 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
       }
       if (action.action === "fail") throw new AgentError("FAILED", action.reason);
       const kind = action.action;
+      let dispatched = false;
       const progress = (status: "active" | "done" | "failed", label: string, detail?: string): AgentEvent => ({
         type: "step",
         kind,
@@ -190,118 +191,77 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
         }
         if (action.action === "discover") {
           yield progress("active", "Finding tools");
-          const list = await deps.monid.discover(action.q, { limit: 8, signal });
-          for (const tool of list) discovered.set(tool.provider + tool.endpoint, tool);
-          messages.push({
-            role: "user",
-            content: observation(
-              list.map((t) => ({
-                tool: t.provider + t.endpoint,
-                title: t.title,
-                description: modelTool(t).description.slice(0, 400),
-                price: t.price,
-              })),
-            ),
-          });
-          yield progress("done", `Found ${list.length} tool${list.length === 1 ? "" : "s"}`);
+          const queries = [...new Set(action.queries)];
+          const lists = await Promise.all(queries.map((q) => deps.monid.discover(q, { limit: 8, signal })));
+          const found = new Set<string>();
+          const groups = lists.map((list, i) => ({
+            query: queries[i],
+            tools: list.map((t) => {
+              const tool = t.provider + t.endpoint;
+              discovered.set(tool, t);
+              found.add(tool);
+              return { tool, title: t.title, description: modelTool(t).description.slice(0, 400), price: t.price };
+            }),
+          }));
+          messages.push({ role: "user", content: groupObservation("discovered", groups) });
+          yield progress("done", `Found ${found.size} tool${found.size === 1 ? "" : "s"}`);
           continue;
         }
         if (action.action === "inspect") {
-          yield progress("active", "Checking inputs and price");
-          const match = discovered.get(action.tool);
-          if (!match) throw new AgentError("INVALID_INPUT", "Discover the tool before inspection.");
-          const tool = await deps.monid.inspect(match.provider, match.endpoint, { signal });
-          if (tool.provider + tool.endpoint !== action.tool) throw new AgentError("UNBOUND", "Tool identity changed.");
-          inspected.set(action.tool, tool);
-          messages.push({
-            role: "user",
-            content: observation({
-              tool: action.tool,
+          const names = [...new Set(action.tools)];
+          const matches = names.map((name) => {
+            const match = discovered.get(name);
+            if (!match) throw new AgentError("INVALID_INPUT", "Discover " + name + " before inspection.");
+            return match;
+          });
+          const checks = names.map((tool, i) => ({ id: names.length === 1 ? id : id + ":" + (i + 1), tool }));
+          for (const check of checks) yield { ...progress("active", "Checking inputs and price"), ...check };
+          const details = await Promise.all(matches.map((t) => deps.monid.inspect(t.provider, t.endpoint, { signal })));
+          const schemas = details.map((tool, i) => {
+            const name = names[i];
+            if (tool.provider + tool.endpoint !== name) throw new AgentError("UNBOUND", "Tool identity changed.");
+            inspected.set(name, tool);
+            return {
+              tool: name,
               inputSchema: modelTool(tool).inputSchema,
               price: tool.price,
               pricing: priceLabel(tool),
-            }),
+            };
           });
-          yield progress("done", priceLabel(tool), action.tool);
+          messages.push({ role: "user", content: groupObservation("inspected", schemas) });
+          for (const [i, check] of checks.entries())
+            yield { ...progress("done", schemas[i].pricing, check.tool), ...check };
           continue;
         }
 
-        yield progress("active", "Checking tool input");
-        const descriptor = inspected.get(action.tool);
-        if (!descriptor) throw new AgentError("INVALID_INPUT", "Inspect the discovered tool first.");
-        if (executed.size >= 3) throw new AgentError("RUN_LIMIT", "Reached the limit of three tool runs.");
-        const { tool, ...prepared } = await prepareInput(
-          descriptor,
-          action.input,
+        const { plans, runs, totalMaxCostMicros, needsApproval } = await prepareBatch(
+          action.runs,
+          inspected,
+          executed,
           input.request,
           deps,
           signal,
-          action.maxResults,
         );
-        const classification = classifyPrice(tool.price);
-        const email = action.tool === emailTool;
-        if (email && (classification.kind !== "estimate" || tool.price?.flatFee))
-          throw new AgentError(
-            "BLOCKED",
-            "Email needs a per-recipient price. Check the tool price before trying again.",
-          );
-        if (classification.kind === "unsupported")
-          throw new AgentError("UNSUPPORTED", "Unsupported pricing. Pick another tool.");
-        const maxResults = email ? 1 : action.maxResults;
-        if (classification.kind === "estimate" && !maxResults)
-          throw new AgentError("INVALID_INPUT", "Set maxResults before using a per-result tool.");
-        const maxCostMicros = maxCostFor(tool.price, maxResults);
-        const intent: Extract<ActionIntent, { type: "run_tool" }> = {
-          type: "run_tool",
-          provider: tool.provider,
-          endpoint: tool.endpoint,
-          input: prepared.input,
-        };
-        const query = { tool: intent.provider + intent.endpoint, args: intent.input };
-        const key = queryKey(query);
-        if (executed.has(key)) throw new AgentError("INVALID_INPUT", "Already run. Render the existing result.");
-        const idempotencyKey = randomUUID();
-        const needsApproval = prepared.isSend || classification.kind === "estimate" || maxCostMicros > 0;
         if (needsApproval) {
           const approval = new Promise<boolean>((resolve) => {
             pending = { id, resolve };
           });
           pause();
-          yield {
-            type: "confirm_needed",
-            id,
-            runs: [structuredClone({ tool, ...prepared, classification, maxCostMicros, maxResults, idempotencyKey })],
-            totalMaxCostMicros: maxCostMicros,
-          };
+          yield { type: "confirm_needed", id, runs: structuredClone(runs), totalMaxCostMicros };
           if (!(await approval)) throw new AgentError("DECLINED", "Run declined.");
         }
         signal.throwIfAborted();
-        yield progress("active", "Running " + action.tool);
-        signal.throwIfAborted();
-        // Keep the agent timer paused through an approved run. The runner owns its deadline.
-        let result: QueryResult;
+        dispatched = true;
+        for (const plan of plans) executed.add(plan.key);
         try {
-          const runner = deps.makeQueryRunner({ query, idempotencyKey, maxCostMicros, maxResults });
-          result = await runner(query, { mode: "interactive", signal });
+          const results = yield* executeBatch(plans, id, deps, signal, seed);
+          if (!results) return;
+          messages.push({ role: "user", content: groupObservation("results", results) });
         } finally {
           if (needsApproval) resume();
         }
-        executed.add(key);
-        if (result.receipt) yield { type: "receipt", receipt: result.receipt };
-        if (email) {
-          // The receipt is the final screen. Do not pass send output back to the model.
-          if (!result.receipt)
-            throw new AgentError("MISSING_RECEIPT", "Check Monid Receipts before retrying this email.");
-          yield progress("done", "Email submitted");
-          return;
-        }
-        if (!prepared.isSend) seed[key] = result;
-        messages.push({
-          role: "user",
-          content: observation({ completed: action.tool, read: !prepared.isSend, data: result.data }),
-        });
-        yield progress("done", "Ran " + action.tool);
       } catch (error) {
+        if (dispatched) throw error;
         yield progress(
           "failed",
           {
@@ -322,7 +282,7 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
         throw error;
       }
     }
-    throw new AgentError("STEP_LIMIT", "Reached eight steps. Try a narrower request.");
+    throw new AgentError("STEP_LIMIT", "Reached ten steps. Try a narrower request.");
   }
 
   function cancel(reason = new AgentError("CANCELLED", "Request cancelled.")) {

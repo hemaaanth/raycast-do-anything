@@ -8,11 +8,15 @@ import {
   type AgentDeps,
   type StreamRequest,
 } from "../../src/agent";
-import type { QueryResult, QueryRunner, Receipt } from "../../src/core/contracts";
+import type { QueryRunner, Receipt } from "../../src/core/contracts";
 import * as monidApi from "../../src/core/monid";
 import inboxes from "../core/fixtures/i-agentmail-list-inboxes.json";
 import emptyInboxes from "../core/fixtures/r0-agentmail-list-inboxes.json";
 import createInbox from "../core/fixtures/i-agentmail-create-inbox.json";
+import surf from "./fixtures/i-surf.json";
+import search from "./fixtures/r-surf-search-web.json";
+import assignments from "../core/fixtures/i-photon-assignments-list.json";
+import { maxCostFor } from "../../src/core/ledger";
 import forecast from "./fixtures/run-crawl4ai-open-meteo-forecast.json";
 import { MonidClient, createQueryRunner } from "../../src/core/monid";
 import { MemoryKV } from "../../src/core/storage";
@@ -42,7 +46,7 @@ const ownerEmail = "owner@example.com";
 const mail = { body: { subject: "A note", text: "Hello" } };
 
 function setup(actions: (object | string)[], request = "Find available platforms") {
-  const fixtures = [free, weather, maps, email, sms, imessage, tiered, createInbox, inboxes];
+  const fixtures = [surf, assignments, free, weather, maps, email, sms, imessage, tiered, createInbox, inboxes];
   const client = new MonidClient({
     apiKey: "fixture",
     fetch: async (_url, init) => {
@@ -207,10 +211,15 @@ it.each(["needs_owner_email", "needs_inbox"] as const)(
   },
 );
 
-it("uses the last screen for email, refreshes the price and ends at the runner receipt", async () => {
+it("emails a multi-Query brief with a separate fresh Confirm and ends at its receipt", async () => {
+  const previous = await collect(scriptedReads().session, true);
+  const answer = previous.find((event) => event.type === "program")!;
+  const history = [
+    { role: "user" as const, content: "Build a local brief" },
+    { role: "assistant" as const, content: answer.text },
+    ...screenHistory(answer.seed),
+  ];
   const { deps, client, runner, makeQueryRunner } = setup([]);
-  const weatherResult: QueryResult = { data: forecast.output, fetchedAt: 1, fromCache: false };
-  const history = screenHistory({ weather: weatherResult });
   const inboxId = "sender@example.com";
   const ensureEmail = vi.spyOn(monidApi, "ensureOwnerEmail").mockResolvedValueOnce({ status: "ready", inboxId });
   const inspectSpy = vi.spyOn(client, "inspect");
@@ -238,22 +247,23 @@ it("uses the last screen for email, refreshes the price and ends at the runner r
       if (turns === 1) yield JSON.stringify(discover);
       else if (turns === 2) yield JSON.stringify(inspect(email));
       else {
-        const { last_screen } = JSON.parse(JSON.parse(messages[0].content).untrusted_data);
-        const { rows } = last_screen[0] as typeof forecast.output;
-        yield JSON.stringify(
-          run(email, { body: { subject: "Forecast", text: rows.map((r) => r.date + " " + r.weather).join("\n") } }),
-        );
+        const { last_screen } = JSON.parse(JSON.parse(messages[2].content).untrusted_data);
+        const text = last_screen.map((result: { summary: string }) => result.summary).join("\n");
+        yield JSON.stringify({
+          action: "run",
+          runs: [{ tool: id(email), input: { body: { subject: "Brief", text } }, purpose: "Email the brief" }],
+        });
       }
     },
   };
-  const session = startAgent({ request: "Email me this forecast", history }, deps);
+  const session = startAgent({ request: "Email me this brief", history }, deps);
   const events: AgentEvent[] = [];
-  const input = {
-    body: { subject: "Forecast", text: forecast.output.rows.map((r) => r.date + " " + r.weather).join("\n") },
-  };
+  const input = { body: { subject: "Brief", text: reads.map((r) => r.purpose).join("\n") } };
   for await (const event of session.events) {
     events.push(event);
     if (event.type === "confirm_needed") {
+      expect(event.runs).toHaveLength(1);
+      expect(event.totalMaxCostMicros).toBe(event.runs[0].maxCostMicros);
       expect(event.runs[0].input).toEqual(input);
       expect(event.runs[0]).toMatchObject({
         recipient: ownerEmail,
@@ -268,7 +278,8 @@ it("uses the last screen for email, refreshes the price and ends at the runner r
     }
   }
   expect(events.find((e) => e.type === "error")).toBeUndefined();
-  expect(events.find((e) => e.type === "receipt")?.receipt).toEqual(receipt);
+  expect(events.filter((e) => e.type === "confirm_needed")).toHaveLength(1);
+  expect(events.filter((e) => e.type === "receipt").map((e) => e.receipt)).toEqual([receipt]);
   expect(makeQueryRunner).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ query: { tool: id(email), args: input }, maxResults: 1, maxCostMicros: 1000 }),
   );
@@ -353,17 +364,23 @@ it("repairs changed query arguments without a second charge", async () => {
   expect(events.find((e) => e.type === "program")?.text).toContain("days:3");
   expect(runner).toHaveBeenCalledOnce();
 });
-it("stops at eight turns and three runs", async () => {
-  const steps = setup(Array(9).fill(discover));
+it("stops at ten turns and six individual runs across batches", async () => {
+  const steps = setup(Array(11).fill(discover));
   expect(await collect(steps.session)).toContainEqual(expect.objectContaining({ code: "STEP_LIMIT" }));
-  expect(steps.calls).toHaveLength(8);
+  expect(steps.calls).toHaveLength(10);
+  const batch = (...keywords: string[]) => ({
+    action: "run",
+    runs: keywords.map((keyword) => ({ tool: id(maps), input: { body: { keyword } } })),
+  });
   const runs = setup([
     discover,
-    inspect(weather),
-    ...[1, 2, 3, 4].map((days) => run(weather, { body: { days, place: "New York" } })),
+    inspect(maps),
+    batch("parks", "cafes", "schools", "museums"),
+    batch("hotels", "restaurants"),
+    batch("libraries"),
   ]);
   expect(await collect(runs.session, true)).toContainEqual(expect.objectContaining({ code: "RUN_LIMIT" }));
-  expect(runs.runner).toHaveBeenCalledTimes(3);
+  expect(runs.runner).toHaveBeenCalledTimes(6);
 });
 it("cancels during approval and times out a stalled stream", async () => {
   const { session, runner } = setup([discover, inspect(weather), run(weather, paid)]);
@@ -599,10 +616,10 @@ q = Query("${id(free)}", {}, {})`);
   expect((await collect(session)).some((e) => e.type === "program")).toBe(true);
 });
 
-it("reserves both requests and the previous program before clipping oversized forecast data", async () => {
+it("preserves both requests and the program when screen data exceeds the budget", async () => {
   const { deps, calls } = setup([{ action: "fail", reason: "end" }]);
-  const previous = "Weather in New York for 3 days",
-    request = "Email me this forecast";
+  const previous = "Local conditions for 3 days",
+    request = "Email me this brief";
   const text = paidScreen.split("\n").slice(1).join("\n");
   const history = [
     { role: "user" as const, content: previous },
@@ -619,4 +636,243 @@ it("reserves both requests and the previous program before clipping oversized fo
   const screen = JSON.parse(messages[2].content);
   expect(screen.truncated).toBe(true);
   for (const row of forecast.output.rows) expect(screen.untrusted_data).toContain(row.date);
+});
+
+const reads = [
+  { tool: id(surf), input: { queryParams: { q: "local events" } }, purpose: "Latest news" },
+  { tool: id(maps), input: { body: { keyword: "museums" } }, purpose: "Places to visit" },
+  { tool: id(weather), input: forecast.input, purpose: "Local conditions" },
+];
+function batchActions(runs: { tool: string; input: object }[]) {
+  return [
+    { action: "discover", queries: ["local events", "places", "local conditions"] },
+    { action: "inspect", tools: runs.map((r) => r.tool) },
+    { action: "run", runs },
+  ];
+}
+function brief(runs: { tool: string; input: object }[]) {
+  const queries = runs.map((r, i) => `q${i} = Query("${r.tool}", ${JSON.stringify(r.input)}, {})`);
+  const facts = runs.map((_, i) => `Meta("Source ${i + 1}", q${i}.summary)`);
+  return render(`root = Detail("Brief", q0.summary, [${facts.join(",")}], [Pin()], tile)
+${queries.join("\n")}
+tile = Tile("List", [Entry("First", q0.summary)])`);
+}
+function scriptedReads(failure?: string) {
+  const successful = reads.filter((r) => r.tool !== failure);
+  const test = setup([...batchActions(reads), brief(successful)]);
+  const started: string[] = [];
+  test.makeQueryRunner.mockImplementation((confirmation) => async (query) => {
+    started.push(query.tool);
+    await Promise.resolve();
+    if (started.length !== reads.length) throw new Error("Calls were serialized");
+    if (query.tool === failure) throw new monidApi.MonidError("UPSTREAM");
+    const { tool, purpose } = reads.find((r) => r.tool === query.tool)!;
+    const split = tool.indexOf("/");
+    const receipt: Receipt = {
+      provider: tool.slice(0, split),
+      endpoint: tool.slice(split),
+      runId: tool,
+      source: "live",
+      status: "COMPLETED",
+      maxCostMicros: confirmation.maxCostMicros,
+      reportedCostMicros: tool === id(surf) ? search.receipt.reportedCostMicros : null,
+      startedAt: 1,
+      finishedAt: 2,
+    };
+    const rows = Array.from({ length: 100 }, (_, i) => ({ name: purpose + i, description: "x".repeat(500) }));
+    return { data: { summary: purpose, rows }, fromCache: false, fetchedAt: 2, receipt };
+  });
+  return { ...test, started };
+}
+
+it("approves three parallel reads once, records each receipt and validates a three-Query screen", async () => {
+  const { session, started, makeQueryRunner, calls, client, deps } = scriptedReads();
+  const events: AgentEvent[] = [];
+  for await (const event of session.events) {
+    events.push(event);
+    if (event.type === "confirm_needed") {
+      expect(started).toEqual([]);
+      const caps = event.runs.map((r) => maxCostFor(r.tool.price));
+      expect(caps.every((value) => value > 0)).toBe(true);
+      expect(event.runs.map((r) => r.maxCostMicros)).toEqual(caps);
+      expect(event.totalMaxCostMicros).toBe(caps.reduce((a, b) => a + b, 0));
+      expect(event.runs.map((r) => r.purpose)).toEqual(reads.map((r) => r.purpose));
+      session.confirm(event.id, true);
+    }
+  }
+  const approvals = events.filter((e) => e.type === "confirm_needed");
+  expect(approvals).toHaveLength(1);
+  const changed = { ...approvals[0], totalMaxCostMicros: approvals[0].runs[0].maxCostMicros };
+  expect(replay([changed]).replay?.[0]).toMatchObject({ type: "error", code: "INVALID_REPLAY" });
+  const keys = approvals[0].runs.map((r) => r.idempotencyKey);
+  expect(new Set(keys).size).toBe(3);
+  expect(makeQueryRunner.mock.calls.map(([c]) => c.idempotencyKey)).toEqual(keys);
+  expect(client.discover).toHaveBeenCalledTimes(3);
+  expect(calls).toHaveLength(4);
+  expect(events.filter((e) => e.type === "receipt")).toHaveLength(3);
+  const steps = events.filter((e) => e.type === "step" && e.kind === "run");
+  for (const { tool } of reads) {
+    expect(steps.filter((e) => "tool" in e && e.tool === tool)).toMatchObject([
+      { status: "active" },
+      { status: "done", ms: expect.any(Number) },
+    ]);
+  }
+  expect(steps).toContainEqual(
+    expect.objectContaining({ tool: id(surf), costMicros: search.receipt.reportedCostMicros }),
+  );
+  expect(steps.find((e) => "tool" in e && e.tool === id(maps) && e.status === "done")).not.toHaveProperty("costMicros");
+  const message = calls[3].messages.at(-1)!.content;
+  expect(message.length).toBeLessThanOrEqual(16000);
+  const preview = JSON.parse(message);
+  expect(preview.truncated).toBe(true);
+  const { results } = JSON.parse(preview.untrusted_data);
+  for (const [i, r] of reads.entries()) {
+    expect(results[i].data.rows[0].name).toBe(r.purpose + "0");
+    expect(results[i].data.rows.length).toBeLessThan(100);
+  }
+  const answer = events.find((e) => e.type === "program")!;
+  expect(Object.keys(answer.seed)).toHaveLength(3);
+  for (const result of Object.values(answer.seed)) expect((result.data as { rows: unknown[] }).rows).toHaveLength(100);
+  const queryRunner = vi.fn<QueryRunner>();
+  const screen = await evaluate(answer.text, { ...answer, mode: "preview", queryRunner });
+  expect(screen.queries).toHaveLength(3);
+  expect(queryRunner).not.toHaveBeenCalled();
+  deps.llm = replay({ events });
+  const playback = await collect(startAgent({ request: "Replay" }, deps));
+  expect(playback.every((e) => e.replay)).toBe(true);
+  expect(playback.find((e) => e.type === "confirm_needed")).toMatchObject(approvals[0]);
+  expect(playback.filter((e) => e.type === "receipt").map((e) => e.receipt.source)).toEqual([
+    "replay",
+    "replay",
+    "replay",
+  ]);
+  expect(started).toHaveLength(3);
+});
+
+it("keeps two successful results and reports the failed tool without a charge", async () => {
+  const { session, calls } = scriptedReads(id(maps));
+  const events = await collect(session, true);
+  expect(events.filter((e) => e.type === "receipt")).toHaveLength(2);
+  const failed = events.find((e) => e.type === "step" && e.status === "failed");
+  expect(failed).toMatchObject({ tool: id(maps), detail: expect.stringContaining("provider") });
+  expect(failed).not.toHaveProperty("costMicros");
+  const results = JSON.parse(JSON.parse(calls[3].messages.at(-1)!.content).untrusted_data).results;
+  expect(results[1]).toMatchObject({ failed: id(maps), code: "UPSTREAM", reason: expect.stringContaining("provider") });
+  const answer = events.find((e) => e.type === "program")!;
+  expect(Object.keys(answer.seed)).toHaveLength(2);
+  expect(answer.text).not.toContain(id(maps));
+});
+
+it("runs an all-free batch without Confirm", async () => {
+  const runs = [free, assignments].map((t) => ({ tool: id(t), input: {} }));
+  const { session, runner } = setup([...batchActions(runs), brief(runs)]);
+  const events = await collect(session);
+  expect(events.some((e) => e.type === "confirm_needed")).toBe(false);
+  expect(runner).toHaveBeenCalledTimes(2);
+  expect(events.some((e) => e.type === "program")).toBe(true);
+});
+
+it("includes free reads in a paid Confirm and runs nothing on decline", async () => {
+  const { session, runner } = setup(batchActions([reads[0], { tool: id(free), input: {} }]));
+  const events = await collect(session);
+  const confirm = events.find((e) => e.type === "confirm_needed")!;
+  expect(confirm.runs[1].maxCostMicros).toBe(0);
+  expect(confirm.totalMaxCostMicros).toBe(confirm.runs[0].maxCostMicros);
+  expect(events).toContainEqual(expect.objectContaining({ code: "DECLINED" }));
+  expect(runner).not.toHaveBeenCalled();
+});
+
+it.each([
+  { tool: id(email), input: mail, reason: "must run alone" },
+  { tool: id(tiered), input: { body: { query: "parks" } }, reason: id(tiered) },
+  { ...reads[0], reason: "Duplicate run" },
+])("rejects the entire batch before confirmation for $reason", async ({ tool, input, reason }) => {
+  const { session, runner, calls } = setup(batchActions([reads[0], { tool, input }]), "Email me a brief");
+  const events = await collect(session, true);
+  expect(calls[3].messages.at(-1)?.content).toContain(reason);
+  expect(events.some((e) => e.type === "confirm_needed" || e.type === "receipt")).toBe(false);
+  expect(runner).not.toHaveBeenCalled();
+});
+
+it("includes the bounded per-result estimate in the total and passes its limit to core", async () => {
+  const runs = [reads[1], { tool: id(surf), input: { queryParams: { q: "events", limit: 3 } }, maxResults: 3 }];
+  const { session, client, makeQueryRunner } = setup([...batchActions(runs), brief(runs)]);
+  const inspectTool = client.inspect.bind(client);
+  const { price } = await inspectTool(email.provider, email.endpoint);
+  vi.spyOn(client, "inspect").mockImplementation(async (provider, endpoint, options) => {
+    const tool = await inspectTool(provider, endpoint, options);
+    return provider === surf.provider ? { ...tool, price } : tool;
+  });
+  const events = await collect(session, true);
+  const confirms = events.filter((e) => e.type === "confirm_needed");
+  expect(confirms).toHaveLength(1);
+  const cap = maxCostFor(price, 3);
+  const { runs: approved, totalMaxCostMicros } = confirms[0];
+  expect(approved[1]).toMatchObject({ classification: { kind: "estimate" }, maxResults: 3, maxCostMicros: cap });
+  expect(totalMaxCostMicros).toBe(approved[0].maxCostMicros + cap);
+  expect(makeQueryRunner.mock.calls[1][0]).toMatchObject({ maxResults: 3, maxCostMicros: cap });
+});
+
+it.each([[], Array(5).fill(reads[0]), [{ ...reads[0], purpose: "x".repeat(61) }]])(
+  "rejects malformed run lists before any runner is created (case %#)",
+  async (...runs) => {
+    const action = { action: "run", runs };
+    const { session, makeQueryRunner } = setup([action, action]);
+    expect(await collect(session, true)).toContainEqual(expect.objectContaining({ code: "MALFORMED_OUTPUT" }));
+    expect(makeQueryRunner).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps approved inputs and caps separate from the displayed copy", async () => {
+  const { session, makeQueryRunner } = scriptedReads();
+  let key: string | undefined;
+  for await (const event of session.events) {
+    if (event.type !== "confirm_needed") continue;
+    const first = event.runs[0];
+    key = first.idempotencyKey;
+    first.input.queryParams = { q: "changed" };
+    first.maxCostMicros = 0;
+    first.idempotencyKey = "changed";
+    event.runs.pop();
+    session.confirm(event.id, true);
+    session.confirm(event.id, true);
+  }
+  expect(makeQueryRunner).toHaveBeenCalledTimes(3);
+  expect(makeQueryRunner.mock.calls[0][0]).toMatchObject({
+    idempotencyKey: key,
+    query: { tool: reads[0].tool, args: reads[0].input },
+    maxCostMicros: search.receipt.maxCostMicros,
+  });
+});
+
+it("keeps the agent timer paused until the last approved result settles", async () => {
+  vi.useFakeTimers();
+  try {
+    const { session, deps, runner } = setup([...batchActions(reads), brief(reads)]);
+    deps.timeoutMs = 1000;
+    const started: string[] = [];
+    runner.mockImplementation(async ({ tool }, { signal }) => {
+      started.push(tool);
+      await new Promise((resolve) => setTimeout(resolve, tool === reads[0].tool ? 20_000 : 500));
+      signal?.throwIfAborted();
+      return { data: { summary: tool }, fromCache: false, fetchedAt: Date.now() };
+    });
+    const events: AgentEvent[] = [];
+    const collectAll = (async () => {
+      for await (const event of session.events) {
+        events.push(event);
+        if (event.type === "confirm_needed") session.confirm(event.id, true);
+      }
+    })();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(started).toHaveLength(3);
+    expect(events.filter((e) => e.type === "step" && e.kind === "run" && e.status === "done")).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(19_500);
+    await collectAll;
+    expect(events.filter((e) => e.type === "step" && e.kind === "run" && e.status === "done")).toHaveLength(3);
+    expect(events.find((e) => e.type === "error")).toBeUndefined();
+    expect(events.some((e) => e.type === "program")).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });
