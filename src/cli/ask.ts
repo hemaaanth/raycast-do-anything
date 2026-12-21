@@ -48,9 +48,16 @@ export async function ask(request: string, client: MonidClient, kv: KV, recordPa
   try {
     events: for await (const event of session.events) {
       switch (event.type) {
-        case "step":
-          console.log(stripVTControlCharacters([event.status, event.label, event.detail].filter(Boolean).join(" · ")));
+        case "step": {
+          const parts = [event.status, event.label, event.detail];
+          if (event.tool && !event.label.includes(event.tool) && event.detail !== event.tool)
+            parts.splice(1, 0, event.tool);
+          if (event.kind === "run" && event.status === "done")
+            parts.push("Charged " + formatMicros(event.costMicros ?? null));
+          if (event.ms !== undefined) parts.push(event.ms + " ms");
+          console.log(stripVTControlCharacters(parts.filter(Boolean).join(" · ")));
           break;
+        }
         case "ask_user": {
           console.log(stripVTControlCharacters(event.question));
           const values: Record<string, string> = {};
@@ -67,30 +74,27 @@ export async function ask(request: string, client: MonidClient, kv: KV, recordPa
         }
         case "confirm_needed": {
           for (const run of event.runs) {
-            console.log(
-              JSON.stringify(
-                {
-                  tool: run.tool.provider + run.tool.endpoint,
-                  input: run.input,
-                  recipient: run.recipient,
-                  idempotencyKey: run.idempotencyKey,
-                },
-                null,
-                2,
-              ),
-            );
-            const price = run.classification;
-            const quantity = run.maxResults === 1 ? "1 result" : `up to ${run.maxResults} results`;
-            console.log(
-              price.kind === "estimate"
-                ? `Estimated price, billed per result. ${formatMicros(price.unitPriceMicros)} each for ${quantity}. Actual charges can exceed the estimate.`
-                : "Exact price " + formatMicros(price.amountMicros),
-            );
-            console.log(
-              `Monid maxCost ${formatMicros(run.maxCostMicros)} · CLI daily cap ${formatMicros(dailyCapMicros)}`,
-            );
+            const { classification, maxResults, input, recipient, idempotencyKey } = run;
+            const quantity = maxResults === 1 ? "1 result" : `up to ${maxResults} results`;
+            const price =
+              classification.kind === "estimate"
+                ? `Estimated price, billed per result. ${formatMicros(classification.unitPriceMicros)} each for ${quantity}. Actual charges can exceed the estimate.`
+                : "Exact price " +
+                  formatMicros(classification.amountMicros) +
+                  (run.maxCostMicros === 0 ? " (free)" : "");
+            const parts = [
+              run.tool.provider + run.tool.endpoint,
+              price,
+              "Monid maxCost " + formatMicros(run.maxCostMicros),
+              run.purpose,
+              JSON.stringify({ input, recipient, idempotencyKey }),
+            ];
+            console.log(stripVTControlCharacters(parts.filter(Boolean).join(" · ")));
           }
-          console.log("Total maxCost " + formatMicros(event.totalMaxCostMicros));
+          const total = event.runs.some((run) => run.classification.kind === "estimate") ? "Estimated total" : "Total";
+          console.log(
+            `${total} ${formatMicros(event.totalMaxCostMicros)} · CLI daily cap ${formatMicros(dailyCapMicros)}`,
+          );
           if (event.totalMaxCostMicros > dailyCapMicros) {
             console.error("Set DAILY_SPEND_CAP_USD to allow this price.");
             session.confirm(event.id, false);
