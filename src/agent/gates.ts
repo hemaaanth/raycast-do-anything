@@ -11,6 +11,7 @@ export class AgentError extends Error {
   constructor(
     readonly code: string,
     message: string,
+    readonly tool?: string,
   ) {
     super(message);
   }
@@ -20,7 +21,12 @@ function validate(tool: ToolDescriptor, input: ToolInput, maxResults?: number) {
   try {
     validateBounds(tool, input, maxResults);
   } catch (error) {
-    throw new AgentError("INVALID_INPUT", error instanceof Error ? error.message : "Check the requested result limit.");
+    const reason = error instanceof Error ? error.message : "Check the requested result limit.";
+    const hint =
+      tool.price?.type === "PER_RESULT"
+        ? " Set maxResults and a matching input limit (maxResults, max_results, limit or numResults). If none fits the schema, choose a per-call tool."
+        : "";
+    throw new AgentError("INVALID_INPUT", reason + hint);
   }
   const schema = tool.inputSchema;
   const ajv = addFormats(new Ajv2020({ strict: false, ownProperties: true }));
@@ -31,8 +37,12 @@ function validate(tool: ToolDescriptor, input: ToolInput, maxResults?: number) {
       .filter((key) => ["body", "queryParams", "pathParams"].includes(key))
       .map((key) => [key, {}]),
   );
-  if (!check(input) || !check({ ...empty, ...input }))
-    throw new AgentError("INVALID_INPUT", ajv.errorsText(check.errors).slice(0, 500));
+  if (!check(input) || !check({ ...empty, ...input })) {
+    const extra = check.errors?.[0]?.params.additionalProperty;
+    const reason = ajv.errorsText(check.errors);
+    const field = typeof extra === "string" && /^[a-zA-Z0-9_.-]+$/.test(extra) ? " (" + extra + ")" : "";
+    throw new AgentError("INVALID_INPUT", (reason + field).slice(0, 500));
+  }
 }
 
 const email = z.strictObject({

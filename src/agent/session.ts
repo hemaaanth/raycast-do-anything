@@ -174,7 +174,11 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
       if (action.action === "fail") throw new AgentError("FAILED", action.reason);
       const kind = action.action;
       let dispatched = false;
-      const progress = (status: "active" | "done" | "failed", label: string, detail?: string): AgentEvent => ({
+      const progress = (
+        status: "active" | "done" | "failed",
+        label: string,
+        detail?: string,
+      ): Extract<AgentEvent, { type: "step" }> => ({
         type: "step",
         kind,
         id,
@@ -274,21 +278,35 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
         }
       } catch (error) {
         if (dispatched) throw error;
-        yield progress(
-          "failed",
-          {
-            run: "Run stopped",
-            inspect: "Inspection failed",
-            discover: "Discovery failed",
-            render: "Screen validation failed",
-          }[kind],
-        );
+        const tool =
+          (error instanceof AgentError ? error.tool : undefined) ??
+          (action.action === "run" ? action.runs.map((r) => r.tool).join(", ") : undefined);
+        const reason = error instanceof Error ? error.message : "Check the tool input.";
+        const detail = tool ? tool + " · " + reason : reason;
+        if (kind === "run") {
+          // No runner started. Keep the reason in the recording without marking a tool as failed.
+          if (error instanceof AgentError && error.code === "DECLINED") throw error;
+          yield { ...progress("done", "Adjusting plan", detail), kind: "inspect", tool };
+        } else {
+          yield progress(
+            "failed",
+            {
+              inspect: "Inspection failed",
+              discover: "Discovery failed",
+              render: "Screen validation failed",
+            }[kind],
+          );
+        }
         if (
           (error instanceof OpenUIError && renderRepairs++ < 1) ||
           (error instanceof AgentError &&
             (error.code === "UNSUPPORTED" || (error.code === "INVALID_INPUT" && inputRepairs++ < 1)))
         ) {
-          messages.push({ role: "user", content: "Correct the last action. " + error.message });
+          const correction =
+            kind === "run"
+              ? "Nothing in this batch ran. Fix the named tool or replace it and resubmit the batch. "
+              : "Correct the last action. ";
+          messages.push({ role: "user", content: correction + detail });
           continue;
         }
         throw error;

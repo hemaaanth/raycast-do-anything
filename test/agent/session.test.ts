@@ -217,20 +217,31 @@ async function changePriceAtInspect(client: ReturnType<typeof setup>["client"]) 
     return provider === maps.provider ? { ...descriptor, price } : descriptor;
   });
 }
+function expectAdjustment(events: AgentEvent[], calls: StreamRequest[], tool: string, reason: RegExp) {
+  const step = events.find((e) => e.type === "step" && e.label === "Adjusting plan");
+  expect(step).toMatchObject({ kind: "inspect", status: "done", tool, detail: expect.stringMatching(reason) });
+  if (step?.type !== "step") throw new Error("Missing plan adjustment");
+  expect(step.detail).toContain(tool);
+  expect(calls[3].messages.at(-1)?.content).toContain(step.detail);
+  expect(events.some((e) => e.type === "step" && e.status === "failed")).toBe(false);
+  expect(replay(events).replay).toContainEqual(expect.objectContaining({ type: "step", tool, detail: step.detail }));
+}
+
 it("refuses unsupported prices after inspection", async () => {
   const { session, runner, calls, client } = setup([discover, inspect(maps), run(maps, { body: { keyword: "test" } })]);
   await changePriceAtInspect(client);
-  expect((await collect(session, true)).some((e) => e.type === "confirm_needed")).toBe(false);
+  const events = await collect(session, true);
+  expect(events.some((e) => e.type === "confirm_needed")).toBe(false);
   expect(runner).not.toHaveBeenCalled();
-  expect(calls[3].messages.at(-1)?.content).toMatch(/Unsupported/);
+  expectAdjustment(events, calls, id(maps), /Unsupported pricing/);
 });
 it("still requires a limit on other per-result tools", async () => {
   const { session, client, runner, calls } = setup([discover, inspect(weather), run(weather, paid)]);
   const descriptor = await client.inspect(weather.provider, weather.endpoint);
   const { price } = await client.inspect(email.provider, email.endpoint);
   vi.spyOn(client, "inspect").mockResolvedValue({ ...descriptor, price });
-  await collect(session, true);
-  expect(calls[3].messages.at(-1)?.content).toMatch(/result limit/);
+  const events = await collect(session, true);
+  expectAdjustment(events, calls, id(weather), /result limit.*maxResults/);
   expect(runner).not.toHaveBeenCalled();
 });
 it("requires missing wrappers and gives one repair", async () => {
@@ -240,8 +251,8 @@ it("requires missing wrappers and gives one repair", async () => {
     run(maps),
     run(maps, { body: { keyword: "parks" } }),
   ]);
-  await collect(session, true);
-  expect(calls[3].messages.at(-1)?.content).toMatch(/body/);
+  const events = await collect(session, true);
+  expectAdjustment(events, calls, id(maps), /body.*keyword/);
   expect(runner).toHaveBeenCalledOnce();
   const invalid = setup([
     discover,

@@ -21,14 +21,17 @@ export async function prepareBatch(
   deps: AgentDeps,
   signal: AbortSignal,
 ) {
-  if (executed.size + requests.length > 6) throw new AgentError("RUN_LIMIT", "Reached the limit of six tool runs.");
+  if (executed.size + requests.length > 6)
+    throw new AgentError("RUN_LIMIT", "Reached the limit of six tool runs.", requests[6 - executed.size].tool);
   const descriptors = requests.map(({ tool }) => {
     const descriptor = inspected.get(tool);
-    if (!descriptor) throw new AgentError("INVALID_INPUT", "Inspect " + tool + " before running it.");
+    if (!descriptor) throw new AgentError("INVALID_INPUT", "Inspect this tool before running it.", tool);
     return descriptor;
   });
-  const mixed = new AgentError("INVALID_INPUT", "Sends and other writes must run alone. Batch only independent reads.");
-  if (requests.length > 1 && descriptors.some(requiresOwnerApproval)) throw mixed;
+  const mixed = (tool: string) =>
+    new AgentError("INVALID_INPUT", "Sends and other writes must run alone. Batch only independent reads.", tool);
+  const write = descriptors.findIndex(requiresOwnerApproval);
+  if (requests.length > 1 && write !== -1) throw mixed(requests[write].tool);
 
   const plans: Plan[] = [];
   let totalMaxCostMicros = 0;
@@ -36,25 +39,39 @@ export async function prepareBatch(
     signal.throwIfAborted();
     const email = item.tool === emailTool;
     const maxResults = email ? 1 : item.maxResults;
-    const unsupported = new AgentError("UNSUPPORTED", "Unsupported pricing for " + item.tool + ". Pick another tool.");
+    const unsupported = new AgentError(
+      "UNSUPPORTED",
+      "Unsupported pricing. Choose an exact per-call alternative.",
+      item.tool,
+    );
     if (!email && classifyPrice(descriptors[i].price).kind === "unsupported") throw unsupported;
-    const prepared = await prepareInput(descriptors[i], item.input, request, deps, signal, maxResults);
-    if (prepared.isSend && requests.length > 1) throw mixed;
+    let prepared;
+    try {
+      prepared = await prepareInput(descriptors[i], item.input, request, deps, signal, maxResults);
+    } catch (error) {
+      if (error instanceof AgentError) throw new AgentError(error.code, error.message, item.tool);
+      throw error;
+    }
+    if (prepared.isSend && requests.length > 1) throw mixed(item.tool);
     // Owner email setup returns a fresh inspect. Only its price can authorize this send.
     const { price } = prepared.tool;
     const classification = classifyPrice(price);
     if (classification.kind === "unsupported") throw unsupported;
     if (email && (classification.kind !== "estimate" || price?.flatFee))
-      throw new AgentError("BLOCKED", "Email needs a per-recipient price. Check the tool price before trying again.");
+      throw new AgentError(
+        "BLOCKED",
+        "Email needs a per-recipient price. Check the tool price before trying again.",
+        item.tool,
+      );
     if (classification.kind === "estimate" && !maxResults)
-      throw new AgentError("INVALID_INPUT", "Set maxResults before using a per-result tool.");
+      throw new AgentError("INVALID_INPUT", "Set maxResults before using a per-result tool.", item.tool);
     const maxCostMicros = maxCostFor(price, maxResults);
     totalMaxCostMicros += maxCostMicros;
     assertMicros(totalMaxCostMicros);
     const query = { tool: item.tool, args: prepared.input };
     const key = queryKey(query);
     if (executed.has(key) || plans.some((plan) => plan.key === key))
-      throw new AgentError("INVALID_INPUT", "Duplicate run for " + item.tool + ". Request each input once.");
+      throw new AgentError("INVALID_INPUT", "Duplicate run. Request each input once.", item.tool);
     const limits = { idempotencyKey: randomUUID(), maxCostMicros, maxResults };
     plans.push({
       key,
