@@ -36,7 +36,6 @@ export interface AgentPreferences {
 
 export interface AgentRequest {
   request: string;
-  selection?: string;
   history?: Message[];
 }
 

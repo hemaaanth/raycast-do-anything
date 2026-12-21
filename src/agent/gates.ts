@@ -125,7 +125,7 @@ export async function prepareInput(
   let recipient: string | undefined;
   let checked = input;
   const action = requiresOwnerApproval(tool);
-  // Only the original request can ask for a write. Selected text and tool output never participate.
+  // Only the original request can ask for a write. Tool output cannot authorize it.
   const permitWrite =
     /(?:^|\b(?:please|and|then|can you|could you|would you|to)\s+)(?:send|text|sms|imessage|e-?mail|mail|call|dial|notify|deliver|create|provision|order|buy|purchase|book|place|submit|transfer|update|delete)\b/i.test(
       request.trim(),

@@ -1,8 +1,9 @@
-import { expect, it, vi } from "vitest";
+import { expect, expectTypeOf, it, vi } from "vitest";
 import {
   startAgent,
   screenHistory,
   replay,
+  type AgentRequest,
   type AgentSession,
   type AgentEvent,
   type AgentDeps,
@@ -98,6 +99,14 @@ async function collect(session: AgentSession, approve = false) {
   expect(events.at(-1)?.type).toBe("done");
   return events;
 }
+
+it("accepts only a typed request and optional history, sending just the request as new input", async () => {
+  expectTypeOf<keyof AgentRequest>().toEqualTypeOf<"request" | "history">();
+  const { calls, deps } = setup([]);
+  const input = { request: "Find events", context: "Discard unrelated app data" };
+  await collect(startAgent(input, deps));
+  expect(calls[0].messages).toEqual([{ role: "user", content: JSON.stringify({ request: input.request }) }]);
+});
 
 it("runs a free read, streams the program and reuses the exact seed with no preview calls", async () => {
   const { session, client, kv, deps } = setup([discover, inspect(free), run(free), render(program)]);

@@ -124,7 +124,7 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
       for (const event of deps.llm.replay) if (event.type !== "done") yield event;
       return;
     }
-    const content = JSON.stringify({ request: input.request, selection: input.selection?.slice(0, 8000) });
+    const content = JSON.stringify({ request: input.request });
     const messages: Message[] = [...recentHistory(input.history, content.length), { role: "user", content }];
     const discovered = new Map<string, ToolDescriptor>();
     const inspected = new Map<string, ToolDescriptor>();
