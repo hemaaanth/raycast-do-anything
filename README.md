@@ -108,9 +108,9 @@ The agent picks the tools for each request, and the Confirm always shows the rea
 
 ### Verification status
 
-Checked on Dec 21, 2026, at commit `103eaa6`.
+Checked on Dec 21, 2026, at commit `af37b53`.
 
-- **Fresh clone on macOS:** `npm ci`, `npm run typecheck`, `npm run lint`, `npm test` (670 tests in 40 files) and `npm run build` pass.
+- **Fresh clone on macOS:** `npm ci`, `npm run typecheck`, `npm run lint`, `npm test` (694 tests in 41 files) and `npm run build` pass.
 - **Live from the CLI:** the first four requests and the chained script in the table above ran against live Monid and the live model, with the tools and charges shown.
 - **Live in Raycast 2.18.1:** the dossier with its one Confirm and its Receipts, the follow-up screen, the email follow-up with its own Confirm, the flight list, the Pin, the Root Search widget and the chained script with its capped Confirm and four receipts all ran in Raycast on a Mac. The screenshots and the video are from those runs.
 - **Independent review:** a separate reviewer read every change. Every must-fix finding is fixed.
