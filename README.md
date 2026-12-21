@@ -11,13 +11,13 @@ A Raycast extension that runs real-world tools through Monid and renders answers
 Type any request into Raycast (or select text in any app and run the **Ask About Selection** command to pass it as optional context). The agent discovers and inspects matching tools in Monid (`discover` → `inspect`) and picks the right calls.
 
 ![Ask screen](docs/shots/01-ask.png)
-![Working screen](docs/shots/02-working.png)
 
 ### 2. Confirm + real price
 
 Free reads run immediately. Every paid call and every send pauses on one small Confirm screen filled from Monid `inspect`: the tool with its icon, the input in a few words, and one price tag. A fixed-price tool shows an **Exact** tag. A tool billed per result shows an **Est.** tag, and **Inspect Details** (⌘I) says that an estimate is not a hard limit. ⌘I also shows every input and the full message before a send. Press ↵ and the run starts at once in the Working list. The extension then renders the result as native Raycast components and shows the charge that Monid reports.
 
 ![Confirm screen](docs/shots/03-confirm.png)
+![Working screen after approval](docs/shots/02-working.png)
 ![Native OpenUI answer screen](docs/shots/04-answer.png)
 ![Monid billing receipt](docs/shots/05-receipt.png)
 
@@ -44,18 +44,19 @@ The runs below executed live on macOS with Anthropic `claude-sonnet-5-5` and liv
 | `surf /search/web` | `$0.006` | Paid web search confirmed and billed |
 | `jinko /flights/schedule` | `$0.00` | Free flight schedule read (no Confirm screen needed) |
 | `agentmail /create-inboxes` | `$1.00` (one time) | Sending inbox provisioned with Confirm screen |
-| `agentmail /send-messages` | `$0.001` | Email delivered to owner's own address (first send from new sender landed in spam) |
+| `agentmail /send-messages` | `$0.001` | Email sent to the owner's own address. The owner confirmed the first one arrived; it landed in spam |
 
 ### Verification status
 
 Checked on Dec 20, 2026.
 
-- **Live in Raycast 2.16.2 on a real Mac:** every screen above ran against live Monid with real charges: Ask, Working, Confirm, the native answer, the receipt, the pin form and the Root Search widget. The screenshots are from those runs.
-- **Live email:** a real email was sent from the Confirm screen in Raycast to the owner's own address, and it arrived. Monid reported a charge of `$0.001`. The first email from the new sender landed in spam.
+- **Live in Raycast 2.18.1 on a real Mac:** every screen above ran against live Monid with real charges: Ask, Confirm, Working, the native answer, the receipt, the pin form and the Root Search widget. The screenshots are from those runs.
+- **Live email:** a real email was sent from the Confirm screen in Raycast to the owner's own address. Monid reported the run as completed and charged `$0.001`. The owner confirmed that an earlier send through the CLI arrived. That first email from the new sender landed in spam.
+- **Ask About Selection:** tried live both ways. With text selected in another app, the text shows as context. With nothing selected, the extension says so and offers the clipboard text.
 - **Closing mid-run:** after approval, pressing ↵ again, leaving the Working list, and closing the whole Raycast window were each tried live. Each time there was exactly one run, and its receipt was recorded.
 - **Automated checks:** `typecheck`, `lint`, 390 tests and the Raycast build pass on macOS.
 - **Tested with recorded responses only:** recovery when the response to the one-time inbox purchase is lost. A live test costs $1.00 per try.
-- **In the code, not tested live:** sends to a phone number, the OpenAI-compatible provider, and Replay (the offline mode used when no Monid key is set).
+- **In the code, not tested live:** sends to a phone number, the Raycast AI and OpenAI-compatible providers, and Replay (the offline mode used when no Monid key is set). All live runs used the Anthropic provider.
 - **Known limit:** a number appears without a unit when the Monid tool reports none. The weather tool is one such tool. The extension never adds a unit by itself.
 
 ## Safety rules
