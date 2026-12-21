@@ -117,7 +117,11 @@ it("asks for independent reads in one batch and leaves screen design to OpenUI",
   expect(prompt).toContain("logo, headcount, tech stack");
   expect(prompt).toContain("general web search");
   expect(prompt).toContain("exact per-call prices over per-result estimates");
-  expect(prompt).toContain("only one discovered tool per kind of fact");
+  expect(prompt).toContain("Do not stop at the first match");
+  expect(prompt).toContain("covering every kind for one Confirm");
+  expect(prompt).toContain("Inspect the cheapest matching tool first");
+  expect(prompt).toContain("only if inspect shows the cheaper one cannot answer");
+  expect(prompt).toContain("require a price field in the results");
   expect(prompt).toContain("10 steps and 6 runs");
   expect(prompt).toContain("Every tile must show a real Query value as text");
   expect(prompt).toContain("Never invent facts, prices, costs, recipients, receipts, units or unit symbols");

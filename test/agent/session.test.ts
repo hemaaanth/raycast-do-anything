@@ -15,6 +15,7 @@ import inboxes from "../core/fixtures/i-agentmail-list-inboxes.json";
 import emptyInboxes from "../core/fixtures/r0-agentmail-list-inboxes.json";
 import createInbox from "../core/fixtures/i-agentmail-create-inbox.json";
 import surf from "./fixtures/i-surf.json";
+import flight from "./fixtures/i-flight.json";
 import search from "./fixtures/r-surf-search-web.json";
 import assignments from "../core/fixtures/i-photon-assignments-list.json";
 import { Ledger, formatMicros, maxCostFor, parseUsd } from "../../src/core/ledger";
@@ -47,7 +48,7 @@ const ownerEmail = "owner@example.com";
 const mail = { body: { subject: "A note", text: "Hello" } };
 
 function setup(actions: (object | string)[], request = "Find available platforms") {
-  const fixtures = [surf, assignments, free, weather, maps, email, sms, imessage, tiered, createInbox, inboxes];
+  const fixtures = [surf, flight, assignments, free, weather, maps, email, sms, imessage, tiered, createInbox, inboxes];
   const client = new MonidClient({
     apiKey: "fixture",
     fetch: async (_url, init) => {
@@ -166,9 +167,9 @@ it("does not execute declined calls", async () => {
   expect(await collect(session)).toContainEqual(expect.objectContaining({ code: "DECLINED" }));
   expect(runner).not.toHaveBeenCalled();
 });
-it("shows only supported discovery prices and skips unusable tools before inspect", async () => {
+it("lists exact calls cheapest first, separates per-result prices and skips unusable tools before inspect", async () => {
   const { session, client, calls } = setup([discover, inspect(tiered)]);
-  const raw = [surf, email, free, tiered];
+  const raw = [surf, email, free, tiered, maps];
   const transport = new MonidClient({ apiKey: "fixture", fetch: async () => Response.json({ items: raw }) });
   const cards = await transport.discover("tools");
   vi.mocked(client.discover).mockResolvedValue([...cards, { ...cards[0], endpoint: "/no-price", price: null }]);
@@ -176,16 +177,25 @@ it("shows only supported discovery prices and skips unusable tools before inspec
   await collect(session);
   const { discovered } = JSON.parse(JSON.parse(calls[1].messages.at(-1)!.content).untrusted_data);
   expect(discovered[0].tools).toMatchObject([
+    { tool: id(free), price: `exact ${formatMicros(maxCostFor(cards[2].price))} per call` },
+    { tool: id(maps), price: `exact ${formatMicros(maxCostFor(cards[4].price))} per call` },
     {
       tool: id(surf),
       p50Ms: surf.metrics.runTimeMs.p50,
       price: `exact ${formatMicros(maxCostFor(cards[0].price))} per call`,
     },
     { tool: id(email), price: `estimate ${formatMicros(maxCostFor(cards[1].price, 1))} per result` },
-    { tool: id(free), price: `exact ${formatMicros(maxCostFor(cards[2].price))} per call` },
   ]);
-  expect(discovered[0].tools[2]).not.toHaveProperty("p50Ms");
+  expect(discovered[0].tools[0]).not.toHaveProperty("p50Ms");
   expect(check).not.toHaveBeenCalled();
+});
+
+it("passes the inspected output description and exclusions to the model before choosing a fare source", async () => {
+  const { session, calls } = setup([discover, inspect(flight)], "Find the cheapest nonstop flights");
+  await collect(session);
+  const inspected = JSON.parse(JSON.parse(calls[2].messages.at(-1)!.content).untrusted_data).inspected;
+  expect(inspected[0]).toMatchObject({ description: flight.summary, notes: flight.notes });
+  expect(inspected[0].description).toContain("No prices.");
 });
 
 it("requests twelve candidates per query, deduplicates and retains late matches", async () => {
@@ -726,7 +736,7 @@ const reads = [
 ];
 function batchActions(runs: { tool: string; input: object }[]) {
   return [
-    { action: "discover", queries: ["local events", "places", "local conditions"] },
+    { action: "discover", queries: ["local events", "places", "local conditions"].slice(0, runs.length) },
     { action: "inspect", tools: runs.map((r) => r.tool) },
     { action: "run", runs },
   ];
@@ -765,6 +775,54 @@ function scriptedReads(failure?: string) {
   });
   return { ...test, started };
 }
+
+it.each([1, 2])("repairs a plan covering only %i of three searches before the first Confirm", async (count) => {
+  const [research, inspectAll, runAll] = batchActions(reads);
+  const partial = reads.slice(0, count);
+  const { session, calls, runner } = setup(
+    [
+      research,
+      { action: "inspect", tools: partial.map((r) => r.tool) },
+      { action: "run", runs: partial },
+      inspectAll,
+      runAll,
+      brief(reads),
+    ],
+    "Prepare a local brief covering events, places and conditions",
+  );
+  const events = await collect(session, true);
+  const correction = calls[3].messages.at(-1)!.content;
+  expect(correction).toContain("missing facts");
+  expect(correction).toContain("ONE run action");
+  const approvals = events.filter((e) => e.type === "confirm_needed");
+  expect(approvals).toHaveLength(1);
+  expect(approvals[0].runs.map((r) => id(r.tool))).toEqual(reads.map((r) => r.tool));
+  expect(runner).toHaveBeenCalledTimes(3);
+  expect(events.filter((e) => e.type === "step" && e.label === "Adjusting plan")).toHaveLength(1);
+  expect(events.some((e) => e.type === "program")).toBe(true);
+});
+
+it("rechecks a broad request even when the model began with only one search", async () => {
+  const { session, calls, runner } = setup(
+    [discover, inspect(surf), { action: "run", runs: [reads[0]] }, ...batchActions(reads), brief(reads)],
+    "Prepare a dossier on local activities",
+  );
+  const events = await collect(session, true);
+  expect(calls[3].messages.at(-1)!.content).toContain("missing facts");
+  expect(events.filter((e) => e.type === "confirm_needed").map((e) => e.runs.length)).toEqual([3]);
+  expect(runner).toHaveBeenCalledTimes(3);
+});
+
+it("reviews coverage once when one tool supplies multiple facts", async () => {
+  const planned = { action: "discover", queries: ["headlines", "publication dates"] };
+  const oneRead = { action: "run", runs: [reads[0]] };
+  const { session, calls, runner } = setup([planned, inspect(surf), oneRead, oneRead, brief([reads[0]])]);
+  const events = await collect(session, true);
+  expect(events.filter((e) => e.type === "confirm_needed")).toHaveLength(1);
+  expect(events.some((e) => e.type === "program")).toBe(true);
+  expect(calls).toHaveLength(5);
+  expect(runner).toHaveBeenCalledOnce();
+});
 
 it("approves three parallel reads once, records each receipt and validates a three-Query screen", async () => {
   const { session, started, makeQueryRunner, calls, client, deps } = scriptedReads();

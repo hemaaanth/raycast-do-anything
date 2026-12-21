@@ -16,6 +16,16 @@ function priceLabel(tool: ToolDescriptor) {
   return "Price: " + formatMicros(price.amountMicros) + " per call";
 }
 
+// Compare like prices only. Preserve discovery relevance for ties.
+function comparePrice(left: ToolDescriptor, right: ToolDescriptor) {
+  const a = classifyPrice(left.price);
+  const b = classifyPrice(right.price);
+  if (a.kind === "unsupported") return b.kind === "unsupported" ? 0 : 1;
+  if (b.kind === "unsupported") return -1;
+  if (a.kind === "exact") return b.kind === "exact" ? a.amountMicros - b.amountMicros : -1;
+  return b.kind === "estimate" ? a.unitPriceMicros - b.unitPriceMicros : 1;
+}
+
 // OpenUI stores actions in conditional expressions as Comp nodes until evaluation.
 // Check every visible instance, then validate the branches that had no instance.
 function* buttons(root: unknown, parsed: unknown): Generator<Record<string, unknown>> {
@@ -130,6 +140,9 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
     const inspected = new Map<string, ToolDescriptor>();
     const seed: Record<string, QueryResult> = {};
     const executed = new Set<string>();
+    const broadRequest = /\b(?:dossier|comparison|brief\s+(?:for|on|about|covering))\b/i.test(input.request);
+    let plannedFacts = 1;
+    let reviewedCoverage = false;
     let inputRepairs = 0,
       renderRepairs = 0,
       protocolRepairs = 0;
@@ -197,10 +210,12 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
           yield progress("active", "Finding tools");
           const queries = [...new Set(action.queries)];
           const lists = await Promise.all(queries.map((q) => deps.monid.discover(q, { limit: 12, signal })));
+          // A narrower follow-up search must not erase the original research plan.
+          plannedFacts = Math.max(plannedFacts, queries.length);
           const found = new Set<string>();
           const groups = lists.map((list, i) => ({
             query: queries[i],
-            tools: list.flatMap((t) => {
+            tools: list.toSorted(comparePrice).flatMap((t) => {
               const tool = t.provider + t.endpoint;
               const price = classifyPrice(t.price);
               if (price.kind === "unsupported" || found.has(tool)) return [];
@@ -237,9 +252,12 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
             const name = names[i];
             if (tool.provider + tool.endpoint !== name) throw new AgentError("UNBOUND", "Tool identity changed.");
             inspected.set(name, tool);
+            const model = modelTool(tool);
             return {
               tool: name,
-              inputSchema: modelTool(tool).inputSchema,
+              description: model.description,
+              notes: model.notes,
+              inputSchema: model.inputSchema,
               price: tool.price,
               pricing: priceLabel(tool),
             };
@@ -258,6 +276,24 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
           deps,
           signal,
         );
+        // One output can cover several facts. Ask once before approval and never
+        // add paid calls automatically or combine a write with reads.
+        const checkCoverage = runs.length < plannedFacts || (broadRequest && runs.length === 1);
+        if (checkCoverage && !reviewedCoverage && !executed.size && !runs.some((run) => run.isSend)) {
+          reviewedCoverage = true;
+          const detail =
+            plannedFacts > 1
+              ? `Checking ${runs.length} ${runs.length === 1 ? "read" : "reads"} against ${plannedFacts} searches.`
+              : "Checking whether one read covers the full request.";
+          yield { ...progress("done", "Adjusting plan", detail), kind: "inspect" };
+          messages.push({
+            role: "user",
+            content:
+              detail +
+              " Nothing ran. Check each requested fact and discovery query against the inspected outputs. Discover and inspect the cheapest suitable tools for missing facts, then resubmit all independent reads in ONE run action. Skip redundant calls and keep sends separate.",
+          });
+          continue;
+        }
         if (needsApproval) {
           const approval = new Promise<boolean>((resolve) => {
             pending = { id, resolve };
