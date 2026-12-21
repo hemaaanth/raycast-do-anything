@@ -126,7 +126,7 @@ export function ConfirmView(props: ConfirmProps) {
           id="tool"
           icon={{ source: Icon[look.icon], tintColor: Color[look.tint] }}
           title={label.title}
-          subtitle={[label.provider, summary].filter(Boolean).join(" · ")}
+          subtitle={[label.subtitle, summary].filter(Boolean).join(" · ")}
           accessories={[
             {
               tag: { value: priceTag(price), color: price.kind === "exact" ? Color.Green : Color.Orange },
@@ -209,7 +209,7 @@ export function BatchConfirmView(props: BatchConfirmProps) {
               id={item.id}
               icon={{ source: Icon[look.icon], tintColor: Color[look.tint] }}
               title={label.title}
-              subtitle={label.provider}
+              subtitle={label.subtitle}
               accessories={[
                 { tag: { value: tag.value, color: Color[tag.tint] }, tooltip: priceTooltip(item.price, item.tool) },
               ]}

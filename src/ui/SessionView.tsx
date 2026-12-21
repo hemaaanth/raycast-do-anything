@@ -24,8 +24,8 @@ import { DailyLimitView } from "./DailyLimitView";
 import { errorAction, errorMessage, errorTitle, overDailyLimit } from "./errors";
 import { OwnerEmailSetupView } from "./OwnerEmailSetupView";
 import { isAgentMailSend } from "./plan";
-import { receiptLines } from "./receipts";
-import { ReceiptView } from "./ReceiptView";
+import { receiptLines, uniqueReceipts } from "./receipts";
+import { ReceiptView, RequestReceipts } from "./ReceiptView";
 import type { Services } from "./services";
 import {
   askFields,
@@ -150,35 +150,14 @@ export function SessionView({ services, request }: Props) {
       // Email needs a one-time setup. Show it in place; "Send Email Now" runs this request again.
       if (errorAction(view.code) === "email") return <OwnerEmailSetupView services={services} request={request} />;
       return (
-        <List navigationTitle="Do Anything">
-          <List.EmptyView
-            icon={{ source: Icon.ExclamationMark, tintColor: Color.Orange }}
-            title={errorTitle(view.code)}
-            description={errorMessage(view.code, view.message)}
-            actions={
-              <ActionPanel>
-                {errorAction(view.code) === "preferences" ? (
-                  <Action title="Open Extension Preferences" icon={Icon.Gear} onAction={openExtensionPreferences} />
-                ) : errorAction(view.code) === "imessage" ? (
-                  <Action.Push
-                    title="Connect Messages"
-                    icon={Icon.Message}
-                    target={<OwnerSetupView services={services} />}
-                  />
-                ) : (
-                  <Action.Push
-                    title="Try Again"
-                    icon={Icon.ArrowClockwise}
-                    target={<SessionView services={services} request={request} />}
-                  />
-                )}
-                {errorAction(view.code) === "preferences" ? null : (
-                  <Action.CopyToClipboard title="Copy Error" content={`${view.code}: ${view.message}`} />
-                )}
-              </ActionPanel>
-            }
-          />
-        </List>
+        <RunErrorView
+          services={services}
+          request={request}
+          code={view.code}
+          message={view.message}
+          receipts={state.receipts}
+          runs={state.confirm?.decision === "approved" ? state.confirm.runs : undefined}
+        />
       );
   }
 
@@ -525,5 +504,71 @@ function AskUserForm(props: { event: AskEvent; onSubmit: (values: Record<string,
         />
       ))}
     </Form>
+  );
+}
+
+/** The note on the error screen when tools of this request already ran at Monid. */
+export const chargedNote = "Tools ran and were charged. See Receipts.";
+
+/**
+ * The error screen. When a run of this request already has a receipt, it says so and offers
+ * View Receipts first, so a person never thinks a failed request cost nothing.
+ */
+export function RunErrorView({
+  services,
+  request,
+  code,
+  message,
+  receipts,
+  runs,
+}: {
+  services: Services;
+  request: AgentRequest;
+  code: string;
+  message: string;
+  receipts: readonly Receipt[];
+  runs?: Parameters<typeof RequestReceipts>[0]["runs"];
+}) {
+  const action = errorAction(code);
+  const unique = uniqueReceipts(receipts);
+  const charged = unique.length ? unique : undefined;
+  return (
+    <List navigationTitle="Do Anything">
+      <List.EmptyView
+        icon={{ source: Icon.ExclamationMark, tintColor: Color.Orange }}
+        title={errorTitle(code)}
+        description={charged ? `${errorMessage(code, message)}\n\n${chargedNote}` : errorMessage(code, message)}
+        actions={
+          <ActionPanel>
+            {charged ? (
+              <Action.Push
+                title="View Receipts"
+                icon={Icon.Receipt}
+                shortcut={{ modifiers: ["cmd", "shift"], key: "r" }}
+                target={<RequestReceipts receipts={charged} runs={runs} />}
+              />
+            ) : null}
+            {action === "preferences" ? (
+              <Action title="Open Extension Preferences" icon={Icon.Gear} onAction={openExtensionPreferences} />
+            ) : action === "imessage" ? (
+              <Action.Push
+                title="Connect Messages"
+                icon={Icon.Message}
+                target={<OwnerSetupView services={services} />}
+              />
+            ) : (
+              <Action.Push
+                title="Try Again"
+                icon={Icon.ArrowClockwise}
+                target={<SessionView services={services} request={request} />}
+              />
+            )}
+            {action === "preferences" ? null : (
+              <Action.CopyToClipboard title="Copy Error" content={`${code}: ${message}`} />
+            )}
+          </ActionPanel>
+        }
+      />
+    </List>
   );
 }

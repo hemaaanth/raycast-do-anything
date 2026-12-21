@@ -102,24 +102,30 @@ export function receiptCostTag(receipt: Receipt): { value: string; tint: "Green"
 }
 
 /**
- * The total of the runs' reported charges. A run without a reported charge is never guessed:
- * the total then says "Cost not reported" too.
+ * The total of the runs' reported charges, never a guess. A run still in progress counts as pending,
+ * for example "$0.0055 + 1 pending". "Cost not reported" is only for a finished run without a reported charge.
  */
 export function receiptTotal(receipts: readonly Receipt[]): { value: string; tint: "Green" | "SecondaryText" } {
-  const reported = receipts.filter((receipt) => !isPending(receipt) && receipt.reportedCostMicros !== null);
-  const missing = receipts.length - reported.length;
+  const pending = receipts.filter((receipt) => isPending(receipt)).length;
+  const finished = receipts.filter((receipt) => !isPending(receipt));
+  const reported = finished.filter((receipt) => receipt.reportedCostMicros !== null);
+  const missing = finished.length - reported.length;
   const sum = reported.reduce((total, receipt) => total + (receipt.reportedCostMicros ?? 0), 0);
-  let value = formatMicros(sum);
-  if (missing === receipts.length) value = "Cost not reported";
-  else if (missing) value = `${value} + Cost not reported (${missing} ${missing === 1 ? "run" : "runs"})`;
+  const parts: string[] = [];
+  if (reported.length || (!pending && !missing)) parts.push(formatMicros(sum));
+  if (missing)
+    parts.push(parts.length ? `Cost not reported (${missing} ${missing === 1 ? "run" : "runs"})` : "Cost not reported");
+  if (pending) parts.push(`${pending} pending`);
+  let value = parts.join(" + ");
   if (receipts.some((receipt) => receipt.source === "replay")) value += " · Replay, nothing charged now";
-  return { value, tint: missing ? "SecondaryText" : "Green" };
+  return { value, tint: missing || pending ? "SecondaryText" : "Green" };
 }
 
 export interface ReceiptLine {
   receipt: Receipt;
   title: string;
-  provider: string;
+  /** The same second line the run had on Confirm and Working. */
+  subtitle: string;
   look: ToolLook;
 }
 
@@ -142,7 +148,7 @@ export function receiptLines(receipts: readonly Receipt[], runs: readonly RunInf
     return {
       receipt,
       title: label.title,
-      provider: label.provider,
+      subtitle: label.subtitle,
       look: index >= 0 ? looks[index] : toolLook(run.tool),
     };
   });

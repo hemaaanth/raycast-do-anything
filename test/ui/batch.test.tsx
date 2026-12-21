@@ -7,7 +7,7 @@ import type { AgentEvent, AgentSession } from "../../src/agent/types";
 import type { Receipt, ToolDescriptor } from "../../src/core/contracts";
 import { BatchConfirmView, type RunnablePrice } from "../../src/ui/ConfirmView";
 import { AgentPump, RunToast, batchToast } from "../../src/ui/pump";
-import { confirmGate, workAccessories } from "../../src/ui/SessionView";
+import { RunErrorView, chargedNote, confirmGate, workAccessories } from "../../src/ui/SessionView";
 import {
   initialSession,
   isBatch,
@@ -96,7 +96,7 @@ describe("batch Confirm", () => {
     expect(props(section).subtitle).toBe("Today $0.10 of $2.00");
     const rows = elements(tree).filter((e) => kind(e) === "Item");
     expect(rows.map((r) => props(r).title)).toEqual(["Funding and investors", "Company profile", "Recent news"]);
-    expect(rows.map((r) => props(r).subtitle)).toEqual(["Surf", "Jinko", "Exa"]);
+    expect(rows.map((r) => props(r).subtitle)).toEqual(["Surf · Web", "Jinko · Schedule", "Exa · Search"]);
     const looks = runLooks(items);
     expect(rows.map((r) => props(r).icon)).toEqual(looks.map((l) => ({ source: l.icon, tintColor: l.tint })));
     expect(looks.map((l) => l.icon)).toEqual(["Coins", "Building", "Megaphone"]);
@@ -190,7 +190,7 @@ describe("batch Working rows", () => {
     const rows = workingRows(approved());
     expect(rows.map((r) => r.title)).toEqual(["Finding tools", "Funding", "Profile", "News"]);
     expect(rows.slice(1).every((r) => r.active)).toBe(true);
-    expect(rows[1].subtitle).toBe("Surf");
+    expect(rows[1].subtitle).toBe("Surf · Web");
   });
 
   it("keep Confirm order when runs finish out of order; done shows real cost and time, failed its reason", () => {
@@ -209,7 +209,7 @@ describe("batch Working rows", () => {
     expect(second).toMatchObject({
       active: false,
       icon: "Building",
-      subtitle: "Jinko · Monid returned 502",
+      subtitle: "Jinko · Schedule · Monid returned 502",
       tag: { value: "Failed", tint: "Red" },
     });
     expect(third).toMatchObject({
@@ -338,5 +338,39 @@ describe("batch pump and toast", () => {
       style: "success",
       title: "Done · 2 runs · Check Receipts for charges",
     });
+  });
+});
+
+describe("error screen after runs", () => {
+  const base = {
+    services: {} as never,
+    request: { request: "Company dossier for vercel.com" },
+    code: "AGENT_FAILED",
+    message: "The model stopped",
+  };
+
+  it("says tools ran and were charged, and offers View Receipts (cmd+shift+R) first", () => {
+    const paid = [receipt(60000), receipt(4900), receipt(60000)];
+    const tree = RunErrorView({ ...base, receipts: paid });
+    const empty = elements(tree).find((e) => e.type === "EmptyView")!;
+    expect(String(props(empty).description)).toContain(chargedNote);
+    expect(chargedNote).toBe("Tools ran and were charged. See Receipts.");
+    const actions = actionsOf(props(empty).actions as ReactElement);
+    expect(props(actions[0])).toMatchObject({
+      title: "View Receipts",
+      shortcut: { modifiers: ["cmd", "shift"], key: "r" },
+    });
+    // The same view as the answer screen, with every receipt once.
+    const target = props(actions[0]).target as ReactElement;
+    expect((props(target).receipts as Receipt[]).map((r) => r.runId)).toEqual(["run_60000", "run_4900"]);
+    expect(props(actions[1]).title).toBe("Try Again");
+  });
+
+  it("stays as before when nothing ran", () => {
+    const tree = RunErrorView({ ...base, receipts: [] });
+    const empty = elements(tree).find((e) => e.type === "EmptyView")!;
+    expect(String(props(empty).description)).not.toContain(chargedNote);
+    const titles = actionsOf(props(empty).actions as ReactElement).map((a) => props(a).title);
+    expect(titles).toEqual(["Try Again"]);
   });
 });

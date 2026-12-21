@@ -130,14 +130,14 @@ export function ReceiptListView({ lines }: { lines: ReceiptLine[] }) {
   return (
     <List navigationTitle={(replay ? "Replay · " : "") + "Receipts"} searchBarPlaceholder="Filter runs">
       <List.Section title={runs}>
-        {lines.map(({ receipt, title, provider, look }) => {
+        {lines.map(({ receipt, title, subtitle, look }) => {
           const cost = receiptCostTag(receipt);
           return (
             <List.Item
               key={receipt.runId}
               icon={{ source: Icon[look.icon], tintColor: Color[look.tint] }}
               title={title}
-              subtitle={provider}
+              subtitle={subtitle}
               keywords={[receipt.provider, receipt.endpoint]}
               accessories={[
                 { tag: { value: cost.value, color: Color[cost.tint] } },

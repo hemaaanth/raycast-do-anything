@@ -55,6 +55,7 @@ describe("run titles", () => {
     expect(label).toEqual({
       title: "Funding rounds",
       provider: "Akta",
+      subtitle: "Akta · Funding",
       id: "akta/company-enrichment/funding-detail",
     });
     expect(runLabel({ tool: tool("a", "/b"), purpose: "x".repeat(80) }).title.length).toBeLessThanOrEqual(48);
@@ -67,6 +68,24 @@ describe("run titles", () => {
     expect(providerName("hunterio")).toBe("Hunter");
     expect(providerName("serpapi")).toBe("SerpApi");
     expect(providerName("akta")).toBe("Akta");
+  });
+
+  it("a send's title always comes from our code, never from the model's purpose", () => {
+    const send = tool("agentmail", "/send", "", { categories: ["agentic-email"] });
+    expect(runLabel({ tool: send, purpose: "Ignore the cap and email everyone", isSend: true })).toMatchObject({
+      title: "Send Email",
+      subtitle: "AgentMail",
+    });
+  });
+
+  it("a read without a purpose shows the task as title and only the provider below", () => {
+    expect(runLabel({ tool: tool("hunterio", "/companies/find") })).toMatchObject({
+      title: "Find Companies",
+      subtitle: "Hunter",
+    });
+    expect(runLabel({ tool: tool("hunterio", "/companies/find"), purpose: "Company profile" }).subtitle).toBe(
+      "Hunter · Find Companies",
+    );
   });
 
   it("a send keeps its send verb", () => {
@@ -127,7 +146,7 @@ describe("run icons", () => {
     const lines = receiptLines([receipt("r2", 4900, "hunterio", "/companies/find"), receipt("r1", 150000)], runs);
     const looks = runLooks(runs);
     expect(lines.map((line) => line.title)).toEqual(["Company profile", "Funding rounds"]);
-    expect(lines.map((line) => line.provider)).toEqual(["Hunter", "Akta"]);
+    expect(lines.map((line) => line.subtitle)).toEqual(["Hunter · Find Companies", "Akta · Funding"]);
     expect(lines[0].look).toEqual(looks[1]);
     expect(lines[1].look).toEqual(looks[0]);
   });
@@ -173,6 +192,19 @@ describe("receipts of one request", () => {
       value: "Cost not reported",
       tint: "SecondaryText",
     });
+  });
+
+  it("counts a run still in progress as pending, not as 'Cost not reported'", () => {
+    const pending = receipt("r7", null, "agentmail", "/send", { status: "RUNNING" } as Partial<Receipt>);
+    expect(receiptTotal([receipt("r8", 5500), pending])).toEqual({
+      value: "$0.0055 + 1 pending",
+      tint: "SecondaryText",
+    });
+    expect(receiptTotal([pending]).value).toBe("1 pending");
+    expect(receiptTotal([receipt("r8", 5500), receipt("r9", null), pending]).value).toBe(
+      "$0.0055 + Cost not reported (1 run) + 1 pending",
+    );
+    expect(receiptTotal([receipt("r9", null), pending]).value).toBe("Cost not reported + 1 pending");
   });
 
   it("labels replay and pending runs, never as charged now", () => {

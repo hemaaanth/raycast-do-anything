@@ -91,14 +91,25 @@ export function toolTask(tool: ToolLike): string {
 export interface RunLabel {
   title: string;
   provider: string;
+  /** The quiet second line: the provider, plus the tool's task when the title is the run's purpose. */
+  subtitle: string;
   /** The full tool id, for the details screens. */
   id: string;
 }
 
+/**
+ * A send's title always comes from our code (sendVerb), never from the model's purpose text.
+ * A read's title is the run's purpose when there is one, with "Provider · Task" below it.
+ */
 export function runLabel(run: { tool: ToolLike; purpose?: string; isSend?: boolean }): RunLabel {
+  const provider = providerName(run.tool.provider);
+  const id = run.tool.provider + run.tool.endpoint;
+  if (run.isSend) return { title: sendVerb(run.tool), provider, subtitle: provider, id };
   const purpose = run.purpose?.trim();
-  const title = purpose ? truncate(purpose, 48) : run.isSend ? sendVerb(run.tool) : toolTask(run.tool);
-  return { title, provider: providerName(run.tool.provider), id: run.tool.provider + run.tool.endpoint };
+  const task = toolTask(run.tool);
+  if (!purpose) return { title: task, provider, subtitle: provider, id };
+  const subtitle = task.toLowerCase() === provider.toLowerCase() ? provider : `${provider} · ${task}`;
+  return { title: truncate(purpose, 48), provider, subtitle, id };
 }
 
 /**
@@ -328,7 +339,7 @@ export function runRow(
   const { step, receipt } = options;
   const label = runLabel(run);
   const look = run.look ?? toolLook(run.tool, run.purpose);
-  const base = { id: run.id, icon: look.icon, tint: look.tint, title: label.title, subtitle: label.provider };
+  const base = { id: run.id, icon: look.icon, tint: look.tint, title: label.title, subtitle: label.subtitle };
   const note = step?.ms !== undefined ? formatMs(step.ms) : undefined;
   if (status === "done")
     return { ...base, active: false, tag: costTag(step?.costMicros ?? receipt?.reportedCostMicros), note };
@@ -336,7 +347,7 @@ export function runRow(
     const detail = step?.detail ? truncate(prettyDetail(step.detail) ?? step.detail, 60) : undefined;
     return {
       ...base,
-      subtitle: detail ? `${label.provider} · ${detail}` : label.provider,
+      subtitle: detail ? `${label.subtitle} · ${detail}` : label.subtitle,
       active: false,
       tag: { value: "Failed", tint: "Red" },
       note,
