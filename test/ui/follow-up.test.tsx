@@ -2,9 +2,10 @@
 import { isValidElement, type ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { ElementNode } from "@openuidev/lang-core";
-import { programFollowUps } from "../../src/ui/answer";
+import { answerMarkdown, displayTitle, programFollowUps } from "../../src/ui/answer";
 import {
   emailFollowUp,
+  maxSuggestions,
   filterSuggestions,
   followUpSuggestions,
   suggestionLook,
@@ -24,8 +25,10 @@ vi.mock("@raycast/api", () => {
     }),
     Icon: new Proxy({}, { get: (_, key) => String(key) }),
     Color: new Proxy({}, { get: (_, key) => String(key) }),
+    Detail: component("Detail"),
+    Keyboard: { Shortcut: { Common: { Copy: { modifiers: ["cmd", "shift"], key: "c" } } } },
     ActionPanel: component("Actions"),
-    Action: component("Action", { CopyToClipboard: component("Copy") }),
+    Action: component("Action", { CopyToClipboard: component("Copy"), Push: component("Push") }),
   };
 });
 
@@ -54,10 +57,11 @@ function elements(value: unknown): Shown[] {
 }
 const items = (tree: unknown) => elements(tree).filter((e) => e.name === "Item");
 const sections = (tree: unknown) => elements(tree).filter((e) => e.name === "Section");
-function firstAction(item: Shown) {
-  const actions = elements((item.props.actions as ReactElement<{ children: unknown }>).props.children);
-  return actions[0];
+function actionsOf(item: Shown) {
+  // Fragments have no display name; only the actions themselves count.
+  return elements((item.props.actions as ReactElement<{ children: unknown }>).props.children).filter((a) => a.name);
 }
+const firstAction = (item: Shown) => actionsOf(item)[0];
 
 function view(extra: Partial<FollowUpListProps> = {}) {
   const sent: string[] = [];
@@ -116,13 +120,33 @@ describe("Follow-Up thread", () => {
     const turns = items(tree).filter((i) => String(i.props.id).startsWith("turn-"));
     expect(turns.map((t) => [t.props.title, t.props.subtitle])).toEqual([
       ["find seed startups", undefined],
-      ["tell me about example co", "Example Co"],
+      ["tell me about example co", undefined],
     ]);
   });
 
-  it("selects the current answer when nothing is typed, and its detail is the answer", () => {
-    const { tree } = view();
+  it("selects the first suggestion when nothing is typed, so ↵ asks it", () => {
+    const { tree, sent } = view();
+    expect(tree.props.selectedItemId).toBe("suggestion-0");
+    const row = items(tree).find((i) => i.props.id === "suggestion-0")!;
+    (firstAction(row).props.onAction as () => void)();
+    expect(sent).toEqual(["Email me this brief"]);
+  });
+
+  it("without suggestions selects the current answer, and ↵ there never copies or closes", () => {
+    const { tree } = view({ suggestions: [] });
     expect(tree.props.selectedItemId).toBe("turn-current");
+    const current = items(tree).find((i) => i.props.id === "turn-current")!;
+    const [first, copy] = actionsOf(current);
+    expect(first.name).toBe("Push");
+    expect(first.props.title).toBe("Show Answer");
+    expect(copy.name).toBe("Copy");
+    expect(copy.props.title).toBe("Copy as Markdown");
+    expect(copy.props.shortcut).toEqual({ modifiers: ["cmd", "shift"], key: "c" });
+    expect(elements(tree).some((e) => e.name === "EmptyView")).toBe(false);
+  });
+
+  it("the list and the current answer's detail", () => {
+    const { tree } = view();
     expect(tree.props.navigationTitle).toBe("Follow-Up");
     expect(tree.props.searchBarPlaceholder).toBe("Ask a follow-up about Example Co");
     expect(tree.props.filtering).toBe(false);
@@ -165,10 +189,56 @@ describe("Follow-Up sending", () => {
     (firstAction(row).props.onAction as () => void)();
     expect(sent).toEqual(["and revenue"]);
   });
+});
 
-  it("has an empty view with one line", () => {
-    const { tree } = view({ suggestions: [], turns: [] });
-    const empty = elements(tree).find((e) => e.name === "EmptyView")!;
-    expect(empty.props.title).toBe("Type a follow-up, then press ↵");
+describe("Follow-Up shows the answer screen's values", () => {
+  const vercel = node("Detail", {
+    title: "Example Cloud · Series F",
+    markdown: "A cloud platform.",
+    metadata: [
+      node("Meta", {
+        title: "Total raised",
+        value: node("Format", { value: 863000000, kind: "money", currency: "USD" }),
+      }),
+      node("Meta", { title: "Founded", value: node("Format", { value: "2025-09-30", kind: "date" }) }),
+      node("Meta", { title: "Employees", value: node("Format", { value: 1026, kind: "count" }) }),
+      node("Meta", { title: "Stage", value: "Series F" }),
+      node("Meta", { title: "Revenue" }),
+      node("Tags", {
+        title: "Industries",
+        items: [node("Tag", { value: "Cloud" }), node("Tag", { value: "Developer Tools" })],
+      }),
+      node("Link", { title: "Site", text: "example.com", url: "https://example.com" }),
+    ],
+  });
+
+  it("formats Format values, joins Tags, links Links and drops empty fields", () => {
+    const markdown = answerMarkdown(vercel);
+    expect(markdown).toContain("- **Total raised:** $863M");
+    expect(markdown).toContain("- **Founded:** Sep 30, 2025");
+    expect(markdown).toContain("- **Employees:** 1,026");
+    expect(markdown).toContain("- **Stage:** Series F");
+    expect(markdown).toContain("- **Industries:** Cloud, Developer Tools");
+    expect(markdown).toContain("- **Site:** [example.com](https://example.com)");
+    expect(markdown).not.toContain("Revenue");
+    expect(markdown).not.toContain("Not reported");
+  });
+
+  it("uses the display title, so a model-written separator never shows", () => {
+    expect(displayTitle(vercel)).toBe("Example Cloud, Series F");
+    expect(answerMarkdown(vercel).split("\n")[0]).toBe("# Example Cloud, Series F");
+  });
+
+  it("caps Suggested at five rows, keeping the app's email row", () => {
+    const many = node("List", {
+      title: "Repos",
+      items: Array.from({ length: 8 }, (_, i) =>
+        node("Item", { title: `Repo ${i}`, actions: [node("FollowUp", { text: `More on repo ${i}` })] }),
+      ),
+    });
+    expect(followUpSuggestions(many)).toHaveLength(maxSuggestions);
+    const withEmail = followUpSuggestions(many, "set");
+    expect(withEmail).toHaveLength(maxSuggestions);
+    expect(withEmail.at(-1)?.text).toBe(emailFollowUp);
   });
 });

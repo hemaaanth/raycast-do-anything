@@ -47,14 +47,19 @@ export function suggestionLook(text: string): Look {
 /** A follow-up the app can do for any answer: email it to the owner. The send still goes through Confirm. */
 export const emailFollowUp = "Email me this answer";
 
+/** At most this many Suggested rows. A FollowUp inside @Each can add one per item. */
+export const maxSuggestions = 5;
+
 /**
- * The Suggested rows: every FollowUp(...) the model wrote into this answer.
+ * The Suggested rows: the first FollowUp(...) actions the model wrote into this answer.
  * The app adds its email row only when the owner email is set and the model did not already offer an email.
  */
 export function followUpSuggestions(root: ElementNode | null, ownerEmail?: string): Suggestion[] {
-  const texts = programFollowUps(root);
+  const all = programFollowUps(root);
   const mail = looks[0][0];
-  if (ownerEmail?.trim() && !texts.some((text) => mail.test(text))) texts.push(emailFollowUp);
+  const addEmail = !!ownerEmail?.trim() && !all.some((text) => mail.test(text));
+  const texts = all.slice(0, addEmail ? maxSuggestions - 1 : maxSuggestions);
+  if (addEmail) texts.push(emailFollowUp);
   return texts.map((text, index) => ({ id: `suggestion-${index}`, text, ...suggestionLook(text) }));
 }
 

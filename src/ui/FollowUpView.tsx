@@ -1,4 +1,4 @@
-import { Action, ActionPanel, Color, Icon, List } from "@raycast/api";
+import { Action, ActionPanel, Color, Detail, Icon, Keyboard, List } from "@raycast/api";
 import { useState } from "react";
 import { filterSuggestions, turnMarkdown, type Look, type Suggestion, type Turn } from "./followUp";
 
@@ -21,6 +21,7 @@ function icon({ icon, tint }: Look) {
 /**
  * The thread screen for the next question. The search bar is the input and ↵ sends it.
  * The detail pane shows the answer the question refers to.
+ * With nothing typed the first suggestion is selected, so ↵ asks it. No row copies on ↵, so ↵ never closes Raycast.
  */
 export function FollowUpList(props: FollowUpListProps) {
   const { title, markdown, turns, text, onTextChange, onSubmit } = props;
@@ -37,9 +38,8 @@ export function FollowUpList(props: FollowUpListProps) {
       onSearchTextChange={onTextChange}
       filtering={false}
       isShowingDetail
-      selectedItemId={typed ? "ask" : "turn-current"}
+      selectedItemId={typed ? "ask" : (suggestions[0]?.id ?? "turn-current")}
     >
-      <List.EmptyView icon={Icon.SpeechBubble} title="Type a follow-up, then press ↵" />
       {typed ? (
         <List.Item
           id="ask"
@@ -74,7 +74,6 @@ export function FollowUpList(props: FollowUpListProps) {
               key={turn.id}
               id={turn.id}
               title={turn.request}
-              subtitle={turn.title}
               icon={
                 turn.current
                   ? { source: Icon.SpeechBubbleActive, tintColor: Color.Purple }
@@ -85,7 +84,19 @@ export function FollowUpList(props: FollowUpListProps) {
                 <ActionPanel>
                   {askTyped}
                   {turn.current ? (
-                    <Action.CopyToClipboard title="Copy as Markdown" content={current} />
+                    <>
+                      <Action.Push
+                        title="Show Answer"
+                        icon={Icon.Eye}
+                        target={<Detail navigationTitle={title} markdown={current} />}
+                      />
+                      <Action.CopyToClipboard
+                        title="Copy as Markdown"
+                        icon={Icon.Document}
+                        shortcut={Keyboard.Shortcut.Common.Copy}
+                        content={current}
+                      />
+                    </>
                   ) : (
                     <Action title="Edit and Ask Again" icon={Icon.Pencil} onAction={() => onTextChange(turn.request)} />
                   )}

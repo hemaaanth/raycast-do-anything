@@ -2,6 +2,10 @@
 import type { ElementNode } from "@openuidev/lang-core";
 import type { ActionIntent } from "../core/contracts";
 import type { Message } from "../agent/types";
+import { displayValue, valueText } from "../render/format";
+import { displayText, link } from "../render/values";
+import { metadataRows } from "../render/metadata";
+import { accessory } from "../render/visual";
 
 export interface IntentHandlers {
   openUrl(url: string): void;
@@ -41,13 +45,6 @@ function isNode(value: unknown): value is ElementNode {
   );
 }
 
-function plain(value: unknown): string {
-  if (typeof value === "string") return value.trim();
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  return "";
-}
-
 /** The FollowUp(...) actions the model wrote into this answer, once each, in program order. */
 export function programFollowUps(root: ElementNode | null): string[] {
   const texts: string[] = [];
@@ -57,7 +54,7 @@ export function programFollowUps(root: ElementNode | null): string[] {
     seen.add(value);
     if (Array.isArray(value)) return value.forEach(visit);
     if (!isNode(value)) return;
-    const text = plain(value.props.text);
+    const text = displayValue(value.props.text).trim();
     if (value.typeName === "FollowUp" && text && !texts.includes(text)) texts.push(text);
     Object.values(value.props).forEach(visit);
   };
@@ -67,30 +64,57 @@ export function programFollowUps(root: ElementNode | null): string[] {
 
 const skip = new Set(["Open", "Copy", "RunTool", "FollowUp", "Pin", "Tile", "Entry", "Field"]);
 
-/** A readable Markdown copy of what is on screen. Actions and widget tiles are left out. */
+/** The answer's title as the answer screen shows it. Model-written separators are cleaned the same way. */
+export function displayTitle(root: ElementNode | null): string {
+  return root ? displayValue(root.props.title) : "";
+}
+
+/** One metadata line, read through the renderer so it shows the same value as the answer screen. */
+function metadataLine(node: ElementNode, heading: string): string | undefined {
+  const row = metadataRows([node], heading)[0];
+  if (!row || row.kind === "divider") return;
+  const value =
+    row.kind === "tags"
+      ? row.tags.map((tag) => tag.text).join(", ")
+      : row.kind === "link"
+        ? `[${row.text}](${row.target})`
+        : row.text;
+  return `- **${row.title}:** ${value}`;
+}
+
+/**
+ * A readable Markdown copy of what is on screen. Actions and widget tiles are left out.
+ * Every value goes through the renderer's display functions, so Format values, tags and links read as they do on screen.
+ * A field with no value is dropped.
+ */
 export function answerMarkdown(root: ElementNode | null): string {
   if (!root) return "";
   const lines: string[] = [];
-  const title = plain(root.props.title);
+  const title = displayTitle(root);
   if (title) lines.push("# " + title, "");
   const walk = (node: ElementNode, depth: number) => {
     if (skip.has(node.typeName)) return;
     const p = node.props;
     if (node !== root) {
+      const nodeTitle = displayValue(p.title);
       if (node.typeName === "Section") {
-        if (plain(p.title)) lines.push("", "## " + plain(p.title));
-      } else if (node.typeName === "Meta") {
-        lines.push(`- **${plain(p.title)}:** ${plain(p.value) || "Not reported"}`);
+        if (nodeTitle) lines.push("", "## " + nodeTitle);
+      } else if (["Meta", "Tags", "Link"].includes(node.typeName)) {
+        const line = metadataLine(node, title);
+        if (line) lines.push(line);
       } else if (node.typeName === "Picture") {
-        const url = plain(p.url);
-        lines.push(`- ${url ? `[${plain(p.title)}](${url})` : plain(p.title)}`);
-      } else if (plain(p.title)) {
-        const accessories = Array.isArray(p.accessories) ? p.accessories.map(plain).filter(Boolean) : [];
-        const rest = [plain(p.subtitle), ...accessories].filter(Boolean).join(", ");
-        lines.push(`${"  ".repeat(Math.max(0, depth - 1))}- ${plain(p.title)}${rest ? ": " + rest : ""}`);
+        const url = link(p.url);
+        if (nodeTitle) lines.push(`- ${url ? `[${nodeTitle}](${url})` : nodeTitle}`);
+      } else if (nodeTitle) {
+        const accessories = Array.isArray(p.accessories)
+          ? p.accessories.map((value) => accessory(value)?.label ?? "").filter(Boolean)
+          : [];
+        const rest = [displayValue(p.subtitle), ...accessories].filter(Boolean).join(", ");
+        lines.push(`${"  ".repeat(Math.max(0, depth - 1))}- ${nodeTitle}${rest ? ": " + rest : ""}`);
       }
     }
-    if (plain(p.markdown)) lines.push(plain(p.markdown), "");
+    const markdown = displayText(valueText(p.markdown), true).trim();
+    if (markdown) lines.push(markdown, "");
     for (const key of ["items", "metadata"]) {
       const children = p[key];
       if (Array.isArray(children))

@@ -23,8 +23,10 @@ vi.mock("@raycast/api", () => {
     }),
     Icon: new Proxy({}, { get: (_, key) => String(key) }),
     Color: new Proxy({}, { get: (_, key) => String(key) }),
+    Detail: component("Detail"),
+    Keyboard: { Shortcut: { Common: { Copy: { modifiers: ["cmd", "shift"], key: "c" } } } },
     ActionPanel: component("Actions"),
-    Action: component("Action", { CopyToClipboard: component("Copy") }),
+    Action: component("Action", { CopyToClipboard: component("Copy"), Push: component("Push") }),
   };
 });
 

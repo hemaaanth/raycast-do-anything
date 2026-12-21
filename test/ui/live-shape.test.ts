@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { ToolDescriptor } from "../../src/core/contracts";
 import { evaluate } from "../../src/openui";
 import { planPin } from "../../src/pins/program";
@@ -21,13 +21,18 @@ it("the live weather program shape gives clean Markdown, a Numbers tile and an e
     tools: [tool],
     queryRunner: async () => ({ data: run.output, fromCache: false, fetchedAt: Date.parse(run.completedAt) }),
   });
-  expect(answerMarkdown(program.root)).toBe(
+  // Markdown dates read as on screen. A date in the current year shows no year, so fix the clock.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-21T12:00:00Z"));
+  const markdown = answerMarkdown(program.root);
+  vi.useRealTimers();
+  expect(markdown).toBe(
     [
       "# Weather in New York",
       "",
-      "- 2026-12-20: overcast, 6.7, -1.6",
-      "- 2026-12-21: overcast, 9.5, 0.4",
-      "- 2026-12-22: overcast, 6.4, -0.4",
+      "- Sun, Dec 20: overcast, 6.7, -1.6",
+      "- Mon, Dec 21: overcast, 9.5, 0.4",
+      "- Tue, Dec 22: overcast, 6.4, -0.4",
     ].join("\n"),
   );
   expect(toWidgetSpec(program)).toMatchObject({

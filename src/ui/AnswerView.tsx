@@ -5,7 +5,7 @@ import { screenHistory } from "../agent";
 import type { Message } from "../agent/types";
 import { evaluate, type EvaluatedProgram } from "../openui";
 import { OpenUIScreen } from "../render";
-import { answerMarkdown, followUpHistory, routeIntent, withoutProgramPin } from "./answer";
+import { answerMarkdown, displayTitle, followUpHistory, routeIntent, withoutProgramPin } from "./answer";
 import { followUpSuggestions, threadTurns } from "./followUp";
 import { FollowUpView } from "./FollowUpView";
 import type { PinRecord } from "../pins/store";
@@ -70,7 +70,7 @@ export function AnswerView(props: AnswerProps) {
     return () => abort.abort();
   }, [programText]);
 
-  const title = String(program.root?.props.title ?? "") || props.request;
+  const title = displayTitle(program.root) || props.request;
   // Every run of this request, once each.
   const receipts = uniqueReceipts([
     ...(props.receipts ?? []),
