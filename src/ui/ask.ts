@@ -6,12 +6,39 @@ import { truncate } from "./wording";
 export const recentKey = "do-anything:ui:recent:v1";
 export const maxRecents = 5;
 
-/** Each example maps to a Monid tool that was run live. Prices are shown on Confirm, never here. */
+/**
+ * Starters for the empty Ask screen. Each one is a request the agent can plan with live Monid tools.
+ * Prices are shown on Confirm, never here. Icon names are Raycast Icon keys; tints are Raycast Color keys.
+ */
 export const examples = [
-  { title: "Weather in New York for 3 days", tool: "Weather" },
-  { title: "Nonstop flights New York to San Francisco on Dec 28", tool: "Flights" },
-  { title: "Search the web for best new Raycast extensions", tool: "Web Search" },
+  { title: "Company dossier for vercel.com", tool: "Funding · Profile · News", icon: "Building", tint: "Purple" },
+  { title: "Nonstop flights JFK to SFO on Jan 15", tool: "Google Flights", icon: "Airplane", tint: "Blue" },
+  { title: "What is trending on GitHub today", tool: "GitHub Trending", icon: "Code", tint: "Orange" },
 ] as const;
+
+/**
+ * The domain in a short selection such as "vercel.com" or "https://www.vercel.com/about".
+ * Anything longer than one token, or without a dot-separated host, gives undefined.
+ */
+export function selectionDomain(selection: string | undefined): string | undefined {
+  const text = selection?.trim();
+  if (!text || /\s/.test(text) || text.length > 200) return undefined;
+  let host: string;
+  try {
+    host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
+  if (text.includes("@")) return undefined;
+  host = host.replace(/^www\./, "");
+  return /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(host) ? host : undefined;
+}
+
+/** The first suggestion when the selection is a domain or URL: a company dossier for that domain. */
+export function selectionSuggestion(selection: string | undefined): string | undefined {
+  const domain = selectionDomain(selection);
+  return domain ? `Company dossier for ${domain}` : undefined;
+}
 
 /** Only the typed text is kept. Selected text never goes into storage. */
 export async function loadRecents(kv: KV): Promise<string[]> {

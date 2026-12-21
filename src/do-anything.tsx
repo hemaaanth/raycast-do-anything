@@ -29,6 +29,7 @@ import {
   plainTextBlock,
   rememberRequest,
   selectionLabel,
+  selectionSuggestion,
   type SelectionContext,
 } from "./ui/ask";
 import { OwnerEmailSetupView } from "./ui/OwnerEmailSetupView";
@@ -124,6 +125,7 @@ function Ask({ pinId, launched }: { pinId?: string; launched: ReturnType<typeof 
   const shownRecents = recents.filter((item) => matchesSearch(item, search) && item !== typed);
   const filled = pins.filter((pin) => pin.record);
   const firstRun = !loading && !recents.length && !filled.length && !typed;
+  const suggestion = typed ? undefined : selectionSuggestion(selection);
 
   return (
     <List
@@ -135,6 +137,20 @@ function Ask({ pinId, launched }: { pinId?: string; launched: ReturnType<typeof 
       navigationTitle="Do Anything"
     >
       <List.Section>
+        {suggestion ? (
+          <List.Item
+            icon={{ source: Icon.Building, tintColor: Color.Purple }}
+            title={suggestion}
+            accessories={[{ text: "Funding · Profile · News" }]}
+            actions={
+              <ActionPanel>
+                <Action title="Run Request" icon={Icon.ArrowRight} onAction={() => run(suggestion, false)} />
+                <Action title="Edit Request" icon={Icon.Pencil} onAction={() => setSearch(suggestion)} />
+                {more}
+              </ActionPanel>
+            }
+          />
+        ) : null}
         {typed ? (
           <List.Item
             icon={{ source: Icon.Stars, tintColor: Color.Blue }}
@@ -186,7 +202,7 @@ function Ask({ pinId, launched }: { pinId?: string; launched: ReturnType<typeof 
           {examples.map((example) => (
             <List.Item
               key={example.title}
-              icon={Icon.LightBulb}
+              icon={{ source: Icon[example.icon], tintColor: Color[example.tint] }}
               title={example.title}
               accessories={[{ text: example.tool }]}
               actions={

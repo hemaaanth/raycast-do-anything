@@ -5,7 +5,16 @@ import type { AgentEvent } from "../../src/agent/types";
 import type { ActionIntent, Query, QueryResult, Receipt, ToolDescriptor } from "../../src/core/contracts";
 import { MemoryKV } from "../../src/core/storage";
 import { answerMarkdown, followUpHistory, routeIntent, type IntentHandlers } from "../../src/ui/answer";
-import { addRecent, buildRequest, examples, loadRecents, rememberRequest, selectionLabel } from "../../src/ui/ask";
+import {
+  addRecent,
+  buildRequest,
+  examples,
+  loadRecents,
+  rememberRequest,
+  selectionDomain,
+  selectionLabel,
+  selectionSuggestion,
+} from "../../src/ui/ask";
 import { ConfirmController } from "../../src/ui/confirm";
 import { pinMath, pinPrice, refreshesPerDay } from "../../src/ui/pinPlan";
 import { planRun } from "../../src/ui/plan";
@@ -334,12 +343,21 @@ describe("pin price", () => {
 });
 
 describe("ask", () => {
-  it("offers the three demo requests", () => {
-    expect(examples.map((e) => e.title)).toEqual([
-      "Weather in New York for 3 days",
-      "Nonstop flights New York to San Francisco on Dec 28",
-      "Search the web for best new Raycast extensions",
+  it("offers the three demo requests, each with an icon and a tint", () => {
+    expect(examples.map((e) => [e.title, e.tool])).toEqual([
+      ["Company dossier for vercel.com", "Funding · Profile · News"],
+      ["Nonstop flights JFK to SFO on Jan 15", "Google Flights"],
+      ["What is trending on GitHub today", "GitHub Trending"],
     ]);
+    for (const example of examples) expect(example.icon && example.tint).toBeTruthy();
+  });
+
+  it("suggests a company dossier when the selection is a domain or URL", () => {
+    expect(selectionSuggestion("vercel.com")).toBe("Company dossier for vercel.com");
+    expect(selectionSuggestion("  https://www.Vercel.com/about?x=1 ")).toBe("Company dossier for vercel.com");
+    expect(selectionDomain("http://linear.app")).toBe("linear.app");
+    for (const text of [undefined, "", "hello world", "vercel", "Visit vercel.com today", "a@b.co", "1.2"])
+      expect(selectionSuggestion(text)).toBeUndefined();
   });
 
   it("keeps five recent requests, newest first, without duplicates", async () => {
