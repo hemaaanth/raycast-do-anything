@@ -12,6 +12,17 @@ function numberParts(raw: string) {
   if (Number.isFinite(n)) return { n, mark: match[2], raw };
 }
 
+const compactAmount = /^(\p{Sc}?)\s*(\d+(?:\.\d+)?)\s*([KMBT])$/iu;
+
+// Compare in base units, retaining the original digits for display.
+function amountParts(raw: string) {
+  const compact = compactAmount.exec(raw);
+  if (!compact) return numberParts(raw);
+  const exponent = 3 * ("KMBT".indexOf(compact[3].toUpperCase()) + 1);
+  const n = Number(compact[2] + "e" + exponent);
+  if (Number.isFinite(n)) return { n, mark: compact[1], raw };
+}
+
 // The built-in @Min treats currency strings as zero. Compare before compacting,
 // and never combine different currency marks or quietly discard a non-numeric fare.
 function minimum(values: unknown) {
@@ -20,7 +31,7 @@ function minimum(values: unknown) {
   for (const value of values) {
     const raw = scalar(value);
     if (!raw) continue;
-    const part = numberParts(raw);
+    const part = amountParts(raw);
     if (!part || (lowest && lowest.mark !== part.mark)) return;
     if (!lowest || lowest.n > part.n) lowest = part;
   }
@@ -32,35 +43,37 @@ export function tagColor(props: Record<string, unknown>) {
   if (!Object.hasOwn(props, "lowestOf")) return color;
   const value = props.value;
   const raw = element(value) && value.typeName === "Format" ? value.props.value : value;
-  const current = numberParts(scalar(raw));
+  const current = amountParts(scalar(raw));
   const lowest = minimum(props.lowestOf);
   return current && lowest && current.n === lowest.n && current.mark === lowest.mark ? color : "Blue";
 }
 
+function currencyMark(currency: string) {
+  const code = currency.toUpperCase();
+  if (code === "USD") return "$";
+  if (/^\p{Sc}$/u.test(currency)) return currency;
+  if (!currencies.has(code)) return "";
+  const mark =
+    new Intl.NumberFormat("en-US", { style: "currency", currency: code })
+      .formatToParts(0)
+      .find((part) => part.type === "currency")?.value ?? code;
+  return /\w$/.test(mark) ? mark + " " : mark;
+}
+
 function numberText(raw: string, money: boolean, currency: string) {
-  // Some providers already compact amounts. Preserve the suffix and
-  // still apply the currency supplied by the field or the tool.
-  const suffix = money ? /[kMBT]$/i.exec(raw)?.[0] : undefined;
-  const parts = numberParts(suffix ? raw.slice(0, -1) : raw);
+  const compact = money && compactAmount.exec(raw);
+  if (compact) {
+    if (compact[1]) return raw;
+    const mark = currencyMark(currency);
+    return mark ? mark + compact[2] + compact[3].toUpperCase() : raw;
+  }
+  const parts = numberParts(raw);
   if (!parts) return raw;
   const { n } = parts;
   const magnitude = Math.abs(n);
-  let mark = parts.mark;
-  if (money && !mark) {
-    const code = currency.toUpperCase();
-    if (code === "USD") mark = "$";
-    else if (/^\p{Sc}$/u.test(currency)) mark = currency;
-    else if (currencies.has(code)) {
-      mark =
-        new Intl.NumberFormat("en-US", { style: "currency", currency: code })
-          .formatToParts(0)
-          .find((part) => part.type === "currency")?.value ?? code;
-      if (/\w$/.test(mark)) mark += " ";
-    }
-  }
+  const mark = parts.mark || (money ? currencyMark(currency) : "");
   let digits = String(magnitude);
-  if (suffix) digits += suffix.toUpperCase();
-  else if (magnitude >= 1000) digits = english.format(magnitude).replace(/K$/, money ? "K" : "k");
+  if (magnitude >= 1000) digits = english.format(magnitude).replace(/K$/, money ? "K" : "k");
   else if (mark === "$" && !Number.isInteger(magnitude))
     digits = magnitude.toLocaleString("en-US", {
       minimumFractionDigits: 2,

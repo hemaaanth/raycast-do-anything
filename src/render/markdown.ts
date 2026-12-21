@@ -1,8 +1,7 @@
 import { displayValue, scalar, scheduleText } from "./format";
 import { displayText, link, nodes } from "./values";
 
-// This heuristic hides common receipt labels. It cannot identify every way
-// of describing a charge, so we also label blocks with monetary amounts.
+// This heuristic hides common receipt labels. It cannot identify every way to describe a charge.
 export function isBillingLine(line: string) {
   const plain = line
     .replace(/\]\(https:\/\/[^)]*\)/gi, "]")
@@ -88,14 +87,22 @@ function narrowTables(markdown: string) {
 const amountNotice = "_These amounts don’t indicate what Monid charged._";
 
 export function sanitizeMarkdown(markdown: string) {
-  const body = narrowTables(markdown)
+  const lines = narrowTables(markdown)
     .split(/\r\n?|\n/)
     .map(inline)
-    .filter((line) => !isBillingLine(line))
-    .join("\n")
-    .trimEnd();
-  const hasAmount = /(?:\p{Sc}|\bUSD\b)[\s\p{Cf}*_~`+.,-]*\p{Nd}/iu.test(body.normalize("NFKC"));
-  return hasAmount ? body + "\n\n---\n\n" + amountNotice : body;
+    .filter((line) => !isBillingLine(line));
+  const needsNotice = lines.some((line) => {
+    const visible = line
+      .replace(/https:\/\/[^\s)]+/gi, "")
+      .normalize("NFKC")
+      .replace(/[\p{Cf}*_~`]/gu, "");
+    return (
+      /\b(?:costs?|charged?|fee|billed|spent|paid)\b/i.test(visible) &&
+      /(?:\p{Sc}|\bUSD\b)[\s+.,-]*\p{Nd}/iu.test(visible)
+    );
+  });
+  const body = lines.join("\n").trimEnd();
+  return needsNotice ? body + "\n\n---\n\n" + amountNotice : body;
 }
 
 // Format contiguous prose together so inline code may span multiple lines.
