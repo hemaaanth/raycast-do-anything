@@ -218,7 +218,7 @@ export function costTag(micros: number | null | undefined): NonNullable<WorkRow[
   return { value: micros === 0 ? "Free" : formatMicros(micros), tint: "Green" };
 }
 
-type RunLike = Pick<ConfirmRun, "tool" | "input" | "isSend"> & { id: string; purpose?: string };
+type RunLike = Pick<ConfirmRun, "input" | "isSend"> & { id: string; tool: ToolLike; purpose?: string };
 
 /**
  * The row for an approved run, built from what Confirm showed.
@@ -288,6 +288,12 @@ export function workingRows(state: SessionState): WorkRow[] {
     if (ids.includes(step.id)) {
       if (!placed) rows.push(...runRows());
       placed = true;
+      continue;
+    }
+    // A free run needs no Confirm, and an earlier batch's runs outlive its Confirm. Show their real cost the same way.
+    const tool = step.kind === "run" && step.tool ? splitToolId(step.tool) : undefined;
+    if (tool) {
+      rows.push(runRow({ id: step.id, tool, input: {}, isSend: false }, step.status, { step }));
       continue;
     }
     const base = { id: step.id, title: prettyLabel(step.label), subtitle: prettyDetail(step.detail) };

@@ -225,6 +225,24 @@ describe("batch Working rows", () => {
     expect(workAccessories(first, "spin" as never)).toEqual([{ icon: { source: "spin", tintColor: "SecondaryText" } }]);
   });
 
+  it("show cost and time for free runs that needed no Confirm", () => {
+    const state = feed(
+      initialSession,
+      step("f1:1", "run", "Running crawl4ai/github/trending", "active", { tool: "crawl4ai/github/trending" }),
+      step("f1:2", "run", "Running surf/search/web", "active", { tool: "surf/search/web" }),
+      step("f1:2", "run", "Run failed", "failed", { tool: "surf/search/web", detail: "Timed out", ms: 30000 }),
+      step("f1:1", "run", "Ran crawl4ai/github/trending", "done", {
+        tool: "crawl4ai/github/trending",
+        costMicros: 0,
+        ms: 640,
+      }),
+    );
+    const rows = workingRows(state);
+    expect(rows[0]).toMatchObject({ id: "f1:1", tag: { value: "Free", tint: "Green" }, note: "640 ms" });
+    expect(rows[1]).toMatchObject({ id: "f1:2", subtitle: "Timed out", tag: { value: "Failed", tint: "Red" } });
+    expect(rows[1].title).toMatch(/Failed$/);
+  });
+
   it("say 'Cost not reported' when the step has no cost, never a guess", () => {
     const rows = workingRows(feed(approved(), step("c1:1", "run", "Ran surf", "done")));
     expect(rows[1].tag).toEqual({ value: "Cost not reported", tint: "SecondaryText" });
