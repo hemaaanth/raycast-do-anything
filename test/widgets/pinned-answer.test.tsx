@@ -146,9 +146,9 @@ it.each(["Stats", "Gauges"] as const)("marks all 12 %s readings stale when refre
   expect(items[12].props.isStale).toBeUndefined();
 });
 
-it.each(["List", "Charts"] as const)("uses a single accessory to keep all %s titles intact", (kind) => {
+it("uses a single accessory to keep all List titles intact", () => {
   const tile = PinnedTile({
-    spec: { kind, items: entries, replay: false, isLoading: false },
+    spec: { kind: "List", items: entries, replay: false, isLoading: false },
     age: "5m ago",
     reason: "Price changed. Open to approve again.",
     spend: { reportedMicros: null, hasUnreported: true },
@@ -159,6 +159,45 @@ it.each(["List", "Charts"] as const)("uses a single accessory to keep all %s tit
     { text: "5m ago", tooltip: "Price changed. Open to approve again. · Charge pending", icon: "warning" },
   ]);
   expect(items[1].props.accessories).toBeUndefined();
+});
+
+it("adds age after the range on the first chart and keeps the long note in its tooltip", () => {
+  const tile = PinnedTile({
+    spec: {
+      kind: "Charts",
+      items: [
+        { id: "hi", title: "High", points: [6.7, 9.5, 6.3, null, 8, 8.3, 7, 6.9, 7.2] },
+        { id: "lo", title: "Low", points: [-1.6, 0.4, -0.4, 0, 1, -1, 0, -0.3] },
+      ],
+      replay: false,
+      isLoading: false,
+    },
+    age: "5m ago",
+    reason: "Price changed. Open to approve again.",
+    spend: { reportedMicros: null, hasUnreported: true },
+  });
+  const items = Children.toArray(tile.props.children).filter(isValidElement<Record<string, unknown>>);
+  expect(items[0].props.title).toBe("High");
+  expect(items[0].props.accessories).toEqual([
+    { text: "6.3 – 9.5" },
+    { text: "5m ago", tooltip: "Price changed. Open to approve again. · Charge pending", icon: "warning" },
+  ]);
+  expect(items[1].props.accessories).toEqual([{ text: "-1.6 – 1" }]);
+});
+
+it("shows numbers and age for a short chart cached before the next refresh", () => {
+  const tile = PinnedTile({
+    spec: {
+      kind: "Charts",
+      items: [{ id: "hi", title: "High", points: [6.7, 9.5, 6.3] }],
+      replay: false,
+      isLoading: false,
+    },
+    age: "5m ago",
+  });
+  const [first] = Children.toArray(tile.props.children).filter(isValidElement<Record<string, unknown>>);
+  expect(first.type).toBe("Widget.Stats.Item");
+  expect(first.props).toMatchObject({ title: "High · 5m ago", value: "6.7 · 9.5 · 6.3" });
 });
 
 it("puts today's reported total and freshness in the native Status subtitle", () => {

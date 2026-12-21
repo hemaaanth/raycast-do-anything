@@ -1,4 +1,4 @@
-import { Icon, type Widget } from "@raycast/api";
+import { Icon, Widget } from "@raycast/api";
 import { Children, cloneElement, isValidElement, type ComponentProps } from "react";
 import { formatMicros } from "../core/ledger";
 import type { PinRefresh } from "../pins/refresh";
@@ -36,14 +36,18 @@ export function PinnedTile({ age, reason, spend, ...props }: Props) {
     return media ? cloneElement(tile, { media: { ...media, artist: details(media.artist, status) } }) : tile;
   }
 
-  const hasAccessory = kind === "List" || kind === "Charts";
+  // A cached short chart can now render as Stats.
+  const hasAccessory = kind === "List" || tile.type === Widget.Charts;
   const children = Children.map(tile.props.children, (child, index) => {
-    if (index >= items.length || !isValidElement<ItemProps>(child)) return child;
+    if (index >= items.length || !isValidElement<ItemProps>(child) || child.type === Widget.EmptyState) return child;
     const first = index === 0;
     if (!first && (hasAccessory || !reason)) return child;
     if (hasAccessory) {
       return cloneElement(child, {
-        accessories: [{ text: age, tooltip: note || undefined, icon: reason ? Icon.ExclamationMark : undefined }],
+        accessories: [
+          ...(child.props.accessories ?? []),
+          { text: age, tooltip: note || undefined, icon: reason ? Icon.ExclamationMark : undefined },
+        ],
       });
     }
     return cloneElement(child, {
