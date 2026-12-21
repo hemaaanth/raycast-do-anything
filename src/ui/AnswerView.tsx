@@ -9,7 +9,8 @@ import { answerMarkdown, followUpHistory, routeIntent, withoutProgramPin } from 
 import type { PinRecord } from "../pins/store";
 import { PinForm } from "./PinForm";
 import { PinSnapshotView } from "./PinSnapshotView";
-import { ReceiptView } from "./ReceiptView";
+import { uniqueReceipts } from "./receipts";
+import { RequestReceipts } from "./ReceiptView";
 import { RunToolScreen } from "./RunToolScreen";
 import type { Services } from "./services";
 import { SessionView } from "./SessionView";
@@ -24,6 +25,8 @@ export interface AnswerProps {
   snapshot?: PinRecord["last"];
   history?: Message[];
   receipts?: Receipt[];
+  /** The approved runs, so each receipt shows the title and icon it had on Confirm. */
+  runs?: Parameters<typeof RequestReceipts>[0]["runs"];
 }
 
 const empty: EvaluatedProgram = {
@@ -66,11 +69,11 @@ export function AnswerView(props: AnswerProps) {
   }, [programText]);
 
   const title = String(program.root?.props.title ?? "") || props.request;
-  const receipts = [
+  // Every run of this request, once each.
+  const receipts = uniqueReceipts([
     ...(props.receipts ?? []),
-    ...program.dataSources.flatMap(({ receipt }) => (receipt && !props.receipts?.includes(receipt) ? [receipt] : [])),
-  ];
-  const latest = receipts.at(-1);
+    ...program.dataSources.flatMap(({ receipt }) => (receipt ? [receipt] : [])),
+  ]);
   // The follow-up sees the data on this screen, not only the program source.
   const history = [...followUpHistory(props.history, props.request, programText), ...screenHistory(seed)];
   const followUp = (text: string) => push(<SessionView services={services} request={{ request: text, history }} />);
@@ -101,14 +104,14 @@ export function AnswerView(props: AnswerProps) {
           target={<FollowUpForm onSubmit={followUp} />}
         />
       }
-      {latest && (
+      {receipts.length ? (
         <Action.Push
-          title="Show Receipt"
+          title={receipts.length > 1 ? "Show Receipts" : "Show Receipt"}
           icon={Icon.Receipt}
           shortcut={{ modifiers: ["cmd", "shift"], key: "r" }}
-          target={<ReceiptView receipt={latest} />}
+          target={<RequestReceipts receipts={receipts} runs={props.runs} />}
         />
-      )}
+      ) : null}
       {ready && (
         <Action.CopyToClipboard
           title="Copy as Markdown"

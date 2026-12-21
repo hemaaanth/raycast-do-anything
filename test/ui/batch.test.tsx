@@ -16,7 +16,7 @@ import {
   sessionView,
   type SessionState,
 } from "../../src/ui/session";
-import { batchHeading, batchRunTitle, batchTag, toolLook, toolName, workingRows } from "../../src/ui/tools";
+import { batchHeading, batchRunTitle, batchTag, runLooks, workingRows } from "../../src/ui/tools";
 import { priceBlock } from "../../src/ui/wording";
 
 vi.mock("@raycast/api", () => {
@@ -95,9 +95,11 @@ describe("batch Confirm", () => {
     expect(props(section).title).toBe("3 tools · Total $0.0709");
     expect(props(section).subtitle).toBe("Today $0.10 of $2.00");
     const rows = elements(tree).filter((e) => kind(e) === "Item");
-    expect(rows.map((r) => props(r).title)).toEqual(items.map((item) => toolName(item.tool)));
-    expect(rows.map((r) => props(r).subtitle)).toEqual(["Funding and investors", "Company profile", "Recent news"]);
-    expect(props(rows[0]).icon).toEqual({ source: toolLook(surf).icon, tintColor: toolLook(surf).tint });
+    expect(rows.map((r) => props(r).title)).toEqual(["Funding and investors", "Company profile", "Recent news"]);
+    expect(rows.map((r) => props(r).subtitle)).toEqual(["Surf", "Jinko", "Exa"]);
+    const looks = runLooks(items);
+    expect(rows.map((r) => props(r).icon)).toEqual(looks.map((l) => ({ source: l.icon, tintColor: l.tint })));
+    expect(looks.map((l) => l.icon)).toEqual(["Coins", "Building", "Megaphone"]);
     const tags = rows.map((r) => (props(r).accessories as { tag: { value: string } }[])[0].tag.value);
     expect(tags).toEqual(["$0.06", "$0.0049", "$0.006"]);
     expect(rows.some((r) => props(r).detail)).toBe(false);
@@ -186,9 +188,9 @@ describe("batch Working rows", () => {
 
   it("show every run in Confirm order the moment ↵ is pressed, with the Confirm row's title", () => {
     const rows = workingRows(approved());
-    expect(rows.map((r) => r.title)).toEqual(["Finding tools", toolName(surf), toolName(flights), toolName(exa)]);
+    expect(rows.map((r) => r.title)).toEqual(["Finding tools", "Funding", "Profile", "News"]);
     expect(rows.slice(1).every((r) => r.active)).toBe(true);
-    expect(rows[1].subtitle).toBe("Funding");
+    expect(rows[1].subtitle).toBe("Surf");
   });
 
   it("keep Confirm order when runs finish out of order; done shows real cost and time, failed its reason", () => {
@@ -203,18 +205,16 @@ describe("batch Working rows", () => {
     const rows = workingRows(state);
     expect(rows.map((r) => r.id)).toEqual(["s1", "c1:1", "c1:2", "c1:3"]);
     const [, first, second, third] = rows;
-    expect(first).toMatchObject({ active: true, title: toolName(surf) });
+    expect(first).toMatchObject({ active: true, title: "Funding" });
     expect(second).toMatchObject({
       active: false,
-      icon: "XMarkCircle",
-      tint: "Red",
-      subtitle: "Monid returned 502",
+      icon: "Building",
+      subtitle: "Jinko · Monid returned 502",
       tag: { value: "Failed", tint: "Red" },
     });
     expect(third).toMatchObject({
       active: false,
-      icon: "CheckCircle",
-      tint: "Green",
+      icon: "Megaphone",
       tag: { value: "$0.006", tint: "Green" },
       note: "1.2 s",
     });
@@ -239,8 +239,7 @@ describe("batch Working rows", () => {
     );
     const rows = workingRows(state);
     expect(rows[0]).toMatchObject({ id: "f1:1", tag: { value: "Free", tint: "Green" }, note: "640 ms" });
-    expect(rows[1]).toMatchObject({ id: "f1:2", subtitle: "Timed out", tag: { value: "Failed", tint: "Red" } });
-    expect(rows[1].title).toMatch(/Failed$/);
+    expect(rows[1]).toMatchObject({ id: "f1:2", subtitle: "Surf · Timed out", tag: { value: "Failed", tint: "Red" } });
   });
 
   it("say 'Cost not reported' when the step has no cost, never a guess", () => {

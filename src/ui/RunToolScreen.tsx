@@ -11,7 +11,7 @@ import type { Services } from "./services";
 import { WalletEmptyView } from "./SetupView";
 import { receiptToast } from "./pump";
 import { WorkingActions, WorkingList, settleToast } from "./SessionView";
-import { runRow, runningTitle, toastPrice, toolName } from "./tools";
+import { runLabel, runRow, runningTitle, toastPrice } from "./tools";
 import { useBudget } from "./useBudget";
 
 interface Props {
@@ -157,7 +157,7 @@ export function RunToolScreen({ services, provider, endpoint, input }: Props) {
   if (running)
     return (
       <WorkingList
-        request={toolName(plan.tool)}
+        request={runLabel(plan).title}
         rows={[runRow({ id: "run", tool: plan.tool, input: plan.input, isSend: plan.isSend }, "active")]}
         approvedPaid={plan.price.maxCostMicros > 0}
         actions={

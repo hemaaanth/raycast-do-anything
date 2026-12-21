@@ -8,9 +8,10 @@ import {
   inputSummary,
   messagePreview,
   priceTag,
+  runLabel,
+  runLooks,
   runTitle,
   toolLook,
-  toolName,
 } from "./tools";
 import type { Budget } from "./useBudget";
 import {
@@ -36,6 +37,8 @@ export interface ConfirmProps {
   budget: Budget;
   onConfirm: () => void;
   onCancel: () => void;
+  /** The model's short reason for this run. It becomes the row's title. */
+  purpose?: string;
   /** Inspect Details from a batch: its ↵ runs the whole batch, so it carries the batch's title. */
   runLabel?: string;
 }
@@ -79,7 +82,8 @@ export function confirmMarkdown(p: Pick<ConfirmProps, "tool" | "input" | "isSend
 /** One calm screen: the tool with its icon and price, and for a send who receives it. ↵ runs it. */
 export function ConfirmView(props: ConfirmProps) {
   const { tool, price, budget, isSend, recipient, input } = props;
-  const look = toolLook(tool);
+  const look = toolLook(tool, props.purpose);
+  const label = runLabel({ tool, purpose: props.purpose, isSend });
   const run = runTitle(price, tool, isSend);
   const summary = inputSummary(input);
   const preview = messagePreview(input);
@@ -121,8 +125,8 @@ export function ConfirmView(props: ConfirmProps) {
         <List.Item
           id="tool"
           icon={{ source: Icon[look.icon], tintColor: Color[look.tint] }}
-          title={toolName(tool)}
-          subtitle={summary || undefined}
+          title={label.title}
+          subtitle={[label.provider, summary].filter(Boolean).join(" · ")}
           accessories={[
             {
               tag: { value: priceTag(price), color: price.kind === "exact" ? Color.Green : Color.Orange },
@@ -176,6 +180,7 @@ export function BatchConfirmView(props: BatchConfirmProps) {
   const { items, totalMicros, budget } = props;
   const estimate = items.some((item) => item.price.kind === "estimate");
   const run = batchRunTitle(items.length, totalMicros, estimate);
+  const looks = runLooks(items);
   return (
     <List
       navigationTitle="Confirm"
@@ -183,14 +188,16 @@ export function BatchConfirmView(props: BatchConfirmProps) {
       searchBarPlaceholder={`Press ↵ to run ${items.length} tools, Esc to cancel`}
     >
       <List.Section title={batchHeading(items.length, totalMicros, estimate)} subtitle={budgetLine(budget)}>
-        {items.map((item) => {
-          const look = toolLook(item.tool);
+        {items.map((item, index) => {
+          const look = looks[index];
+          const label = runLabel(item);
           const tag = batchTag(item.price);
           const details: ConfirmProps = {
             tool: item.tool,
             input: item.input,
             price: item.price,
             isSend: false,
+            purpose: item.purpose,
             budget,
             onConfirm: props.onConfirm,
             onCancel: props.onCancel,
@@ -201,8 +208,8 @@ export function BatchConfirmView(props: BatchConfirmProps) {
               key={item.id}
               id={item.id}
               icon={{ source: Icon[look.icon], tintColor: Color[look.tint] }}
-              title={toolName(item.tool)}
-              subtitle={item.purpose || inputSummary(item.input) || undefined}
+              title={label.title}
+              subtitle={label.provider}
               accessories={[
                 { tag: { value: tag.value, color: Color[tag.tint] }, tooltip: priceTooltip(item.price, item.tool) },
               ]}

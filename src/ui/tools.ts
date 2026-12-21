@@ -7,7 +7,8 @@ import type { RunnablePrice } from "./ConfirmView";
 import { runStepIds, type ConfirmRun, type SessionState, type StepEvent } from "./session";
 import { inputRows, isPending, messageRows, subjectOf, truncate } from "./wording";
 
-type ToolLike = Pick<ToolDescriptor, "provider" | "endpoint"> & Partial<Pick<ToolDescriptor, "title" | "categories">>;
+type ToolLike = Pick<ToolDescriptor, "provider" | "endpoint"> &
+  Partial<Pick<ToolDescriptor, "title" | "categories" | "description">>;
 
 export interface ToolLook {
   icon: keyof typeof Icon;
@@ -21,10 +22,12 @@ const brands: Record<string, string> = {
   crawl4ai: "Crawl4AI",
   dataforseo: "DataForSEO",
   exa: "Exa",
+  hunterio: "Hunter",
   lob: "Lob",
   photon: "Photon",
+  serpapi: "SerpApi",
 };
-const verbs = new Set(["send", "create", "list", "get", "search", "update", "delete", "read"]);
+const verbs = new Set(["send", "create", "list", "get", "search", "update", "delete", "read", "find", "lookup"]);
 /** Path parts that name a protocol or a family, not a source. */
 const generic = new Set(["v1", "v2", "api", "x402", "serp"]);
 const small = new Set(["a", "an", "and", "as", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"]);
@@ -56,23 +59,116 @@ export function toolName(tool: ToolLike): string {
   return [head, ...words].join(" ").trim() || brand;
 }
 
+/** The provider in clean form, such as "Hunter" or "SerpApi". No endpoint words. */
+export function providerName(provider: string): string {
+  return brands[provider.toLowerCase()] ?? provider.split(/[-_.]/).map(titleWord).join(" ");
+}
+
+/** Endpoint words that add nothing for a person, such as the "light" in "google-news-light". */
+const noise = new Set(["light", "lite", "detail", "details", "v1", "v2", "v3", "api", "endpoint"]);
+
+/**
+ * What the tool does, in a few words, without the provider: "Funding", "Find Companies", "Google News".
+ * Monid's title is used when it reads as a short name.
+ */
+export function toolTask(tool: ToolLike): string {
+  const provider = new RegExp(`^${tool.provider.replace(/[^a-z0-9]/gi, "")}\\s+`, "i");
+  // A title that starts with the provider ("Hunterio Companies Find") is the raw id spelled out; read the path instead.
+  if (tool.title && readsAsName(tool.title) && !provider.test(tool.title.trim())) return tool.title.trim();
+  const parts = tool.endpoint
+    .split("/")
+    .filter((part) => part && !part.startsWith("{") && !generic.has(part.toLowerCase()))
+    .map((part) => part.toLowerCase());
+  const last = parts.at(-1);
+  if (!last) return providerName(tool.provider);
+  // "/companies/find" reads better as "Find Companies".
+  const picked = verbs.has(last) ? [last, parts.at(-2) ?? ""] : [last];
+  const words = picked.flatMap((part) => part.split(/[-_]+/)).filter((word) => word && !noise.has(word));
+  return words.map(titleWord).join(" ") || providerName(tool.provider);
+}
+
+/** How one run reads on Confirm, Working and Receipts: what it does, and who does it. */
+export interface RunLabel {
+  title: string;
+  provider: string;
+  /** The full tool id, for the details screens. */
+  id: string;
+}
+
+export function runLabel(run: { tool: ToolLike; purpose?: string; isSend?: boolean }): RunLabel {
+  const purpose = run.purpose?.trim();
+  const title = purpose ? truncate(purpose, 48) : run.isSend ? sendVerb(run.tool) : toolTask(run.tool);
+  return { title, provider: providerName(run.tool.provider), id: run.tool.provider + run.tool.endpoint };
+}
+
+/**
+ * Icons by purpose, from generic words only. No provider names. Earlier rows win,
+ * so "funding" beats "company" and "people" beats "profile".
+ */
 const looks: [RegExp, ToolLook][] = [
-  [/weather|forecast|meteo/, { icon: "Cloud", tint: "Blue" }],
-  [/flight|airline|airport|travel/, { icon: "Airplane", tint: "Blue" }],
-  [/agentic-email|e-?mail|inbox|physical-mail|letter/, { icon: "Envelope", tint: "Blue" }],
-  [/agentic-phone|sms|phone|voice|call/, { icon: "Phone", tint: "Green" }],
-  [/messag|imessage|telegram|chat/, { icon: "Message", tint: "Green" }],
-  [/maps?\b|places?|geo|location|google-maps/, { icon: "Map", tint: "Green" }],
-  [/web-search|search|crawl|scrape/, { icon: "Globe", tint: "Purple" }],
-  [/stock|finance|crypto|market|price/, { icon: "LineChart", tint: "Orange" }],
+  [/weather|forecast|meteo|climate|temperature/, { icon: "Cloud", tint: "Blue" }],
+  [/flight|airline|airport|travel|\bfares?\b|hotel|trip/, { icon: "Airplane", tint: "Blue" }],
+  [/e-?mail|inbox|letter|physical-mail|\bmail\b/, { icon: "Envelope", tint: "Blue" }],
+  [/sms|phone|voice|\bcalls?\b|\btext message/, { icon: "Phone", tint: "Green" }],
+  [/messag|chat/, { icon: "Message", tint: "Green" }],
+  [/fund|financ|invest|valuation|revenue|raised|\brounds?\b|acquisition/, { icon: "Coins", tint: "Yellow" }],
+  [/stock|crypto|market|ticker|\bprices?\b|quote/, { icon: "LineChart", tint: "Orange" }],
+  [/news|headline|article|press|blog/, { icon: "Megaphone", tint: "Red" }],
+  [/people|person|contact|employee|founder|team|hiring|\bjobs?\b/, { icon: "Person", tint: "Magenta" }],
+  [/compan|business|organi[sz]ation|\bfirms?\b|enrich|domain|profile|dossier/, { icon: "Building", tint: "Purple" }],
+  [/\bcode|repo|commit|pull-request|developer|package|trending/, { icon: "Code", tint: "Orange" }],
+  [/\bmaps?\b|places?|geo|location|address|nearby|restaurant|directions/, { icon: "Pin", tint: "Green" }],
   [/image|photo|picture/, { icon: "Image", tint: "Magenta" }],
   [/calendar|event|schedule/, { icon: "Calendar", tint: "Red" }],
+  [/\bsend\b/, { icon: "Envelope", tint: "Blue" }],
+  [/search|crawl|scrape|serp|\bweb\b|lookup|\bfind\b/, { icon: "MagnifyingGlass", tint: "Purple" }],
 ];
 
-/** A semantic icon and tint picked from the tool's categories, provider and endpoint. */
-export function toolLook(tool: ToolLike): ToolLook {
-  const haystack = [...(tool.categories ?? []), tool.provider, tool.endpoint].join(" ").toLowerCase();
-  return looks.find(([pattern]) => pattern.test(haystack))?.[1] ?? { icon: "Bolt", tint: "Yellow" };
+/** The neutral look when no word matches. */
+export const neutralLook: ToolLook = { icon: "Bolt", tint: "SecondaryText" };
+
+const sameLook = (a: ToolLook, b: ToolLook) => a.icon === b.icon && a.tint === b.tint;
+
+/** Every look that fits, best first: the purpose, then the tool id and categories, then Monid's text. */
+function lookCandidates(tool: ToolLike, purpose?: string): ToolLook[] {
+  const texts = [
+    purpose ?? "",
+    [...(tool.categories ?? []), tool.endpoint.replace(/[/_]/g, " ")].join(" "),
+    [tool.provider, tool.title ?? ""].join(" "),
+    tool.description ?? "",
+  ].map((text) => text.toLowerCase());
+  const found: ToolLook[] = [];
+  for (const text of texts)
+    for (const [pattern, look] of looks)
+      if (pattern.test(text) && !found.some((item) => sameLook(item, look))) found.push(look);
+  return found.length ? found : [neutralLook];
+}
+
+/** A semantic icon and tint for one tool, picked from its purpose, id, categories and description. */
+export function toolLook(tool: ToolLike, purpose?: string): ToolLook {
+  return lookCandidates(tool, purpose)[0];
+}
+
+const spareTints: (keyof typeof Color)[] = ["Blue", "Green", "Purple", "Orange", "Magenta", "Red", "Yellow"];
+
+/**
+ * One look per run of one Confirm. Two runs with different purposes never share icon and tint:
+ * the second takes its next fitting icon, else the same icon in a free tint.
+ */
+export function runLooks(runs: readonly { tool: ToolLike; purpose?: string }[]): ToolLook[] {
+  const taken: { look: ToolLook; key: string }[] = [];
+  return runs.map((run) => {
+    const key = (run.purpose?.trim() || run.tool.provider + run.tool.endpoint).toLowerCase();
+    const clash = (look: ToolLook) => taken.some((item) => item.key !== key && sameLook(item.look, look));
+    const candidates = lookCandidates(run.tool, run.purpose);
+    let look = candidates.find((candidate) => !clash(candidate));
+    if (!look) {
+      const tint = spareTints.find((spare) => !clash({ icon: candidates[0].icon, tint: spare }));
+      look = { icon: candidates[0].icon, tint: tint ?? candidates[0].tint };
+    }
+    taken.push({ look, key });
+    return look;
+  });
 }
 
 /** Keys that name who a message goes to, or that the recipient row already shows. */
@@ -141,8 +237,8 @@ export function batchRunTitle(count: number, totalMicros: number, estimate: bool
 }
 
 /** The toast title the moment ↵ is pressed. */
-export function runningTitle(tool: ToolLike, isSend: boolean): string {
-  if (!isSend) return `Running ${toolName(tool)}…`;
+export function runningTitle(tool: ToolLike, isSend: boolean, purpose?: string): string {
+  if (!isSend) return `Running ${runLabel({ tool, purpose }).title}…`;
   const verb = sendVerb(tool);
   return verb === "Send" ? "Sending…" : `Sending ${verb.slice(5).toLowerCase()}…`;
 }
@@ -194,17 +290,17 @@ const kindIcon: Record<StepEvent["kind"], keyof typeof Icon> = {
   render: "AppWindowGrid2x2",
 };
 
-/** "Running crawl4ai/open-meteo/forecast" reads as "Running Open-Meteo Forecast". */
+/** "Running serpapi/google-news-light" reads as "Running Google News". */
 function prettyLabel(label: string) {
   const match = /^(Running|Ran) (\S+\/\S*)$/.exec(label);
   const tool = match && splitToolId(match[2]);
-  return tool ? `${match[1]} ${toolName(tool)}` : label;
+  return tool ? `${match[1]} ${toolTask(tool)}` : label;
 }
 
-/** A detail that is only a tool id reads as the tool's name. */
+/** A detail that is only a tool id reads as what the tool does and who does it. */
 function prettyDetail(detail?: string) {
   const tool = detail && !/\s/.test(detail) ? splitToolId(detail) : undefined;
-  return tool ? toolName(tool) : detail;
+  return tool ? `${toolTask(tool)} · ${providerName(tool.provider)}` : detail;
 }
 
 /** "820 ms", "14.2 s". */
@@ -218,51 +314,35 @@ export function costTag(micros: number | null | undefined): NonNullable<WorkRow[
   return { value: micros === 0 ? "Free" : formatMicros(micros), tint: "Green" };
 }
 
-type RunLike = Pick<ConfirmRun, "input" | "isSend"> & { id: string; tool: ToolLike; purpose?: string };
+type RunLike = Pick<ConfirmRun, "input" | "isSend"> & { id: string; tool: ToolLike; purpose?: string; look?: ToolLook };
 
 /**
- * The row for an approved run, built from what Confirm showed.
- * In a batch the title and subtitle are the Confirm row's, so the row stays in place and only its state changes.
+ * The row for a run. Title and icon are the Confirm row's, so the row stays in place and only its state changes:
+ * a spinner while it runs, then the real cost (or "Failed") as a tag. The provider is the quiet subtitle.
  */
 export function runRow(
   run: RunLike,
   status: StepEvent["status"],
-  options: { step?: StepEvent; receipt?: Receipt; batch?: boolean } = {},
+  options: { step?: StepEvent; receipt?: Receipt } = {},
 ): WorkRow {
-  const { step, receipt, batch } = options;
-  const name = toolName(run.tool);
-  const subtitle = (batch && run.purpose) || inputSummary(run.input) || undefined;
-  const base = { id: run.id, subtitle };
+  const { step, receipt } = options;
+  const label = runLabel(run);
+  const look = run.look ?? toolLook(run.tool, run.purpose);
+  const base = { id: run.id, icon: look.icon, tint: look.tint, title: label.title, subtitle: label.provider };
   const note = step?.ms !== undefined ? formatMs(step.ms) : undefined;
   if (status === "done")
+    return { ...base, active: false, tag: costTag(step?.costMicros ?? receipt?.reportedCostMicros), note };
+  if (status === "failed") {
+    const detail = step?.detail ? truncate(prettyDetail(step.detail) ?? step.detail, 60) : undefined;
     return {
       ...base,
-      icon: "CheckCircle",
-      tint: "Green",
-      title: batch ? name : run.isSend ? `Sent with ${name}` : `Ran ${name}`,
-      active: false,
-      tag: costTag(step?.costMicros ?? receipt?.reportedCostMicros),
-      note,
-    };
-  if (status === "failed")
-    return {
-      ...base,
-      icon: "XMarkCircle",
-      tint: "Red",
-      title: batch ? name : `${name} Failed`,
-      subtitle: step?.detail ? truncate(prettyDetail(step.detail) ?? step.detail, 60) : subtitle,
+      subtitle: detail ? `${label.provider} · ${detail}` : label.provider,
       active: false,
       tag: { value: "Failed", tint: "Red" },
       note,
     };
-  const look = toolLook(run.tool);
-  return {
-    ...base,
-    icon: look.icon,
-    tint: look.tint,
-    title: batch ? name : run.isSend ? `Sending with ${name}` : `Running ${name}`,
-    active: true,
-  };
+  }
+  return { ...base, active: true };
 }
 
 /**
@@ -275,12 +355,13 @@ export function workingRows(state: SessionState): WorkRow[] {
   const ids = approved ? runStepIds(approved) : [];
   const batch = ids.length > 1;
   const receipt = approved && !batch ? state.receipts.find((r) => r.at > approved.at) : undefined;
+  const looks = approved ? runLooks(approved.runs) : [];
   const runRows = () =>
     approved!.runs.map((run, index) => {
       const step = state.steps.find((item) => item.id === ids[index]);
       // For one run the receipt is the truth: it ends the run row even before the agent's "done" step.
       const status = receipt ? (receiptFailed(receipt) ? "failed" : "done") : (step?.status ?? "active");
-      return runRow({ ...run, id: ids[index] }, status, { step, receipt, batch });
+      return runRow({ ...run, id: ids[index], look: looks[index] }, status, { step, receipt });
     });
   const rows: WorkRow[] = [];
   let placed = false;

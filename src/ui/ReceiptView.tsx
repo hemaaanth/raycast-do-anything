@@ -2,6 +2,8 @@ import { Action, ActionPanel, Color, Detail, Icon, Keyboard, List, type Image } 
 import type { ReactNode } from "react";
 import type { Receipt } from "../core/contracts";
 import { formatMicros } from "../core/ledger";
+import { receiptCostTag, receiptDuration, receiptLines, receiptTotal, type ReceiptLine } from "./receipts";
+import { toolLook, type ToolLook } from "./tools";
 import { clockTime, isPending, receiptCost, statusText } from "./wording";
 
 export function statusIcon(status: Receipt["status"]): Image.ImageLike {
@@ -26,16 +28,14 @@ function resourceText(resource: Record<string, unknown>) {
   return (parts.join(" · ") || "Resource") + (action ? ` (${action})` : "");
 }
 
-function seconds(receipt: Receipt) {
-  if (isPending(receipt)) return "—";
-  const ms = receipt.finishedAt - receipt.startedAt;
-  return ms >= 0 ? `${(ms / 1000).toFixed(1)} s` : "—";
-}
-
-/** Shared by the Receipt screen and the Receipts list detail. */
-export function ReceiptMetadata({ receipt, inList }: { receipt: Receipt; inList?: boolean }) {
+/**
+ * Shared by the Receipt screen and the Receipts list detail. Charge and status come first, and the list is short,
+ * so nothing hides behind the action bar. The run id is one keypress away in Copy Run ID.
+ */
+export function ReceiptMetadata({ receipt, inList, look }: { receipt: Receipt; inList?: boolean; look?: ToolLook }) {
   const M = inList ? List.Item.Detail.Metadata : Detail.Metadata;
   const replay = receipt.source === "replay";
+  const icon = look ?? toolLook(receipt);
   return (
     <M>
       <M.TagList title="Status">
@@ -44,14 +44,14 @@ export function ReceiptMetadata({ receipt, inList }: { receipt: Receipt; inList?
       </M.TagList>
       <M.Label title="Charged" text={receiptCost(receipt)} />
       <M.Label title="Cap Sent" text={formatMicros(receipt.maxCostMicros)} />
-      <M.Separator />
-      <M.Label title="Tool" text={receipt.provider + receipt.endpoint} />
-      <M.Label title="Provider" text={receipt.provider} />
-      <M.Label title="Run ID" text={receipt.runId} />
-      <M.Separator />
-      <M.Label title="Started" text={clockTime(receipt.startedAt)} />
+      <M.Label title="Duration" text={receiptDuration(receipt)} />
       <M.Label title="Finished" text={isPending(receipt) ? "Not yet" : clockTime(receipt.finishedAt)} />
-      <M.Label title="Duration" text={seconds(receipt)} />
+      <M.Separator />
+      <M.Label
+        title="Tool"
+        text={receipt.provider + receipt.endpoint}
+        icon={{ source: Icon[icon.icon], tintColor: Color[icon.tint] }}
+      />
       {receipt.resources?.length ? (
         <>
           <M.Separator />
@@ -103,12 +103,12 @@ export function ReceiptActions({ receipt, children }: { receipt: Receipt; childr
   );
 }
 
-export function ReceiptView({ receipt, actions }: { receipt: Receipt; actions?: ReactNode }) {
+export function ReceiptView({ receipt, actions, look }: { receipt: Receipt; actions?: ReactNode; look?: ToolLook }) {
   return (
     <Detail
       navigationTitle={(receipt.source === "replay" ? "Replay · " : "") + "Receipt"}
       markdown={receiptMarkdown(receipt)}
-      metadata={<ReceiptMetadata receipt={receipt} />}
+      metadata={<ReceiptMetadata receipt={receipt} look={look} />}
       actions={
         <ActionPanel>
           <ReceiptActions receipt={receipt}>{actions}</ReceiptActions>
@@ -116,4 +116,64 @@ export function ReceiptView({ receipt, actions }: { receipt: Receipt; actions?: 
       }
     />
   );
+}
+
+/**
+ * Every run of one request: one row per run with its charge, time and status, then the total.
+ * Amounts come only from the stored receipts. ↵ opens one run's full receipt.
+ */
+export function ReceiptListView({ lines }: { lines: ReceiptLine[] }) {
+  const receipts = lines.map((line) => line.receipt);
+  const total = receiptTotal(receipts);
+  const replay = receipts.some((receipt) => receipt.source === "replay");
+  const runs = `${receipts.length} ${receipts.length === 1 ? "run" : "runs"}`;
+  return (
+    <List navigationTitle={(replay ? "Replay · " : "") + "Receipts"} searchBarPlaceholder="Filter runs">
+      <List.Section title={runs}>
+        {lines.map(({ receipt, title, provider, look }) => {
+          const cost = receiptCostTag(receipt);
+          return (
+            <List.Item
+              key={receipt.runId}
+              icon={{ source: Icon[look.icon], tintColor: Color[look.tint] }}
+              title={title}
+              subtitle={provider}
+              keywords={[receipt.provider, receipt.endpoint]}
+              accessories={[
+                { tag: { value: cost.value, color: Color[cost.tint] } },
+                { text: { value: receiptDuration(receipt), color: Color.SecondaryText } },
+                { icon: statusIcon(receipt.status), tooltip: statusText[receipt.status] },
+              ]}
+              actions={
+                <ActionPanel>
+                  <ReceiptActions receipt={receipt}>
+                    <Action.Push
+                      title="Show Receipt"
+                      icon={Icon.Receipt}
+                      target={<ReceiptView receipt={receipt} look={look} />}
+                    />
+                  </ReceiptActions>
+                </ActionPanel>
+              }
+            />
+          );
+        })}
+      </List.Section>
+      <List.Section title="Total">
+        <List.Item
+          icon={{ source: Icon.Coins, tintColor: Color.SecondaryText }}
+          title="Total Charged"
+          subtitle={replay ? `${runs} · Replay` : `${runs} · reported by Monid`}
+          accessories={[{ tag: { value: total.value, color: Color[total.tint] } }]}
+        />
+      </List.Section>
+    </List>
+  );
+}
+
+/** A request with one run keeps the single receipt. Several runs show them all with the total. */
+export function RequestReceipts(props: { receipts: Receipt[]; runs?: Parameters<typeof receiptLines>[1] }) {
+  const lines = receiptLines(props.receipts, props.runs);
+  if (lines.length === 1) return <ReceiptView receipt={lines[0].receipt} look={lines[0].look} />;
+  return <ReceiptListView lines={lines} />;
 }

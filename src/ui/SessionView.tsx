@@ -24,6 +24,7 @@ import { DailyLimitView } from "./DailyLimitView";
 import { errorAction, errorMessage, errorTitle, overDailyLimit } from "./errors";
 import { OwnerEmailSetupView } from "./OwnerEmailSetupView";
 import { isAgentMailSend } from "./plan";
+import { receiptLines } from "./receipts";
 import { ReceiptView } from "./ReceiptView";
 import type { Services } from "./services";
 import {
@@ -40,9 +41,9 @@ import {
 import { WalletEmptyView } from "./SetupView";
 import { useAgentSession } from "./useAgentSession";
 import { RunToast, type ToastUpdate } from "./pump";
-import { runningTitle, toastPrice, workingRows, type WorkRow } from "./tools";
+import { runLabel, runningTitle, toastPrice, workingRows, type WorkRow } from "./tools";
 import { useBudget } from "./useBudget";
-import { isEmailSend, priceBlock, resultNoun, truncate } from "./wording";
+import { escapeMarkdown, isEmailSend, priceBlock, resultNoun, truncate } from "./wording";
 
 interface Props {
   services: Services;
@@ -63,12 +64,19 @@ export function SessionView({ services, request }: Props) {
       void current.toast.then((toast) =>
         settleToast(toast, update, (receipt) => {
           if (!mounted.current) return false;
-          push(<ReceiptView receipt={receipt} />);
+          push(<ReceiptView receipt={receipt} look={receiptLook(receipt)} />);
           return true;
         }),
       );
   });
   const view = sessionView(state);
+  // A receipt keeps the icon its run had on Confirm and Working.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const receiptLook = (receipt: Receipt) => {
+    const confirm = stateRef.current.confirm;
+    return receiptLines([receipt], confirm?.decision === "approved" ? confirm.runs : [])[0].look;
+  };
 
   const approve = (event: ConfirmEvent, message: string) => {
     if (run.current?.tracker.runId === event.id) return;
@@ -80,7 +88,10 @@ export function SessionView({ services, request }: Props) {
       tracker: new RunToast(event.id, runStepIds(event)),
       toast: showToast({
         style: Toast.Style.Animated,
-        title: event.runs.length > 1 ? `Running ${event.runs.length} tools…` : runningTitle(first.tool, first.isSend),
+        title:
+          event.runs.length > 1
+            ? `Running ${event.runs.length} tools…`
+            : runningTitle(first.tool, first.isSend, first.purpose),
         message,
       }),
     };
@@ -122,10 +133,17 @@ export function SessionView({ services, request }: Props) {
           seed={state.program.seed}
           history={request.history}
           receipts={state.receipts}
+          runs={state.confirm?.decision === "approved" ? state.confirm.runs : undefined}
         />
       );
     case "receipt":
-      return <ReceiptView receipt={view.receipt} actions={<Action title="Done" icon={Icon.Check} onAction={pop} />} />;
+      return (
+        <ReceiptView
+          receipt={view.receipt}
+          look={receiptLook(view.receipt)}
+          actions={<Action title="Done" icon={Icon.Check} onAction={pop} />}
+        />
+      );
     case "error":
       if (errorAction(view.code) === "wallet") return <WalletEmptyView />;
       if (view.code === "DAILY_LIMIT") return <DailyLimitView services={services} onCancel={pop} />;
@@ -311,14 +329,20 @@ export function runsFinished(state: SessionState, approved: ConfirmEvent & { at:
 export function RunDetails(props: { services: Services; event: ConfirmEvent }) {
   const parts = props.event.runs.map((run) => {
     const price = runPrice(run);
-    if (price.kind === "unsupported") return "Monid did not report a price.";
-    return confirmMarkdown({
-      tool: run.tool,
-      input: run.input,
-      isSend: run.isSend,
-      price,
-      recipient: runRecipient(props.services, run),
-    });
+    const label = runLabel(run);
+    // The full tool id is here, one keypress from the Working list.
+    const head = `**${escapeMarkdown(label.title)}** · \`${label.id}\``;
+    if (price.kind === "unsupported") return `${head}\n\nMonid did not report a price.`;
+    return (
+      `${head}\n\n` +
+      confirmMarkdown({
+        tool: run.tool,
+        input: run.input,
+        isSend: run.isSend,
+        price,
+        recipient: runRecipient(props.services, run),
+      })
+    );
   });
   return <Detail navigationTitle="Approved Run" markdown={parts.join("\n\n---\n\n")} />;
 }
@@ -452,6 +476,7 @@ function AgentConfirm(props: {
       input={run.input}
       price={price}
       isSend={run.isSend}
+      purpose={run.purpose}
       recipient={runRecipient(props.services, run)}
       budget={budget}
       onConfirm={() => props.onConfirm(toastPrice(price))}

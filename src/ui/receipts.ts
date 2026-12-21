@@ -1,6 +1,7 @@
 // Pure helpers for the Receipts command. Days are UTC, the same days the ledger uses for the daily limit.
 import type { Receipt } from "../core/contracts";
 import { formatMicros } from "../core/ledger";
+import { runLabel, runLooks, toolLook, type ToolLook } from "./tools";
 import { isPending } from "./wording";
 
 export interface ReceiptDay {
@@ -77,4 +78,72 @@ export function spendSubtitle(spentMicros: number, capMicros: number) {
   return capMicros > 0
     ? `${formatMicros(spentMicros)} of ${formatMicros(capMicros)} today`
     : `${formatMicros(spentMicros)} today · Paid runs off until you set a daily limit`;
+}
+
+/** One receipt per run. The same run can reach the answer twice: from the agent and from the answer's data. */
+export function uniqueReceipts<T extends Pick<Receipt, "runId">>(receipts: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return receipts.filter((receipt) => !seen.has(receipt.runId) && !!seen.add(receipt.runId));
+}
+
+/** "1.4 s", or "—" while Monid has not finished the run. */
+export function receiptDuration(receipt: Receipt) {
+  if (isPending(receipt)) return "—";
+  const ms = receipt.finishedAt - receipt.startedAt;
+  return ms >= 0 ? `${(ms / 1000).toFixed(1)} s` : "—";
+}
+
+/** One run's charge as a tag. Only Monid's reported amount; a missing one says so. */
+export function receiptCostTag(receipt: Receipt): { value: string; tint: "Green" | "Orange" | "SecondaryText" } {
+  if (isPending(receipt)) return { value: "Pending", tint: "Orange" };
+  if (receipt.reportedCostMicros === null) return { value: "Cost not reported", tint: "SecondaryText" };
+  const amount = formatMicros(receipt.reportedCostMicros);
+  return { value: receipt.source === "replay" ? `${amount} (replay)` : amount, tint: "Green" };
+}
+
+/**
+ * The total of the runs' reported charges. A run without a reported charge is never guessed:
+ * the total then says "Cost not reported" too.
+ */
+export function receiptTotal(receipts: readonly Receipt[]): { value: string; tint: "Green" | "SecondaryText" } {
+  const reported = receipts.filter((receipt) => !isPending(receipt) && receipt.reportedCostMicros !== null);
+  const missing = receipts.length - reported.length;
+  const sum = reported.reduce((total, receipt) => total + (receipt.reportedCostMicros ?? 0), 0);
+  let value = formatMicros(sum);
+  if (missing === receipts.length) value = "Cost not reported";
+  else if (missing) value = `${value} + Cost not reported (${missing} ${missing === 1 ? "run" : "runs"})`;
+  if (receipts.some((receipt) => receipt.source === "replay")) value += " · Replay, nothing charged now";
+  return { value, tint: missing ? "SecondaryText" : "Green" };
+}
+
+export interface ReceiptLine {
+  receipt: Receipt;
+  title: string;
+  provider: string;
+  look: ToolLook;
+}
+
+type RunInfo = Parameters<typeof runLabel>[0];
+
+/**
+ * Each receipt with the title and icon its run had on Confirm and Working.
+ * A receipt is matched to the approved run of the same tool, in order. Others read from the tool id alone.
+ */
+export function receiptLines(receipts: readonly Receipt[], runs: readonly RunInfo[] = []): ReceiptLine[] {
+  const looks = runLooks(runs);
+  const used = new Set<number>();
+  return receipts.map((receipt) => {
+    const index = runs.findIndex(
+      (run, i) => !used.has(i) && run.tool.provider === receipt.provider && run.tool.endpoint === receipt.endpoint,
+    );
+    if (index >= 0) used.add(index);
+    const run = index >= 0 ? runs[index] : { tool: { provider: receipt.provider, endpoint: receipt.endpoint } };
+    const label = runLabel(run);
+    return {
+      receipt,
+      title: label.title,
+      provider: label.provider,
+      look: index >= 0 ? looks[index] : toolLook(run.tool),
+    };
+  });
 }

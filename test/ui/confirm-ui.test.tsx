@@ -23,12 +23,40 @@ vi.mock("@raycast/api", () => {
   const component = (name: string, children: Record<string, unknown> = {}) =>
     Object.assign(() => null, { displayName: name }, children);
   const Metadata = component("Metadata", { Label: "Label", Separator: "Separator" });
-  const names = ["Cloud", "Envelope", "Person", "CheckCircle", "XMarkCircle", "Eye", "Code", "Bolt", "Globe", "Map"];
+  const names = [
+    "Cloud",
+    "Envelope",
+    "Person",
+    "CheckCircle",
+    "XMarkCircle",
+    "Eye",
+    "Code",
+    "Bolt",
+    "Globe",
+    "Map",
+    "Pin",
+    "Phone",
+    "Message",
+    "Building",
+    "Coins",
+    "Megaphone",
+    "MagnifyingGlass",
+    "Airplane",
+  ];
   return {
     List: component("List", { Item: component("Item"), Section: component("Section"), EmptyView: "EmptyView" }),
     Detail: component("Detail", { Metadata }),
     Icon: Object.fromEntries(names.map((n) => [n, n])),
-    Color: { Green: "green", Orange: "orange", Blue: "blue", Yellow: "yellow", Purple: "purple" },
+    Color: {
+      Green: "green",
+      Orange: "orange",
+      Blue: "blue",
+      Yellow: "yellow",
+      Purple: "purple",
+      Red: "red",
+      Magenta: "magenta",
+      SecondaryText: "secondaryText",
+    },
     Keyboard: { Shortcut: { Common: { Copy: { modifiers: ["cmd", "shift"], key: "c" } } } },
     ActionPanel: component("Actions", { Section: component("Group") }),
     Action: component("Action", { Push: component("Push"), CopyToClipboard: component("Copy") }),
@@ -68,9 +96,9 @@ describe("tool name, icon and input summary", () => {
     expect(toolLook(email).icon).toBe("Envelope");
     expect(toolLook(fixture("i-agentline-send")).icon).toBe("Phone");
     expect(toolLook(fixture("i-photon-send")).icon).toBe("Message");
-    expect(toolLook(fixture("i-maps")).icon).toBe("Map");
-    expect(toolLook(fixture("i-exa-search")).icon).toBe("Globe");
-    expect(toolLook({ provider: "acme", endpoint: "/thing" })).toEqual({ icon: "Bolt", tint: "Yellow" });
+    expect(toolLook(fixture("i-maps")).icon).toBe("Pin");
+    expect(toolLook(fixture("i-exa-search")).icon).toBe("MagnifyingGlass");
+    expect(toolLook({ provider: "acme", endpoint: "/thing" })).toEqual({ icon: "Bolt", tint: "SecondaryText" });
   });
 
   it("summarizes the input in a few words and leaves out recipients and message text", () => {
@@ -104,7 +132,8 @@ describe("price tag and action titles", () => {
   });
 
   it("the toast title the moment ↵ is pressed", () => {
-    expect(runningTitle(weather, false)).toBe("Running Open-Meteo Forecast…");
+    expect(runningTitle(weather, false)).toBe("Running Forecast…");
+    expect(runningTitle(weather, false, "3-day forecast")).toBe("Running 3-day forecast…");
     expect(runningTitle(email, true)).toBe("Sending email…");
     expect(runningTitle(fixture("i-agentline-send"), true)).toBe("Sending text…");
   });
@@ -141,8 +170,8 @@ describe("Confirm screen", () => {
     const items = named(tree, "Item");
     expect(items).toHaveLength(1);
     const row = props(items[0]);
-    expect(row.title).toBe("Open-Meteo Forecast");
-    expect(row.subtitle).toBe("New York · 3 days");
+    expect(row.title).toBe("Forecast");
+    expect(row.subtitle).toBe("Crawl4AI · New York · 3 days");
     expect(row.icon).toEqual({ source: "Cloud", tintColor: "blue" });
     const [tag] = row.accessories as { tag: { value: string }; tooltip: string }[];
     expect(tag.tag.value).toBe("Exact · $0.00095");
@@ -242,18 +271,19 @@ describe("session after ↵", () => {
     const state = confirmed();
     expect(sessionView(state)).toEqual({ screen: "working" });
     const rows = workingRows(state);
-    expect(rows.map((r) => r.title)).toEqual(["Finding tools", "Running Open-Meteo Forecast"]);
-    expect(rows[1]).toMatchObject({ icon: "Cloud", subtitle: "New York · 3 days", active: true });
+    expect(rows.map((r) => r.title)).toEqual(["Finding tools", "Forecast"]);
+    expect(rows[1]).toMatchObject({ icon: "Cloud", subtitle: "Crawl4AI", active: true });
     expect(rows[0]).toMatchObject({ icon: "CheckCircle", tint: "Green", active: false });
   });
 
   it("the run row turns green on the receipt; then the agent plans the screen", () => {
     let state = feed(confirmed(), step("c1", "run", "Running crawl4ai/open-meteo/forecast", "active"));
-    expect(workingRows(state)[1].title).toBe("Running Open-Meteo Forecast");
+    expect(workingRows(state)[1]).toMatchObject({ title: "Forecast", active: true });
     state = feed(state, { type: "receipt", receipt: receipt() } as AgentEvent);
     expect(sessionView(state)).toEqual({ screen: "working" });
     const rows = workingRows(state);
-    expect(rows[1]).toMatchObject({ title: "Ran Open-Meteo Forecast", icon: "CheckCircle" });
+    expect(rows[1]).toMatchObject({ title: "Forecast", icon: "Cloud", active: false });
+    expect(rows[1].tag).toBeDefined();
     expect(rows.at(-1)).toMatchObject({ title: "Planning Next Step", active: true });
     state = feed(state, step("r1", "render", "Building screen", "active"));
     expect(workingRows(state).at(-1)).toMatchObject({ title: "Building screen", icon: "AppWindowGrid2x2" });
@@ -283,7 +313,7 @@ describe("session after ↵", () => {
     expect(receiptFailed(receipt("FAILED"))).toBe(true);
     expect(receiptFailed(receipt("RUNNING"))).toBe(false);
     const state = feed(confirmed(), { type: "receipt", receipt: receipt("FAILED") } as AgentEvent);
-    expect(workingRows(state)[1]).toMatchObject({ icon: "XMarkCircle", tint: "Red" });
+    expect(workingRows(state)[1]).toMatchObject({ icon: "Cloud", tag: { value: "Failed", tint: "Red" } });
   });
 
   it("shows a Planning row while nothing is in flight, and none after the end", () => {
@@ -296,7 +326,7 @@ describe("session after ↵", () => {
       initialSession,
       step("i1", "inspect", "$0.00095 per call", "done", "crawl4ai/open-meteo/forecast"),
     );
-    expect(workingRows(state)[0].subtitle).toBe("Open-Meteo Forecast");
+    expect(workingRows(state)[0].subtitle).toBe("Forecast · Crawl4AI");
   });
 });
 
