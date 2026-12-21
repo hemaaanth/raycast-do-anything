@@ -94,12 +94,24 @@ describe("a repaired screen draft is not an error", () => {
   it("reads as a done 'Adjusted screen' row when a later step exists", () => {
     const later = step({ id: "r2", kind: "render", status: "active", label: "Building screen" });
     const [row] = workingRows(session([failed, later]));
-    expect(row).toMatchObject({ title: "Adjusted screen", icon: "CheckCircle", tint: "Green", active: false });
+    expect(row).toMatchObject({
+      title: "Adjusted screen",
+      icon: "ArrowClockwise",
+      tint: "SecondaryText",
+      active: false,
+    });
   });
 
-  it("reads as done when the run ended well", () => {
-    const [row] = workingRows(session([failed], { done: true }));
-    expect(row).toMatchObject({ title: "Adjusted screen", icon: "CheckCircle" });
+  it("reads as adjusted when the run ended well with a screen", () => {
+    const program = { type: "program", at: 1 } as unknown as SessionState["program"];
+    const [row] = workingRows(session([failed], { done: true, program }));
+    expect(row).toMatchObject({ title: "Adjusted screen", icon: "ArrowClockwise" });
+  });
+
+  it("stays red when only a non-render step follows, or the run ended without a screen", () => {
+    const other = step({ id: "a1", label: "Adjusting plan" });
+    expect(workingRows(session([failed, other]))[0]).toMatchObject({ icon: "XMarkCircle", tint: "Red" });
+    expect(workingRows(session([failed], { done: true }))[0]).toMatchObject({ icon: "XMarkCircle", tint: "Red" });
   });
 
   it("stays a red error when it was the final failure", () => {

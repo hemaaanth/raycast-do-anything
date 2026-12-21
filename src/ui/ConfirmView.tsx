@@ -231,7 +231,7 @@ export function BatchConfirmView(props: BatchConfirmProps) {
           );
         })}
       </List.Section>
-      <List.Section title="Daily Limit">
+      <List.Section title={budget.dailyCap.startsWith("$") ? "Daily Limit" : "Wallet"}>
         <List.Item
           id="budget"
           icon={{ source: Icon.Gauge, tintColor: Color.SecondaryText }}

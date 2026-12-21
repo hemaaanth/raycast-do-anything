@@ -391,8 +391,8 @@ export function runRow(
  */
 function repairedLater(state: SessionState, step: StepEvent) {
   const index = state.steps.indexOf(step);
-  if (state.steps.slice(index + 1).some((later) => later.id !== step.id)) return true;
-  return !!state.done && !state.error && !state.cancelled;
+  if (state.steps.slice(index + 1).some((later) => later.kind === "render" && later.id !== step.id)) return true;
+  return !!state.done && !!state.program && !state.error && !state.cancelled;
 }
 
 export function workingRows(state: SessionState): WorkRow[] {
@@ -439,7 +439,8 @@ export function workingRows(state: SessionState): WorkRow[] {
     const subtitle = plainDetail(step.detail) ?? (checked ? providerName(checked.provider) : undefined);
     const base = { id: step.id, title: prettyLabel(step.label), subtitle };
     const repaired = step.status === "failed" && step.kind === "render" && repairedLater(state, step);
-    if (repaired) rows.push({ ...base, title: "Adjusted screen", icon: "CheckCircle", tint: "Green", active: false });
+    if (repaired)
+      rows.push({ ...base, title: "Adjusted screen", icon: "ArrowClockwise", tint: "SecondaryText", active: false });
     else if (step.status === "done") rows.push({ ...base, icon: "CheckCircle", tint: "Green", active: false });
     else if (step.status === "failed") rows.push({ ...base, icon: "XMarkCircle", tint: "Red", active: false });
     else rows.push({ ...base, icon: kindIcon[step.kind], tint: "Blue", active: true });

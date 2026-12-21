@@ -97,6 +97,14 @@ describe("batch Confirm", () => {
     const spend = elements(tree).find((e) => kind(e) === "Item" && props(e).id === "budget")!;
     expect(props(spend).title).toBe("Spent Today");
     expect(props(spend).accessories).toEqual([{ text: "$0.10 of $2.00" }]);
+    const sections = elements(tree).filter((e) => kind(e) === "Section");
+    expect(props(sections[1]).title).toBe("Daily Limit");
+    const noCap = { ...budget, dailyCap: "Not set" };
+    const walletTree = BatchConfirmView({ items, totalMicros: 70900, budget: noCap, onConfirm, onCancel: vi.fn() });
+    const walletSection = elements(walletTree).filter((e) => kind(e) === "Section")[1];
+    expect(props(walletSection).title).toBe("Wallet");
+    const walletRow = elements(walletTree).find((e) => kind(e) === "Item" && props(e).id === "budget")!;
+    expect(props(walletRow)).toMatchObject({ title: "Wallet", accessories: [{ text: "$5.00" }] });
     const rows = elements(tree).filter((e) => kind(e) === "Item" && props(e).id !== "budget");
     expect(rows.map((r) => props(r).title)).toEqual(["Funding and investors", "Company profile", "Recent news"]);
     expect(rows.map((r) => props(r).subtitle)).toEqual(["Surf", "Jinko", "Exa"]);
