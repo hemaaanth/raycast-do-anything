@@ -15,7 +15,7 @@ const programText = `root = List("Weather in New York", @Each(q.rows,"r",Item(r.
 q = Query("${tool}", ${JSON.stringify(run.input)}, {})
 tile = Tile("Charts",[Entry("High", q.rows.temp_max, "high"),Entry("Low", q.rows.temp_min, "low")])`;
 
-it("the live weather program shape gives clean Markdown, a Charts tile and an exact pin price", async () => {
+it("the live weather program shape gives clean Markdown, a Numbers tile and an exact pin price", async () => {
   const program = await evaluate(programText, {
     mode: "interactive",
     tools: [tool],
@@ -31,14 +31,14 @@ it("the live weather program shape gives clean Markdown, a Charts tile and an ex
     ].join("\n"),
   );
   expect(toWidgetSpec(program)).toMatchObject({
-    kind: "Charts",
+    kind: "Stats",
     replay: false,
     items: [
-      { title: "High", points: [6.7, 9.5, 6.4] },
-      { title: "Low", points: [-1.6, 0.4, -0.4] },
+      { title: "High", value: "6.7 · 9.5 · 6.4" },
+      { title: "Low", value: "-1.6 · 0.4 · -0.4" },
     ],
   });
-  expect(widgetSummary(toWidgetSpec(program))).toBe("Chart: High, Low");
+  expect(widgetSummary(toWidgetSpec(program))).toBe("Numbers: High, Low");
   expect(widgetSummary({ kind: "List", items: [] })).toBe("List: nothing to show yet");
   const { queries } = await planPin({
     id: "p",
