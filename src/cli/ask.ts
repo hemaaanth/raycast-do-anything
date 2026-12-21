@@ -66,29 +66,32 @@ export async function ask(request: string, client: MonidClient, kv: KV, recordPa
           break;
         }
         case "confirm_needed": {
-          console.log(
-            JSON.stringify(
-              {
-                tool: event.tool.provider + event.tool.endpoint,
-                input: event.input,
-                recipient: event.recipient,
-                idempotencyKey: event.idempotencyKey,
-              },
-              null,
-              2,
-            ),
-          );
-          const price = event.classification;
-          const quantity = event.maxResults === 1 ? "1 result" : `up to ${event.maxResults} results`;
-          console.log(
-            price.kind === "estimate"
-              ? `Estimated price, billed per result. ${formatMicros(price.unitPriceMicros)} each for ${quantity}. Actual charges can exceed the estimate.`
-              : "Exact price " + formatMicros(price.amountMicros),
-          );
-          console.log(
-            `Monid maxCost ${formatMicros(event.maxCostMicros)} · CLI daily cap ${formatMicros(dailyCapMicros)}`,
-          );
-          if (event.maxCostMicros > dailyCapMicros) {
+          for (const run of event.runs) {
+            console.log(
+              JSON.stringify(
+                {
+                  tool: run.tool.provider + run.tool.endpoint,
+                  input: run.input,
+                  recipient: run.recipient,
+                  idempotencyKey: run.idempotencyKey,
+                },
+                null,
+                2,
+              ),
+            );
+            const price = run.classification;
+            const quantity = run.maxResults === 1 ? "1 result" : `up to ${run.maxResults} results`;
+            console.log(
+              price.kind === "estimate"
+                ? `Estimated price, billed per result. ${formatMicros(price.unitPriceMicros)} each for ${quantity}. Actual charges can exceed the estimate.`
+                : "Exact price " + formatMicros(price.amountMicros),
+            );
+            console.log(
+              `Monid maxCost ${formatMicros(run.maxCostMicros)} · CLI daily cap ${formatMicros(dailyCapMicros)}`,
+            );
+          }
+          console.log("Total maxCost " + formatMicros(event.totalMaxCostMicros));
+          if (event.totalMaxCostMicros > dailyCapMicros) {
             console.error("Set DAILY_SPEND_CAP_USD to allow this price.");
             session.confirm(event.id, false);
           } else session.confirm(event.id, (await question("Type yes to run > ")) === "yes");

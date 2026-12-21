@@ -66,6 +66,19 @@ export interface AskField {
   placeholder?: string;
   required?: boolean;
 }
+export interface ConfirmRun {
+  tool: ToolDescriptor;
+  input: ToolInput;
+  /** The model's short reason for this tool. Plain text, at most 60 chars. */
+  purpose?: string;
+  classification: Exclude<PriceClassification, { kind: "unsupported" }>;
+  maxCostMicros: number;
+  maxResults?: number;
+  isSend: boolean;
+  recipient?: string;
+  idempotencyKey: string;
+}
+
 export type AgentEvent = { replay?: boolean } & (
   | {
       type: "step";
@@ -74,18 +87,15 @@ export type AgentEvent = { replay?: boolean } & (
       label: string;
       status: "active" | "done" | "failed";
       detail?: string;
+      tool?: string;
+      costMicros?: number;
+      ms?: number;
     }
   | {
       type: "confirm_needed";
       id: string;
-      tool: ToolDescriptor;
-      input: ToolInput;
-      classification: Exclude<PriceClassification, { kind: "unsupported" }>;
-      maxCostMicros: number;
-      maxResults?: number;
-      isSend: boolean;
-      recipient?: string;
-      idempotencyKey: string;
+      runs: ConfirmRun[];
+      totalMaxCostMicros: number;
     }
   | { type: "ask_user"; id: string; question: string; fields: AskField[] }
   | { type: "program_delta"; text: string }

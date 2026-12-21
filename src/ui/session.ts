@@ -4,7 +4,7 @@ import type { AgentEvent } from "../agent/types";
 
 type Of<T extends AgentEvent["type"]> = Extract<AgentEvent, { type: T }>;
 export type StepEvent = Of<"step">;
-export type ConfirmEvent = Of<"confirm_needed">;
+export type ConfirmEvent = Of<"confirm_needed"> & Of<"confirm_needed">["runs"][number];
 export type AskEvent = Of<"ask_user">;
 export type ProgramEvent = Of<"program">;
 
@@ -55,7 +55,7 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       return { ...next, steps };
     }
     case "confirm_needed":
-      return { ...next, confirm: { ...event, at: seq } };
+      return { ...next, confirm: { ...event, ...event.runs?.[0], at: seq } };
     case "ask_user":
       return { ...next, ask: event };
     case "program":

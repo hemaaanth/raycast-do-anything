@@ -131,7 +131,7 @@ it("waits for the right confirmation and executes a paid exact read once", async
   for await (const event of session.events) {
     events.push(event);
     if (event.type === "confirm_needed") {
-      expect(event.maxCostMicros).toBe(950);
+      expect(event.totalMaxCostMicros).toBe(950);
       session.confirm("wrong", true);
       expect(runner).not.toHaveBeenCalled();
       session.confirm(event.id, true);
@@ -140,7 +140,7 @@ it("waits for the right confirmation and executes a paid exact read once", async
   }
   const approval = events.find((e) => e.type === "confirm_needed")!;
   expect(makeQueryRunner).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ idempotencyKey: approval.idempotencyKey, maxCostMicros: 950 }),
+    expect.objectContaining({ idempotencyKey: approval.runs[0].idempotencyKey, maxCostMicros: 950 }),
   );
   expect(runner).toHaveBeenCalledOnce();
   expect(
@@ -254,8 +254,8 @@ it("uses the last screen for email, refreshes the price and ends at the runner r
   for await (const event of session.events) {
     events.push(event);
     if (event.type === "confirm_needed") {
-      expect(event.input).toEqual(input);
-      expect(event).toMatchObject({
+      expect(event.runs[0].input).toEqual(input);
+      expect(event.runs[0]).toMatchObject({
         recipient: ownerEmail,
         isSend: true,
         classification: { kind: "estimate", unitPriceMicros: 1000 },

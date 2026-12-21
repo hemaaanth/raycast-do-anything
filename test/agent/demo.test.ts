@@ -116,7 +116,7 @@ tile = Tile("${demo.kind}", ${tile})`;
     events.push(event);
     if (event.type === "confirm_needed") {
       expect(makeQueryRunner).not.toHaveBeenCalled();
-      expect(event.classification).toEqual({ kind: "exact", amountMicros: price });
+      expect(event.runs[0].classification).toEqual({ kind: "exact", amountMicros: price });
       session.confirm(event.id, true);
     }
   }

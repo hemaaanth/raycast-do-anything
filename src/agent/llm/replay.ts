@@ -47,21 +47,33 @@ const event = z.discriminatedUnion("type", [
     label: text,
     status: z.enum(["active", "done", "failed"]),
     detail: text.optional(),
+    tool: text.optional(),
+    costMicros: micros.optional(),
+    ms: z.number().nonnegative().optional(),
   }),
   z.object({
     type: z.literal("confirm_needed"),
     id: text,
-    tool,
-    input: fields,
-    classification: z.discriminatedUnion("kind", [
-      z.object({ kind: z.literal("exact"), amountMicros: micros }),
-      z.object({ kind: z.literal("estimate"), unitPriceMicros: micros }),
-    ]),
-    maxCostMicros: micros,
-    maxResults: z.number().int().min(1).max(1000).optional(),
-    isSend: z.boolean(),
-    recipient: text.optional(),
-    idempotencyKey: text,
+    totalMaxCostMicros: micros,
+    runs: z
+      .array(
+        z.object({
+          purpose: text.max(60).optional(),
+          tool,
+          input: fields,
+          classification: z.discriminatedUnion("kind", [
+            z.object({ kind: z.literal("exact"), amountMicros: micros }),
+            z.object({ kind: z.literal("estimate"), unitPriceMicros: micros }),
+          ]),
+          maxCostMicros: micros,
+          maxResults: z.number().int().min(1).max(1000).optional(),
+          isSend: z.boolean(),
+          recipient: text.optional(),
+          idempotencyKey: text,
+        }),
+      )
+      .min(1)
+      .max(4),
   }),
   z.object({
     type: z.literal("ask_user"),

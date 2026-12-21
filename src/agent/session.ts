@@ -270,12 +270,8 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
           yield {
             type: "confirm_needed",
             id,
-            tool: structuredClone(tool),
-            ...structuredClone(prepared),
-            classification,
-            maxCostMicros,
-            maxResults,
-            idempotencyKey,
+            runs: [structuredClone({ tool, ...prepared, classification, maxCostMicros, maxResults, idempotencyKey })],
+            totalMaxCostMicros: maxCostMicros,
           };
           if (!(await approval)) throw new AgentError("DECLINED", "Run declined.");
         }
