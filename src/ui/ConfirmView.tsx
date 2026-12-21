@@ -27,6 +27,12 @@ export interface ConfirmProps {
   onCancel: () => void;
 }
 
+/** The price notes Monid sent with the tool, as plain strings. */
+export function priceNotes(tool: ConfirmProps["tool"]) {
+  const notes = tool.price?.notes;
+  return Array.isArray(notes) ? notes.filter((n): n is string => typeof n === "string" && n.trim() !== "") : [];
+}
+
 export function confirmMarkdown(
   p: Pick<ConfirmProps, "tool" | "input" | "isSend" | "recipient" | "running" | "price">,
 ) {
@@ -35,6 +41,9 @@ export function confirmMarkdown(
   const lines = [`## ${escapeMarkdown(actionSentence(p.tool, p.input, p))}`, ""];
   if (p.running) lines.push("*Running. Keep this window open until the receipt appears.*", "");
   lines.push(`**${escapeMarkdown(p.price.title)}**`, "", escapeMarkdown(p.price.detail), "");
+  // Monid's price notes go in the body, not in metadata labels: Raycast cuts long label text in the middle.
+  const notes = priceNotes(p.tool);
+  if (notes.length) lines.push(...notes.map((note) => `- ${escapeMarkdown(note)}`), "");
   if (rows.length) {
     lines.push("### What will be sent", "", "| Field | Value |", "| --- | --- |");
     for (const row of rows)
@@ -48,9 +57,6 @@ export function confirmMarkdown(
 export function ConfirmView(props: ConfirmProps) {
   const { tool, price, budget, running, isSend, recipient } = props;
   const subject = subjectOf(props.input);
-  const notes = Array.isArray(tool.price?.notes)
-    ? tool.price.notes.filter((n): n is string => typeof n === "string")
-    : [];
   return (
     <Detail
       navigationTitle={running ? "Running…" : "Confirm and Run"}
@@ -64,9 +70,6 @@ export function ConfirmView(props: ConfirmProps) {
           />
           {/* An estimate is not a hard limit, so only an exact price shows a run cap. */}
           {price.kind === "exact" ? <Detail.Metadata.Label title="Run Cap" text={price.short} /> : null}
-          {notes.map((note, i) => (
-            <Detail.Metadata.Label key={i} title={i === 0 ? "Monid Note" : ""} text={note} />
-          ))}
           <Detail.Metadata.Separator />
           <Detail.Metadata.Label title="Tool" text={toolId(tool)} />
           <Detail.Metadata.Label title="Provider" text={tool.provider} />

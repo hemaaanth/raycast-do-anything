@@ -5,7 +5,7 @@ import { screenHistory } from "../agent";
 import type { Message } from "../agent/types";
 import { evaluate, type EvaluatedProgram } from "../openui";
 import { OpenUIScreen } from "../render";
-import { answerMarkdown, followUpHistory, routeIntent } from "./answer";
+import { answerMarkdown, followUpHistory, routeIntent, withoutProgramPin } from "./answer";
 import type { PinRecord } from "../pins/store";
 import { PinForm } from "./PinForm";
 import { PinSnapshotView } from "./PinSnapshotView";
@@ -73,8 +73,7 @@ export function AnswerView(props: AnswerProps) {
   const latest = receipts.at(-1);
   // The follow-up sees the data on this screen, not only the program source.
   const history = [...followUpHistory(props.history, props.request, programText), ...screenHistory(seed)];
-  const followUp = (text: string) =>
-    push(<SessionView services={services} request={{ request: text, history }} />);
+  const followUp = (text: string) => push(<SessionView services={services} request={{ request: text, history }} />);
   const pin = () =>
     push(<PinForm services={services} title={title} programText={programText} tools={tools} program={program} />);
 
@@ -85,14 +84,7 @@ export function AnswerView(props: AnswerProps) {
       followUp,
       pin,
       runTool: (run) =>
-        push(
-          <RunToolScreen
-            services={services}
-            provider={run.provider}
-            endpoint={run.endpoint}
-            input={run.input}
-          />,
-        ),
+        push(<RunToolScreen services={services} provider={run.provider} endpoint={run.endpoint} input={run.input} />),
     });
 
   const ready = !error && !!program.root;
@@ -128,11 +120,14 @@ export function AnswerView(props: AnswerProps) {
     </>
   );
 
+  // The app's own Pin action carries the Pin shortcut, so the program's Pin() is not shown again.
+  const screen = useMemo(() => withoutProgramPin(program), [program]);
+
   if (error && props.snapshot) return <PinSnapshotView title={title} last={props.snapshot} reason={error} />;
 
   return (
     <OpenUIScreen
-      program={program}
+      program={screen}
       onIntent={onIntent}
       isLoading={program.isLoading}
       error={error}

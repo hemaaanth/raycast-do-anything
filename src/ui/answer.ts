@@ -87,3 +87,27 @@ export function answerMarkdown(root: ElementNode | null): string {
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
+
+function isPinNode(value: unknown) {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    (value as ElementNode).type === "element" &&
+    (value as ElementNode).typeName === "Pin"
+  );
+}
+function dropPin(value: unknown): unknown {
+  if (Array.isArray(value)) return value.filter((v) => !isPinNode(v)).map(dropPin);
+  if (!value || typeof value !== "object") return value;
+  const node = value as ElementNode;
+  if (node.type !== "element") return value;
+  return { ...node, props: Object.fromEntries(Object.entries(node.props).map(([k, v]) => [k, dropPin(v)])) };
+}
+
+/**
+ * The Answer screen always offers its own "Pin to Root Search" action with the Pin shortcut.
+ * So a Pin() action in the program is removed here; otherwise the Action Panel would list it twice.
+ */
+export function withoutProgramPin<T extends { root: ElementNode | null }>(program: T): T {
+  return program.root ? { ...program, root: dropPin(program.root) as ElementNode } : program;
+}
