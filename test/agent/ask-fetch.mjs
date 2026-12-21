@@ -5,13 +5,22 @@ import { readFileSync } from "node:fs";
 const load = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 const weather = load("../core/fixtures/i-weather.json");
 const forecast = load("./fixtures/run-crawl4ai-open-meteo-forecast.json");
+const free = load("../core/fixtures/i-photon-platforms-list.json");
+const platforms = load("../core/fixtures/r0-photon-platforms-list.json");
+const freeTool = free.provider + free.endpoint;
 const cards = load("../core/fixtures/d2-email.json");
 const email = "agentmail/send-messages";
 const tool = weather.provider + weather.endpoint;
 const script = [
-  { action: "discover", q: "weather" },
-  { action: "inspect", tool },
-  { action: "run", tool, input: forecast.input },
+  { action: "discover", queries: ["local conditions", "messaging platforms"] },
+  { action: "inspect", tools: [tool, freeTool] },
+  {
+    action: "run",
+    runs: [
+      { tool, input: forecast.input, purpose: "Local conditions" },
+      { tool: freeTool, input: {}, purpose: "Available platforms" },
+    ],
+  },
   { action: "inspect", tool: email },
   { action: "run", tool: email, input: { body: { subject: "Report", text: "Done" } } },
 ];
@@ -23,7 +32,9 @@ globalThis.fetch = async (url, init) => {
       "data: " + JSON.stringify({ type: "content_block_delta", delta }) + '\n\ndata: {"type":"message_stop"}\n\n',
     );
   }
-  if (url.endsWith("/discover/endpoints")) return Response.json({ ...cards, items: [weather, ...cards.items] });
+  if (url.endsWith("/discover/endpoints")) return Response.json({ ...cards, items: [weather, free, ...cards.items] });
+  if (JSON.parse(init.body).provider === free.provider)
+    return Response.json(url.endsWith("/inspect") ? free : platforms);
   if (JSON.parse(init.body).provider === weather.provider)
     return Response.json(url.endsWith("/inspect") ? weather : forecast);
   return agentmail(url, init);

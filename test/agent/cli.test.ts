@@ -6,6 +6,7 @@ import { ask } from "../../src/cli/ask";
 import { replay, type Recording } from "../../src/agent";
 import { MonidClient } from "../../src/core/monid";
 import { MemoryKV } from "../../src/core/storage";
+import { formatMicros } from "../../src/core/ledger";
 import list from "../core/fixtures/i-photon-platforms-list.json";
 import finished from "../core/fixtures/r0-photon-platforms-list.json";
 
@@ -61,8 +62,8 @@ it("runs the CLI with a scripted streaming provider and records a private offlin
 });
 
 it.each([
-  { input: "yes\nyes\n", status: 0, count: 2 },
-  { input: "yes\n", status: 1, count: 1 },
+  { input: "yes\nyes\n", status: 0, count: 3 },
+  { input: "yes\n", status: 1, count: 2 },
   { input: "", status: 1, count: 0 },
 ])("reads piped approvals and saves $count receipt(s) before exiting", async ({ input, status, count }) => {
   await mkdir(".scratch", { recursive: true });
@@ -78,7 +79,8 @@ it.each([
         "tsx",
         "src/cli/index.ts",
         "ask",
-        "Email me the weather in New York for the next 3 days",
+        "Email me a brief on local conditions and messaging platforms",
+        "--yes-free",
         "--record",
         path,
       ],
@@ -102,6 +104,13 @@ it.each([
     const recording: Recording = JSON.parse(await readFile(path, "utf8"));
     expect(recording.events.at(-1)?.type).toBe("done");
     expect(recording.events.filter((e) => e.type === "receipt")).toHaveLength(count);
+    const approvals = recording.events.filter((event) => event.type === "confirm_needed");
+    expect(approvals[0].runs).toHaveLength(2);
+    expect(cli.stdout).toContain("Total " + formatMicros(approvals[0].totalMaxCostMicros));
+    expect(cli.stdout).toContain("(free)");
+    expect(cli.stdout.match(/Type yes to run/g)).toHaveLength(approvals.length);
+    expect(cli.stdout.match(/Charged .+ · \d+ ms/g) ?? []).toHaveLength(count);
+    expect(replay(recording).replay?.filter((e) => e.type === "receipt")).toHaveLength(count);
     if (count) expect(cli.stdout).toContain("for 1 result.");
     if (status) {
       expect(cli.stdout).toContain("Cancelled.");
