@@ -48,6 +48,23 @@ function plain(value: unknown): string {
   return "";
 }
 
+/** The FollowUp(...) actions the model wrote into this answer, once each, in program order. */
+export function programFollowUps(root: ElementNode | null): string[] {
+  const texts: string[] = [];
+  const seen = new Set<unknown>();
+  const visit = (value: unknown) => {
+    if (!value || typeof value !== "object" || seen.has(value)) return;
+    seen.add(value);
+    if (Array.isArray(value)) return value.forEach(visit);
+    if (!isNode(value)) return;
+    const text = plain(value.props.text);
+    if (value.typeName === "FollowUp" && text && !texts.includes(text)) texts.push(text);
+    Object.values(value.props).forEach(visit);
+  };
+  visit(root);
+  return texts;
+}
+
 const skip = new Set(["Open", "Copy", "RunTool", "FollowUp", "Pin", "Tile", "Entry", "Field"]);
 
 /** A readable Markdown copy of what is on screen. Actions and widget tiles are left out. */
