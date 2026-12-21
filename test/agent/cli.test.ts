@@ -8,6 +8,7 @@ import { MonidClient } from "../../src/core/monid";
 import { MemoryKV } from "../../src/core/storage";
 import { formatMicros } from "../../src/core/ledger";
 import list from "../core/fixtures/i-photon-platforms-list.json";
+import inspect from "../core/fixtures/i-weather.json";
 import finished from "../core/fixtures/r0-photon-platforms-list.json";
 
 it("runs the CLI with a scripted streaming provider and records a private offline replay", async () => {
@@ -128,3 +129,60 @@ it.each([
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+it.each(["paid", "free"])(
+  "CLI previews a %s script, prints its per-tool limits and records only executed reads",
+  async (mode) => {
+    await mkdir(".scratch", { recursive: true });
+    const dir = await mkdtemp(".scratch/script-");
+    const path = join(dir, "recording.json");
+    try {
+      const cli = spawnSync(
+        process.execPath,
+        [
+          "--import",
+          "./test/agent/ask-fetch.mjs",
+          "--import",
+          "tsx",
+          "src/cli/index.ts",
+          "ask",
+          "Check the available results",
+          "--yes-free",
+          "--record",
+          path,
+        ],
+        {
+          input: mode === "paid" ? "yes\n" : "",
+          timeout: 5000,
+          encoding: "utf8",
+          env: {
+            PATH: process.env.PATH,
+            HOME: dir,
+            MONID_API_KEY: "fixture",
+            ANTHROPIC_API_KEY: "fixture",
+            DAILY_SPEND_CAP_USD: String(inspect.price.amount.value * 2),
+            SCRIPT_MODE: mode,
+          },
+        },
+      );
+      expect(cli.status, cli.stderr + cli.stdout).toBe(0);
+      const recording: Recording = JSON.parse(await readFile(path, "utf8"));
+      const count = mode === "paid" ? 2 : 1;
+      expect(recording.results).toHaveLength(count);
+      expect(replay(recording).replay?.filter((e) => e.type === "receipt")).toHaveLength(count);
+      expect(cli.stdout).toContain("await monid.run(");
+      expect(cli.stdout).toContain(list.provider + list.endpoint + " · maxCalls 1");
+      expect(cli.stdout.match(/Type yes to run/g) ?? []).toHaveLength(count - 1);
+      if (mode === "paid") {
+        const approval = recording.events.find((e) => e.type === "confirm_needed")!;
+        expect(approval.runs[1].maxCalls).toBe(2);
+        expect(cli.stdout).toContain(inspect.provider + inspect.endpoint + " · maxCalls 2");
+        expect(cli.stdout).toContain("up to " + formatMicros(approval.runs[1].maxCostMicros));
+        expect(cli.stdout).toContain("Script cap " + formatMicros(approval.totalMaxCostMicros));
+        expect(cli.stdout.indexOf("Script cap")).toBeLessThan(cli.stdout.indexOf("Type yes"));
+      } else expect(cli.stdout).toContain("Script cap " + formatMicros(0));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);

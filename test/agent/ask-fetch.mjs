@@ -24,10 +24,27 @@ const script = [
   { action: "inspect", tool: email },
   { action: "run", tool: email, input: { body: { subject: "Report", text: "Done" } } },
 ];
+if (process.env.SCRIPT_MODE) {
+  const limits = [{ tool: freeTool, maxCalls: 1 }];
+  if (process.env.SCRIPT_MODE === "paid") limits.push({ tool, maxCalls: 2 });
+  const header = JSON.stringify({ action: "script", purpose: "Check available results", tools: limits });
+  const read = 'const data = await monid.run("' + freeTool + '", {});';
+  const second =
+    limits.length > 1
+      ? 'if (data.platforms.length) await monid.run("' + tool + '",' + JSON.stringify(forecast.input) + ");"
+      : "";
+  script.splice(
+    2,
+    3,
+    header + "\n" + read + second + " return data.platforms.length;",
+    '{"action":"render"}\nroot = Detail("First", q.platforms[0].displayName)\nq = Query("' + freeTool + '", {}, {})',
+  );
+}
 const agentmail = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   if (url.endsWith("/v1/messages")) {
-    const delta = { type: "text_delta", text: JSON.stringify(script.shift()) };
+    const turn = script.shift();
+    const delta = { type: "text_delta", text: typeof turn === "string" ? turn : JSON.stringify(turn) };
     return new Response(
       "data: " + JSON.stringify({ type: "content_block_delta", delta }) + '\n\ndata: {"type":"message_stop"}\n\n',
     );

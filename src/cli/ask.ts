@@ -22,6 +22,25 @@ export async function ask(request: string, client: MonidClient, kv: KV, recordPa
     monid: client,
     now: Date.now,
     llm: pickProvider(preferences, false),
+    onScript(body, runs, totalMaxCostMicros) {
+      console.log("Script\n" + stripVTControlCharacters(body));
+      for (const run of runs) {
+        if (run.classification.kind !== "exact") throw new Error("Scripts require exact pricing.");
+        console.log(
+          stripVTControlCharacters(
+            [
+              run.tool.provider + run.tool.endpoint,
+              "maxCalls " + run.maxCalls,
+              formatMicros(run.classification.amountMicros) + " per call",
+              "up to " + formatMicros(run.maxCostMicros),
+            ].join(" · "),
+          ),
+        );
+      }
+      console.log(
+        "Script cap " + formatMicros(totalMaxCostMicros) + " · CLI daily cap " + formatMicros(dailyCapMicros),
+      );
+    },
     makeQueryRunner: (confirmation) =>
       createQueryRunner({
         client,
@@ -74,28 +93,32 @@ export async function ask(request: string, client: MonidClient, kv: KV, recordPa
           break;
         }
         case "confirm_needed": {
-          for (const run of event.runs) {
-            const { classification, maxResults, input, recipient, idempotencyKey } = run;
-            const quantity = maxResults === 1 ? "1 result" : `up to ${maxResults} results`;
-            const price =
-              classification.kind === "estimate"
-                ? `Estimated price, billed per result. ${formatMicros(classification.unitPriceMicros)} each for ${quantity}. Actual charges can exceed the estimate.`
-                : "Exact price " +
-                  formatMicros(classification.amountMicros) +
-                  (run.maxCostMicros === 0 ? " (free)" : "");
-            const parts = [
-              run.tool.provider + run.tool.endpoint,
-              price,
-              "Monid maxCost " + formatMicros(run.maxCostMicros),
-              run.purpose,
-              JSON.stringify({ input, recipient, idempotencyKey }),
-            ];
-            console.log(stripVTControlCharacters(parts.filter(Boolean).join(" · ")));
+          if (!event.runs[0].maxCalls) {
+            for (const run of event.runs) {
+              const { classification, maxResults, input, recipient, idempotencyKey } = run;
+              const quantity = maxResults === 1 ? "1 result" : `up to ${maxResults} results`;
+              const price =
+                classification.kind === "estimate"
+                  ? `Estimated price, billed per result. ${formatMicros(classification.unitPriceMicros)} each for ${quantity}. Actual charges can exceed the estimate.`
+                  : "Exact price " +
+                    formatMicros(classification.amountMicros) +
+                    (run.maxCostMicros === 0 ? " (free)" : "");
+              const parts = [
+                run.tool.provider + run.tool.endpoint,
+                price,
+                "Monid maxCost " + formatMicros(run.maxCostMicros),
+                run.purpose,
+                JSON.stringify({ input, recipient, idempotencyKey }),
+              ];
+              console.log(stripVTControlCharacters(parts.filter(Boolean).join(" · ")));
+            }
+            const total = event.runs.some((run) => run.classification.kind === "estimate")
+              ? "Estimated total"
+              : "Total";
+            console.log(
+              `${total} ${formatMicros(event.totalMaxCostMicros)} · CLI daily cap ${formatMicros(dailyCapMicros)}`,
+            );
           }
-          const total = event.runs.some((run) => run.classification.kind === "estimate") ? "Estimated total" : "Total";
-          console.log(
-            `${total} ${formatMicros(event.totalMaxCostMicros)} · CLI daily cap ${formatMicros(dailyCapMicros)}`,
-          );
           if (
             event.totalMaxCostMicros > 0 &&
             event.totalMaxCostMicros > dailyCapMicros - (await new Ledger(kv).committedToday())
