@@ -305,3 +305,32 @@ it("keeps billing labels out of model metadata and sanitizes the source view", a
   expect(source?.props.markdown).toContain("Cached");
   expect(source?.props.markdown).not.toMatch(/raycast:|\$99|Exact price/);
 });
+
+it("keeps one short accessory beside a detail pane and moves other facts into the pane", async () => {
+  const program = await evaluate(
+    `root = List("Forecast", [Section("Week", [
+    Item("Sunday", "Overcast", null, ["Rain 6%", "0 mm", "Wind 19.8 km/h"], Detail("Forecast", "High 7°")),
+    Item("Monday", null, null, ["Wind 27.7 km/h", "Rain 9%"]),
+    Item("Tuesday", null, null, ["Wind 33.4 km/h"])
+  ])])`,
+    options,
+  );
+  const rows = descendants(OpenUIScreen({ program, onIntent: vi.fn() })).filter((e) => name(e) === "Item");
+  const body = (i: number) => (rows[i].props.detail as ReactElement<{ markdown: string }>).props.markdown;
+  expect(rows[0].props.accessories).toEqual([{ text: "Rain 6%" }]);
+  for (const fact of ["Overcast", "High 7°", "0 mm", "Wind 19.8 km/h"]) expect(body(0)).toContain(fact);
+  expect(rows[1].props.accessories).toEqual([{ text: "Rain 9%" }]);
+  expect(body(1)).toContain("Wind 27.7 km/h");
+  expect(rows[2].props.accessories).toEqual([]);
+  expect(body(2)).toContain("Wind 33.4 km/h");
+});
+
+it("keeps up to three accessories in full-width lists", async () => {
+  const program = await evaluate(
+    'root = List("Forecast",[Item("Sunday", "Overcast", null, ["Rain 6%","0 mm","Wind 19.8 km/h","UV 2"])])',
+    options,
+  );
+  const row = descendants(OpenUIScreen({ program, onIntent: vi.fn() })).find((e) => name(e) === "Item")!;
+  expect(row.props.subtitle).toBe("Overcast");
+  expect(row.props.accessories).toEqual([{ text: "Rain 6%" }, { text: "0 mm" }, { text: "Wind 19.8 km/h" }]);
+});

@@ -113,28 +113,30 @@ export function OpenUIScreen(props: ScreenProps) {
       );
     }
     const icon = text(p.icon);
-    const accessories = Array.isArray(p.accessories)
-      ? p.accessories
-          .map(text)
-          .filter(Boolean)
-          .map((text) => ({ text }))
-      : undefined;
+    const facts = Array.isArray(p.accessories) ? p.accessories.map(text).filter(Boolean) : [];
+    const visible = showDetail ? facts.filter((fact) => /^.{1,12}$/.test(fact)).slice(0, 1) : facts.slice(0, 3);
+    let pane;
+    if (showDetail) {
+      const body = text(detail?.markdown) || subtitle || title;
+      const shown = new Set([body, ...visible, ...nodes(detail?.metadata).map((m) => text(m.props.value))]);
+      const extra = [...new Set([subtitle, ...facts])].filter((fact) => fact && !shown.has(fact));
+      const markdown = [body, extra.join("  \n")].filter(Boolean).join("\n\n");
+      pane = (
+        <List.Item.Detail
+          markdown={sanitizeMarkdown(markdown) || "No details available"}
+          metadata={metadata(detail?.metadata, true)}
+        />
+      );
+    }
     return (
       <List.Item
         key={index}
         title={typeName === "Item" ? title : "Unsupported item · " + title}
         subtitle={showDetail ? undefined : subtitle}
         icon={Object.hasOwn(Icon, icon) ? Icon[icon as keyof typeof Icon] : link(icon)}
-        accessories={accessories}
+        accessories={visible.map((text) => ({ text }))}
         actions={panel(props, local, { type: "copy", text: title })}
-        detail={
-          showDetail ? (
-            <List.Item.Detail
-              markdown={sanitizeMarkdown(text(detail?.markdown) || subtitle || title) || "No details available"}
-              metadata={metadata(detail?.metadata, true)}
-            />
-          ) : undefined
-        }
+        detail={pane}
       />
     );
   }
