@@ -1,4 +1,4 @@
-import { displayText, element, link, text } from "./values";
+import { displayText, element, link, cleanText } from "./values";
 
 const english = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const date = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", year: "numeric", month: "short", day: "numeric" });
@@ -59,7 +59,7 @@ function numberText(raw: string, money: boolean, currency: string) {
 }
 
 export function scalar(value: unknown) {
-  const raw = text(value).trim();
+  const raw = cleanText(value).trim();
   return /^(?:undefined|null|—)$/i.test(raw) ? "" : raw;
 }
 
@@ -82,6 +82,10 @@ export function formatValue(value: unknown, kind: unknown, currency?: unknown) {
   const raw = scalar(value);
   if (!raw) return "";
   switch (kind) {
+    case "count": {
+      const parts = numberParts(raw);
+      return parts && !parts.mark ? parts.n.toLocaleString("en-US") : raw;
+    }
     case "money":
     case "compact":
       return numberText(raw, kind === "money", scalar(currency));

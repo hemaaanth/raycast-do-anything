@@ -1,3 +1,4 @@
+import { brokenText } from "../openui/bindings";
 import type { ElementNode } from "@openuidev/lang-core";
 
 export function record(value: unknown): value is Record<string, unknown> {
@@ -47,7 +48,7 @@ function formatDate(raw: string, date: string, hour?: string, minute?: string, z
 // Split out code delimiters, link destinations and URLs, including query strings.
 const protectedParts = /(`+|\]\([^\n()]*\)|\b(?:[a-z][\w+.-]{0,31}:\/\/|www\.)[^\s<>|`]+)/gi;
 export function displayText(value: unknown) {
-  const raw = text(value);
+  const raw = cleanText(value);
   if (!/\d{4}-\d{2}-\d{2}/.test(raw)) return raw;
   let ticks = "";
   return raw
@@ -57,4 +58,14 @@ export function displayText(value: unknown) {
       return index % 2 || ticks ? part : part.replace(iso, formatDate);
     })
     .join("");
+}
+
+export function cleanText(value: unknown) {
+  const raw = text(value);
+  return brokenText.test(raw)
+    ? raw
+        .split("\n")
+        .filter((line) => !brokenText.test(line))
+        .join("\n")
+    : raw;
 }

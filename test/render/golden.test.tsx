@@ -623,8 +623,8 @@ it("distinguishes links and follow-ups by day and prompt", async () => {
   expect(new Set(titles).size).toBe(6);
   expect(titles).toHaveLength(6);
   expect(titles[0]).toContain("example.com/day?day=1");
-  expect(titles[3]).toContain("example.com/day?day=2");
-  expect(titles[1]).toContain("Tomorrow?");
+  expect(titles[1]).toContain("example.com/day?day=2");
+  expect(titles[2]).toContain("Tomorrow?");
   expect(titles[4]).toContain("Next week?");
 });
 
@@ -794,7 +794,7 @@ tile = Tile("Stats",[Entry("Valuation",Format(f.data.company.latest_valuation_us
   expect(program.queries).toHaveLength(2);
   const screen = OpenUIScreen({ program, onIntent: vi.fn() });
   expect(screen.props.markdown).toContain(
-    "# ![](https://logos.hunter.io/vercel.com?raycast-width=40&amp;raycast-height=40) Vercel",
+    "# ![](https://logos.hunter.io/vercel.com?raycast-width=40&amp;raycast-height=40&amp;raycast-tintColor=blue) Vercel",
   );
   expect(screen.props.markdown).toContain(profile.data.description);
   expect(screen.props.markdown).toContain("[businesswire.com](https://www.businesswire.com/news/");
@@ -808,9 +808,10 @@ tile = Tile("Stats",[Entry("Valuation",Format(f.data.company.latest_valuation_us
   expect(label("Social")).toMatchObject({ text: "linkedin.com", target: funding.data.company.linkedin });
   expect(label("Ticker")).toBeUndefined();
   expect(label("Missing")).toBeUndefined();
-  expect(meta.filter((e) => name(e) === "Separator")).toHaveLength(3);
+  expect(meta.filter((e) => name(e) === "Separator")).toHaveLength(2);
+  expect(meta.filter((e) => name(e) === "TagList")).toHaveLength(1);
   expect(meta.filter((e) => name(e) === "Pill").map((e) => [e.props.text, e.props.color])).toEqual([
-    ...funding.data.company.industries.map((i) => [i.name, "blue"]),
+    ...funding.data.company.industries.slice(0, 2).map((i) => [i.name, "blue"]),
     ["bash", "purple"],
     ["cloudflare", "purple"],
     ["Series F", "green"],
@@ -911,4 +912,52 @@ it("moves the cheapest highlight and minimum Stats reading when the ordering cha
   const spec = toWidgetSpec(await evaluate(statsProgram, context));
   const item = descendants(OpenUITile({ spec })).find((e) => name(e) === "Entry");
   expect(item?.props).toMatchObject({ title: "Lowest", value: "$98" });
+});
+
+it("shows one heading with a tinted logo before any amount notice", async () => {
+  for (const name of ["black", "white"]) {
+    const program = await evaluate(
+      `root = Detail("Example","## Example\\n\\nRevenue grew by $500",[],[],null,"https://example.org/${name}.svg")`,
+      options,
+    );
+    const screen = OpenUIScreen({ program, onIntent: vi.fn() });
+    expect(screen.props.navigationTitle).not.toBe("Example");
+    expect(screen.props.markdown).toContain("raycast-tintColor=blue");
+    expect(screen.props.markdown.match(/Example/g)).toHaveLength(1);
+    expect(screen.props.markdown).toMatch(/^# !\[\].*Example\n\nRevenue grew by \$500\n\n---\n\n_Tool text.*_$/);
+  }
+  const program = await evaluate('root = Detail("Example","## Example\\n\\nSummary")', options);
+  expect(OpenUIScreen({ program, onIntent: vi.fn() }).props.markdown).toBe("Summary");
+});
+
+it("puts Open before Copy even when the only URL is a booking link", async () => {
+  for (const local of ['Copy("AS 27"),Pin(),Open("https://example.org")', 'Copy("AS 27"),Pin()']) {
+    const program = await evaluate(
+      `root = List("Offers",[Item("AS 27",null,null,[],Detail("Flight","Flight",[Link("Booking","Book","https://example.org")]),[${local}])])`,
+      options,
+    );
+    const first = descendants(OpenUIScreen({ program, onIntent: vi.fn() })).find((e) => name(e) === "Item")!;
+    const actions = descendants(first).filter((e) => name(e) === "Action");
+    expect(actions.map((a) => a.props.title)).toEqual(["Open in Browser", "Copy", "Pin to Root Search"]);
+    expect(actions[1].props.shortcut).toEqual({ modifiers: ["cmd"], key: "return" });
+  }
+});
+
+it("formats departure and arrival in the source wall clock for a route subtitle", async () => {
+  const program = await evaluate(
+    `root = List("JFK → SFO", [Item("Flight",Format([q.start,q.end],"time"))])
+${query}`,
+    {
+      ...options,
+      queryRunner: async () => ({
+        data: { start: "2027-01-15T06:30", end: "2027-01-15T10:08" },
+        fromCache: true,
+        fetchedAt: 1,
+      }),
+    },
+  );
+  expect(program.warnings).toEqual([]);
+  expect(
+    descendants(OpenUIScreen({ program, onIntent: vi.fn() })).find((e) => name(e) === "Item")?.props.subtitle,
+  ).toBe("6:30 AM → 10:08 AM");
 });

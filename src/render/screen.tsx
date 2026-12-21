@@ -55,6 +55,7 @@ export function OpenUIScreen(props: ScreenProps) {
     return (
       <Detail
         {...shared}
+        navigationTitle={p.logo ? (replay ? "Replay · Do Anything" : "Do Anything") : title}
         markdown={displayMarkdown(markdown) || (isLoading ? "" : "No details available")}
         metadata={metadata(metadataRows(p.metadata))}
         actions={panel(props, actions, markdown ? { type: "copy", text: markdown } : undefined)}
@@ -90,7 +91,12 @@ export function OpenUIScreen(props: ScreenProps) {
     const title = displayText(rawTitle);
     const subtitle = displayValue(p.subtitle) || undefined;
     const detail = element(p.detail) ? p.detail.props : undefined;
-    const local = [...nodes(p.actions), ...nodes(detail?.actions), ...actions];
+    const local = [...nodes(p.actions), ...nodes(detail?.actions)];
+    const primaryUrl = isGrid ? link(p.url) : metadataRows(detail?.metadata).find((row) => row.kind === "link")?.target;
+    if (primaryUrl && !local.some((action) => action.typeName === "Open" && link(action.props.url))) {
+      local.unshift({ type: "element", typeName: "Open", props: { url: primaryUrl }, partial: false });
+    }
+    local.push(...actions);
     if (isGrid) {
       const url = link(p.url);
       return (

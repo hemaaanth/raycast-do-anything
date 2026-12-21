@@ -137,6 +137,10 @@ export function panel(
       if (item && !items.some((earlier) => isDeepStrictEqual(earlier, item))) items.push(item);
     }
     if (!items.length && fallback) items.push(fallback);
+    if (program.root?.typeName === "List" || program.root?.typeName === "Grid") {
+      const rank = (item: ActionIntent) => (item.type === "open_url" ? 0 : item.type === "copy" ? 1 : 2);
+      if (items.some((item) => item.type === "open_url")) items.sort((a, b) => rank(a) - rank(b));
+    }
   }
   const labels = {
     open_url: ["Open in Browser", Icon.Globe],

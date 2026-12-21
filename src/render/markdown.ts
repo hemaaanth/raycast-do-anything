@@ -93,7 +93,7 @@ export function sanitizeMarkdown(markdown: string) {
     .join("\n")
     .trimEnd();
   const hasAmount = /(?:\p{Sc}|\bUSD\b)[\s\p{Cf}*_~`+.,-]*\p{Nd}/iu.test(body.normalize("NFKC"));
-  return hasAmount ? "**Tool text** · These amounts don’t indicate what Monid charged.\n\n" + body : body;
+  return hasAmount ? body + "\n\n---\n\n_Tool text · These amounts don’t indicate what Monid charged._" : body;
 }
 
 // Format contiguous prose together so inline code may span multiple lines.
@@ -179,31 +179,56 @@ function inlineText(value: unknown) {
     .trim();
 }
 
+function short(value: string, limit: number) {
+  const chars = Array.from(value);
+  return chars.length > limit
+    ? chars
+        .slice(0, limit - 1)
+        .join("")
+        .trimEnd() + "…"
+    : value;
+}
+
+function newsAge(value: unknown) {
+  const raw = scalar(value);
+  if (!/^\d{4}-\d{2}-\d{2}/.test(raw)) return "";
+  const days = Math.floor((Date.now() - Date.parse(raw)) / 86400000);
+  if (!Number.isFinite(days) || days < 0) return "";
+  return days === 0 ? "today" : days + "d";
+}
+
 export function detailMarkdown(props: Record<string, unknown>) {
   const sections: string[] = [];
-  const logo = link(props.logo);
   const title = inlineText(props.title);
-  if (title && (logo || Object.hasOwn(props, "logo") || props.news)) {
-    let image = "";
-    if (logo) {
-      const url = new URL(logo);
-      url.searchParams.set("raycast-width", "40");
-      url.searchParams.set("raycast-height", "40");
-      image = "![](" + url.href.replaceAll("(", "%28").replaceAll(")", "%29") + ") ";
-    }
-    sections.push("# " + image + title);
+  const body = prose(props.markdown).split("\n");
+  const heading = /^#{1,6}\s+(.+?)\s*#*$/.exec(body[0])?.[1];
+  if (heading && heading.replaceAll("**", "").trim().toLowerCase() === title.toLowerCase()) body.shift();
+  const logo = link(props.logo);
+  if (title && logo) {
+    const url = new URL(logo);
+    url.searchParams.set("raycast-width", "40");
+    url.searchParams.set("raycast-height", "40");
+    // Raycast's Markdown image tint uses the alpha channel of the mark.
+    url.searchParams.set("raycast-tintColor", "blue");
+    const target = url.href.replaceAll("(", "%28").replaceAll(")", "%29");
+    sections.push("# ![](" + target + ") " + title);
   }
-  sections.push(prose(props.markdown));
-  const news = nodes(props.news)
-    .flatMap(({ typeName, props }) => {
-      const url = link(props.url);
-      const label = inlineText(props.text);
-      if (typeName !== "Link" || !url || !label || isBillingLine(label)) return [];
-      const source = inlineText(props.title);
-      const target = new URL(url).href.replaceAll("(", "%28").replaceAll(")", "%29");
-      return ["- [" + label + "](" + target + ")" + (source && label !== source ? " · " + source : "")];
-    })
-    .slice(0, 3);
+  sections.push(body.join("\n").trim());
+  const news: string[] = [];
+  for (const { typeName, props: article } of nodes(props.news)) {
+    const url = link(article.url);
+    const label = inlineText(article.text);
+    if (typeName !== "Link" || !url || !label || isBillingLine(label)) continue;
+    const source = inlineText(article.title);
+    const target = new URL(url).href.replaceAll("(", "%28").replaceAll(")", "%29");
+    const suffix = [source !== label ? short(source, 16) : "", newsAge(article.date)].filter(Boolean).join(" · ");
+    news.push(
+      "- [" + short(label, Math.max(20, 44 - suffix.length)) + "](" + target + ")" + (suffix ? " · " + suffix : ""),
+    );
+    if (news.length === 5) break;
+  }
   if (news.length) sections.push("## News\n\n" + news.join("\n"));
-  return sanitizeMarkdown(sections.filter(Boolean).join("\n\n"));
+  const content = sanitizeMarkdown(sections.filter(Boolean).join("\n\n"));
+  // CommonMark collapses trailing blank lines. Leave a final line below the links.
+  return news.length ? content + "\n\n\u200b" : content;
 }

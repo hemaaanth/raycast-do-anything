@@ -90,3 +90,73 @@ export function checkRows(root: ElementNode | null, values: ReadonlyMap<string, 
     }
   }
 }
+
+// Values coerced by the expression evaluator can already be strings by the
+// time we see them. Reject the bad interpolation as well as a raw object.
+export const brokenText = /\[object Object\]|\b(?:undefined|null|NaN)\b/;
+
+const textSlots: Record<string, string[]> = {
+  List: ["title"],
+  Grid: ["title"],
+  Form: ["title"],
+  Section: ["title", "subtitle"],
+  Detail: ["title", "markdown"],
+  Item: ["title", "subtitle"],
+  Picture: ["title", "subtitle"],
+  Meta: ["title", "value"],
+  Tags: ["title"],
+  Link: ["title", "text"],
+  Tag: ["value"],
+  Accessory: ["value"],
+  Field: ["title"],
+  Icon: ["name"],
+  Entry: ["title", "value"],
+};
+
+function checkTextSlot(value: unknown, path: string) {
+  if (value == null) return;
+  if (isElementNode(value) && value.typeName === "Format") {
+    const input = value.props.value;
+    if (Array.isArray(input) && (value.props.kind === "minimum" || value.props.kind === "time")) {
+      for (const part of input) checkTextSlot(part, path);
+    } else checkTextSlot(input, path);
+    return;
+  }
+  if (isElementNode(value) && value.typeName === "Tag") return;
+  if (typeof value === "object") {
+    const shape = Array.isArray(value) ? "an array" : "an object with keys " + keys(value);
+    throw new OpenUIError("INVALID", path + " got " + shape + ". Pick a scalar field or use Format.");
+  }
+  if (
+    (typeof value === "number" && !Number.isFinite(value)) ||
+    (typeof value === "string" && brokenText.test(value) && !/^(?:undefined|null|NaN)$/.test(value.trim()))
+  ) {
+    throw new OpenUIError(
+      "INVALID",
+      path + " contains a missing field or object. Pick a scalar field. Use Format alone without concatenation.",
+    );
+  }
+}
+
+export function checkText(root: ElementNode | null) {
+  function visit(node: unknown, tile?: unknown) {
+    if (!isElementNode(node)) return;
+    const { typeName, props } = node;
+    const title = typeof props.title === "string" && !brokenText.test(props.title) ? props.title.slice(0, 48) : "";
+    const path = typeName + (title ? " '" + title + "'" : "");
+    for (const key of textSlots[typeName] ?? []) {
+      if (typeName === "Entry" && key === "value" && (tile === "Charts" || tile === "Media")) continue;
+      checkTextSlot(props[key], path + "." + key);
+    }
+    if (typeName === "Item" && Array.isArray(props.accessories)) {
+      for (const item of props.accessories) if (!isElementNode(item)) checkTextSlot(item, path + ".accessories");
+    }
+    for (const key of ["items", "metadata", "accessories", "fields", "news", "tile", "detail", "icon", "value"]) {
+      const child = props[key];
+      const kind = typeName === "Tile" ? props.kind : tile;
+      if (Array.isArray(child)) for (const item of child) visit(item, kind);
+      else visit(child, kind);
+    }
+  }
+  visit(root);
+}

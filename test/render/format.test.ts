@@ -36,3 +36,10 @@ it("compares reported amounts before display rounding and omits ambiguous minima
   expect(formatValue(["$99", "unavailable"], "minimum")).toBe("");
   expect(formatValue([], "minimum")).toBe("");
 });
+
+it("preserves counts and wall clock readings", () => {
+  expect(formatValue(1026, "count")).toBe("1,026");
+  expect(formatValue("privately held", "enum")).toBe("Privately Held");
+  expect(formatValue("2027-01-15T00:01", "time")).toBe("12:01 AM");
+  expect(formatValue("2027-01-15T23:59:45+09:00", "time")).toBe("11:59 PM +09:00");
+});

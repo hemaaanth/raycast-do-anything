@@ -42,7 +42,7 @@ it("removes formatted cost claims without losing surrounding lines", () => {
 });
 
 it("labels amounts in tool text and tables and omits a runId field", () => {
-  const notice = "**Tool text** · These amounts don’t indicate what Monid charged.";
+  const notice = "_Tool text · These amounts don’t indicate what Monid charged._";
   for (const body of [
     "Spent today: $0.00",
     "Billed $0.02",
@@ -51,7 +51,7 @@ it("labels amounts in tool text and tables and omits a runId field", () => {
     "Amount: $0.00",
     "| Tool | Cost |\n| Weather | $0.00 |",
   ]) {
-    expect.soft(sanitizeMarkdown(body)).toBe(notice + "\n\n" + body);
+    expect.soft(sanitizeMarkdown(body)).toBe(body + "\n\n---\n\n" + notice);
   }
   expect.soft(sanitizeMarkdown("runId: 01MAAQ...")).toBe("");
 });

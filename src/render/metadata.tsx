@@ -46,7 +46,30 @@ export function metadataRows(value: unknown) {
   return rows;
 }
 
+// Keep a single compact sidebar. Combine related tag groups and preserve
+// the original order within each group of labels, pills and links.
+function sidebar(rows: Row[]): Row[] {
+  const fields = rows.filter((row) => row.kind === "label").slice(0, 8);
+  const groups = rows.filter((row) => row.kind === "tags");
+  const links = rows.filter((row) => row.kind === "link").slice(0, 3);
+  if (
+    groups.length <= 1 &&
+    fields.length + links.length + groups.length === rows.filter((row) => row.kind !== "divider").length &&
+    (groups[0]?.tags.length ?? 0) <= 8
+  )
+    return rows;
+  const compact: Row[] = [...fields];
+  if (groups.length) {
+    if (compact.length) compact.push({ kind: "divider" });
+    const tags = groups.flatMap((group) => group.tags.slice(0, Math.max(1, Math.floor(8 / groups.length)))).slice(0, 8);
+    compact.push({ kind: "tags", title: groups.length === 1 ? groups[0].title : "Tags", tags });
+  }
+  if (links.length && compact.length) compact.push({ kind: "divider" });
+  return [...compact, ...links];
+}
+
 export function metadata(rows: Row[], overflow?: string[]) {
+  if (!overflow) rows = sidebar(rows);
   const Meta = overflow ? List.Item.Detail.Metadata : Detail.Metadata;
   const shown = new Set(
     rows.flatMap((row) =>
