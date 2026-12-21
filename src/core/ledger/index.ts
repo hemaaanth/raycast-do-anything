@@ -257,6 +257,27 @@ export class SpendGuard {
       return approved;
     });
   }
+  /** Bind a reserved script slot to its concrete query exactly once, before dispatch. */
+  async bindScriptInput(slot: Hold, fingerprint: string) {
+    return exclusive(this.kv, async () => {
+      const key = hold + slot.id;
+      const current = await this.kv.get<Hold>(key);
+      if (
+        !current ||
+        current.pending ||
+        current.mode !== "interactive" ||
+        current.fingerprint !== "script:" + slot.id ||
+        current.startedAt !== slot.startedAt ||
+        current.maxCostMicros !== slot.maxCostMicros ||
+        day(current.startedAt) !== day(Date.now())
+      )
+        throw new Error("This script approval changed or expired. Confirm again.");
+      const bound = { ...current, fingerprint };
+      await this.kv.set(key, bound);
+      return bound;
+    });
+  }
+
   /** Free only the hold we checked. A late run ID or a newer attempt wins the race. */
   async releaseUntracked(reservation: Hold) {
     await exclusive(this.kv, async () => {

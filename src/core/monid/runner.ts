@@ -20,6 +20,7 @@ import {
   type Reservation,
 } from "../ledger";
 import { MonidClient, MonidError } from "./client";
+import { ScriptContext, scriptRead } from "./script";
 import { runReserved } from "./execute";
 import { ownerEmailInput } from "./agentmail";
 import { ownerMessageInput } from "./photon";
@@ -173,6 +174,7 @@ export function createQueryRunner(options: RunnerOptions): QueryRunner {
     };
     await new Ledger(kv, client).reconcile(signal, Math.min(2000, requestOptions().timeoutMs));
     const tool = await client.inspect(provider, endpoint, requestOptions());
+    if (context instanceof ScriptContext && (!confirmation || !scriptRead(tool))) throw blocked;
     let input = query.args;
     const price = classifyPrice(tool.price);
     if (provider === "photon" && ["/assignments/create", "/users/create", "/spaces/create"].includes(endpoint))
@@ -201,6 +203,7 @@ export function createQueryRunner(options: RunnerOptions): QueryRunner {
       input = await ownerMessageInput(kv, options.ownerPhone || options.ownerEmail, input);
     }
     const action = message || assertSendPolicy(tool, input, options);
+    if (action && context instanceof ScriptContext) throw blocked;
     if (action && (mode !== "interactive" || !confirmation)) throw blocked;
     if (action && !message) input = ownerRouting(input, options);
     if (mode === "widget-refresh" && (price.kind !== "exact" || price.amountMicros !== pin?.maxCostMicros))
@@ -229,7 +232,9 @@ export function createQueryRunner(options: RunnerOptions): QueryRunner {
       reservation =
         context instanceof BatchContext
           ? await context.reserve({ kv, dailyCapMicros, request, deadline })
-          : await guard.check(request, refresh ? pin?.dailyCapMicros : undefined);
+          : context instanceof ScriptContext
+            ? await context.reserve(kv, dailyCapMicros, tool, request, deadline)
+            : await guard.check(request, refresh ? pin?.dailyCapMicros : undefined);
     } catch (error) {
       if (refresh && error instanceof Error) return cached(error);
       throw error;
