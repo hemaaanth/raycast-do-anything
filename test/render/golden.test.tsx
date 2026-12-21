@@ -50,7 +50,14 @@ vi.mock("@raycast/api", () => {
       Leaf: "leaf",
       BarChart: "chart",
     },
-    Color: { Green: "green", Blue: "blue", Purple: "purple", Orange: "orange", Yellow: "yellow" },
+    Color: {
+      PrimaryText: "primary",
+      Green: "green",
+      Blue: "blue",
+      Purple: "purple",
+      Orange: "orange",
+      Yellow: "yellow",
+    },
     Image: { Mask: { RoundedRectangle: "rounded", Circle: "circle" } },
     ActionPanel: component("Actions", { Section: "Group" }),
     Action: component("Action", { Push: "Push", SubmitForm: "Submit", OpenInBrowser: "Open" }),
@@ -758,7 +765,7 @@ it("shows an airline logo, deciding fare and booking details for nonstop flights
   });
   expect(first.find((e) => name(e) === "Pill")?.props).toMatchObject({ text: "Nonstop", color: "green" });
   expect(first.find((e) => name(e) === "Link")?.props).toMatchObject({ title: "Booking", target: flight.booking_url });
-  expect(first.filter((e) => name(e) === "Separator")).toHaveLength(1);
+  expect(first.filter((e) => name(e) === "Separator")).toHaveLength(2);
   (first.find((e) => name(e) === "Action")!.props.onAction as () => void)();
   expect(onIntent).toHaveBeenCalledWith({ type: "open_url", url: flight.booking_url });
 });
@@ -793,15 +800,17 @@ tile = Tile("Stats",[Entry("Valuation",Format(f.data.company.latest_valuation_us
   expect(program.warnings).toEqual([]);
   expect(program.queries).toHaveLength(2);
   const screen = OpenUIScreen({ program, onIntent: vi.fn() });
-  expect(screen.props.markdown).toContain(
-    "# ![](https://logos.hunter.io/vercel.com?raycast-width=40&amp;raycast-height=40&amp;raycast-tintColor=blue) Vercel",
-  );
+  expect(screen.props.markdown).toContain("# Vercel");
+  expect(screen.props.markdown).not.toContain(profile.data.logo);
   expect(screen.props.markdown).toContain(profile.data.description);
   expect(screen.props.markdown).toContain("[businesswire.com](https://www.businesswire.com/news/");
   const meta = descendants(screen.props.metadata);
   const label = (title: string) => meta.find((e) => e.props.title === title)?.props;
   expect(label("Valuation")).toMatchObject({ text: "$9.3B", icon: { source: "chart", tintColor: "purple" } });
-  expect(label("Total raised")?.text).toBe("863M");
+  expect(label("Total raised")).toMatchObject({
+    text: "863M",
+    icon: { source: profile.data.logo, mask: "rounded", tintColor: "primary" },
+  });
   expect(label("Amount")?.text).toBe("$300M");
   expect(label("Date")?.text).toBe("Sep 30, 2025");
   expect(label("Employees")).toMatchObject({ text: "1k", icon: "people" });
@@ -811,10 +820,8 @@ tile = Tile("Stats",[Entry("Valuation",Format(f.data.company.latest_valuation_us
   expect(meta.filter((e) => name(e) === "Separator")).toHaveLength(2);
   expect(meta.filter((e) => name(e) === "TagList")).toHaveLength(1);
   expect(meta.filter((e) => name(e) === "Pill").map((e) => [e.props.text, e.props.color])).toEqual([
-    ...funding.data.company.industries.slice(0, 2).map((i) => [i.name, "blue"]),
+    ...funding.data.company.industries.map((i) => [i.name, "blue"]),
     ["bash", "purple"],
-    ["cloudflare", "purple"],
-    ["Series F", "green"],
   ]);
   expect(toWidgetSpec(program).items[0].value).toBe("$9.3B");
 });
@@ -915,16 +922,23 @@ it("moves the cheapest highlight and minimum Stats reading when the ordering cha
 });
 
 it("shows one heading with a tinted logo before any amount notice", async () => {
-  for (const name of ["black", "white"]) {
+  for (const shade of ["black", "white"]) {
     const program = await evaluate(
-      `root = Detail("Example","## Example\\n\\nRevenue grew by $500",[],[],null,"https://example.org/${name}.svg")`,
+      `root = Detail("Example","## Example\\n\\nRevenue grew by $500",[Meta("Stage","Private")],[],null,"https://example.org/${shade}.svg")`,
       options,
     );
     const screen = OpenUIScreen({ program, onIntent: vi.fn() });
     expect(screen.props.navigationTitle).not.toBe("Example");
-    expect(screen.props.markdown).toContain("raycast-tintColor=blue");
+    expect(screen.props.markdown).not.toContain(".svg");
+    expect(descendants(screen.props.metadata).find((e) => name(e) === "Label")?.props.icon).toEqual({
+      source: "https://example.org/" + shade + ".svg",
+      mask: "rounded",
+      tintColor: "primary",
+    });
     expect(screen.props.markdown.match(/Example/g)).toHaveLength(1);
-    expect(screen.props.markdown).toMatch(/^# !\[\].*Example\n\nRevenue grew by \$500\n\n---\n\n_Tool text.*_$/);
+    expect(screen.props.markdown).toMatch(
+      /^# Example\n\nRevenue grew by \$500\n\n---\n\n_Tool text.*_(?:\n\n\u200b){3}$/,
+    );
   }
   const program = await evaluate('root = Detail("Example","## Example\\n\\nSummary")', options);
   expect(OpenUIScreen({ program, onIntent: vi.fn() }).props.markdown).toBe("Summary");
@@ -1008,7 +1022,7 @@ it("keeps the dossier sidebar compact and places short linked news above the bot
   );
   const screen = OpenUIScreen({ program, onIntent: vi.fn() });
   const rows = descendants(screen.props.metadata);
-  expect(rows.filter((e) => name(e) === "Label")).toHaveLength(8);
+  expect(rows.filter((e) => name(e) === "Label")).toHaveLength(6);
   expect(rows.filter((e) => name(e) === "TagList")).toHaveLength(1);
   expect(rows.filter((e) => name(e) === "Link")).toHaveLength(3);
   expect(screen.props.markdown.match(/Headline/g)).toHaveLength(5);
@@ -1036,4 +1050,49 @@ it("does not expose broken interpolation in a streaming preview or a legacy widg
   const visible = descendants(tile).filter((e) => name(e) === "Entry");
   expect(visible).toHaveLength(1);
   expect(visible[0].props.subtitle).toBeUndefined();
+});
+
+it("keeps reported USD for compact values through OpenUI and Raycast metadata", async () => {
+  const program = await evaluate(
+    `root = Detail("Funding","Profile",[Meta("Total raised",Format(q.total,"money","USD")),Meta("Latest round",Format(q.latest,"money","USD")),Meta("Valuation",Format(q.valuation,"money","USD"))])
+${query}`,
+    {
+      ...options,
+      queryRunner: async () => ({
+        data: { total: 879100000, latest: 300000000, valuation: 9300000000 },
+        fromCache: true,
+        fetchedAt: 1,
+      }),
+    },
+  );
+  const screen = OpenUIScreen({ program, onIntent: vi.fn() });
+  expect(
+    descendants(screen.props.metadata)
+      .filter((e) => name(e) === "Label")
+      .map((e) => e.props.text),
+  ).toEqual(["$879.1M", "$300M", "$9.3B"]);
+});
+
+it("keeps the flight times, fare and booking link inside a capped list pane", async () => {
+  const program = await evaluate(
+    `root = List("JFK → SFO · Jan 15, 2027",[Item("Alaska 27 · Fri, Jan 15, 2027 11:30",null,null,[Tag(Format(138.4,"money","USD"),"Green")],
+  Detail("Flight","Nonstop",[Meta("Schedule","Fri, Jan 15, 2027 11:30 → Fri, Jan 15, 2027 15:09"),Meta("Duration",Format(399,"duration")),Meta("A",1),Meta("B",2),Meta("C",3),Meta("D",4),Meta("E",5),
+  Tags("Cabin",[Tag("Economy","Blue")]),Link("Booking","Open","https://example.org")]))])`,
+    options,
+  );
+  const screen = OpenUIScreen({ program, onIntent: vi.fn() });
+  const first = descendants(screen).find((e) => name(e) === "Item")!;
+  expect(first.props.title).toBe("Alaska 27 · 11:30 AM");
+  expect(first.props.accessories).toEqual([{ tag: { value: "$138.40", color: "green" } }]);
+  const pane = descendants(first.props.detail as ReactNode);
+  expect(pane.filter((e) => name(e) === "Label").map((e) => e.props.text)).toEqual([
+    "11:30 AM → 3:09 PM",
+    "6h 39m",
+    "1",
+    "2",
+    "3",
+    "4",
+  ]);
+  expect(pane.at(-2)?.props.title).toBe("Booking");
+  expect(name(pane.at(-1)!)).toBe("Separator");
 });

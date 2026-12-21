@@ -38,15 +38,18 @@ export function tagColor(props: Record<string, unknown>) {
 }
 
 function numberText(raw: string, money: boolean, currency: string) {
-  const parts = numberParts(raw);
+  // Some providers already compact amounts. Preserve the suffix and
+  // still apply the currency supplied by the field or the tool.
+  const suffix = money ? /[kMBT]$/i.exec(raw)?.[0] : undefined;
+  const parts = numberParts(suffix ? raw.slice(0, -1) : raw);
   if (!parts) return raw;
   const { n } = parts;
   const magnitude = Math.abs(n);
-  const digits = magnitude < 1000 ? String(magnitude) : english.format(magnitude).replace(/K$/, "k");
   let mark = parts.mark;
   if (money && !mark) {
     const code = currency.toUpperCase();
-    if (/^\p{Sc}$/u.test(currency)) mark = currency;
+    if (code === "USD") mark = "$";
+    else if (/^\p{Sc}$/u.test(currency)) mark = currency;
     else if (currencies.has(code)) {
       mark =
         new Intl.NumberFormat("en-US", { style: "currency", currency: code })
@@ -55,6 +58,11 @@ function numberText(raw: string, money: boolean, currency: string) {
       if (/\w$/.test(mark)) mark += " ";
     }
   }
+  let digits = String(magnitude);
+  if (suffix) digits += suffix;
+  else if (magnitude >= 1000) digits = english.format(magnitude).replace(/K$/, "k");
+  else if (mark === "$" && !Number.isInteger(magnitude))
+    digits = magnitude.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return (n < 0 ? "-" : "") + mark + digits;
 }
 
@@ -63,9 +71,11 @@ export function scalar(value: unknown) {
   return /^(?:undefined|null|—)$/i.test(raw) ? "" : raw;
 }
 
+const calendarPrefix = /^(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), )?[A-Z][a-z]{2} \d{1,2}, \d{4} /;
+
 function wallTime(value: unknown) {
-  const raw = scalar(value);
-  const match = /^(?:\d{4}-\d{2}-\d{2}T)?([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/.exec(
+  const raw = scalar(value).replace(calendarPrefix, "");
+  const match = /^(?:\d{4}-\d{2}-\d{2}T)?([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/.exec(
     raw,
   );
   if (!match) return raw;
@@ -76,12 +86,30 @@ function wallTime(value: unknown) {
   );
 }
 
+function duration(raw: string, unit: string) {
+  const match = /^(\d+(?:\.\d+)?)\s*(minutes?|mins?|m|seconds?|secs?|s)?$/i.exec(raw);
+  if (!match) return raw;
+  const scale = (match[2] || unit || "minutes").toLowerCase();
+  if (!/^(?:m|mins?|minutes?|s|secs?|seconds?)$/.test(scale)) return raw;
+  const seconds = Math.round(Number(match[1]) * (scale.startsWith("s") ? 1 : 60));
+  if (!Number.isSafeInteger(seconds)) return raw;
+  const hours = Math.floor(seconds / 3600),
+    minutes = Math.floor(seconds / 60) % 60,
+    rest = seconds % 60;
+  return [hours && hours + "h", minutes && minutes + "m", rest && rest + "s"].filter(Boolean).join(" ") || "0m";
+}
+
 export function formatValue(value: unknown, kind: unknown, currency?: unknown) {
-  if (kind === "time") return Array.isArray(value) ? value.map(wallTime).filter(Boolean).join(" → ") : wallTime(value);
+  if (kind === "time") {
+    const parts = Array.isArray(value) ? value : scalar(value).split(/\s*(?:→|->|–|—)\s*/);
+    return parts.map(wallTime).filter(Boolean).join(" → ");
+  }
   if (kind === "minimum") return numberText(minimum(value)?.raw ?? "", true, scalar(currency));
   const raw = scalar(value);
   if (!raw) return "";
   switch (kind) {
+    case "duration":
+      return duration(raw, scalar(currency));
     case "count": {
       const parts = numberParts(raw);
       return parts && !parts.mark ? parts.n.toLocaleString("en-US") : raw;
@@ -112,7 +140,10 @@ export function formatValue(value: unknown, kind: unknown, currency?: unknown) {
 export function valueText(value: unknown) {
   if (element(value) && value.typeName === "Format")
     return formatValue(value.props.value, value.props.kind, value.props.currency);
-  return scalar(value);
+  const raw = scalar(value);
+  if (/^[-+]?\$-?\d+\.\d+$/.test(raw)) return numberText(raw, true, "");
+  if (/^\d+\s*(?:minutes?|mins?)$/i.test(raw)) return duration(raw, "minutes");
+  return raw;
 }
 
 export function displayValue(value: unknown) {
@@ -132,19 +163,35 @@ export function iconSpec(value: unknown): IconSpec | undefined {
   return { name, color: scalar(props?.color) || undefined, mask: scalar(props?.mask) || undefined };
 }
 
-// Compact a same-day interval only when its date is already in the heading.
-// Keep both dates for an overnight journey and preserve wall-clock offsets.
-export function rowText(value: unknown, heading: string) {
-  const raw = valueText(value);
-  const localRange =
-    /\b(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)\s*(?:→|->|–|—| to )\s*\1T(\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)\b/g;
-  const converted = raw.replace(localRange, (range, day, start, end) => {
-    const dateLabel = formatValue(day, "date").split(",")[0];
-    const calendarDay = heading.match(/\b[A-Z][a-z]{2} \d{1,2}\b/g);
-    if (!heading.includes(day) && !calendarDay?.includes(dateLabel)) return range;
-    return wallTime(start) + " → " + wallTime(end);
+// Local dates are labels, not instants. Never apply the host time zone.
+const stamp =
+  /\b(\d{4}-\d{2}-\d{2}|(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), )?[A-Z][a-z]{2} \d{1,2}, \d{4})[T ]((?:[01]?\d|2[0-3]):[0-5]\d(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)\b(?!\s*[AP]M)/g;
+
+export function scheduleText(raw: string, heading = "") {
+  if (!raw.includes(":") || /https?:\/\/|`/.test(raw)) return raw;
+  const matches = Array.from(raw.matchAll(stamp));
+  const calendarDays = heading.match(/\b[A-Z][a-z]{2} \d{1,2}\b/g);
+  let index = 0;
+  return raw.replace(stamp, (full, day, time, offset) => {
+    const previous = matches[index - 1];
+    const next = matches[index + 1];
+    index++;
+    const delimiter = /^\s*(?:→|->|–|—|to)\s*$/;
+    const end =
+      previous && previous[1] === day && delimiter.test(raw.slice(previous.index + previous[0].length, offset));
+    const start = next && next[1] === day && delimiter.test(raw.slice(offset + full.length, next.index));
+    const namedTime = / · $/.test(raw.slice(0, offset)) || day.includes(",");
+    const dateLabel = formatValue(day, "date")
+      .replace(/^[A-Z][a-z]{2}, /, "")
+      .split(",")[0];
+    const clock = wallTime(time);
+    if (end || ((start || namedTime) && (heading.includes(day) || calendarDays?.includes(dateLabel)))) return clock;
+    return day.includes(",") ? day + " · " + clock : full;
   });
-  const displayed = displayText(converted);
+}
+
+export function rowText(value: unknown, heading: string) {
+  const displayed = displayText(scheduleText(valueText(value), heading));
   if (!displayed.includes("→")) return displayed;
   const parts = displayed.split(/ (?:·|\||—) /);
   const visible = parts.filter((part) => !part.includes("→") || !heading.includes(part));

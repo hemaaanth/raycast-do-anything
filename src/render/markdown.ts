@@ -1,4 +1,4 @@
-import { displayValue, scalar } from "./format";
+import { displayValue, scalar, scheduleText } from "./format";
 import { displayText, link, nodes } from "./values";
 
 // This heuristic hides common receipt labels. It cannot identify every way
@@ -197,23 +197,20 @@ function newsAge(value: unknown) {
   return days === 0 ? "today" : days + "d";
 }
 
-export function detailMarkdown(props: Record<string, unknown>) {
+// Navigation has no image slot. Move a leading Markdown logo into a native
+// metadata label, where Raycast can tint it for the current appearance.
+export function detailContent(props: Record<string, unknown>) {
   const sections: string[] = [];
   const title = inlineText(props.title);
-  const body = prose(props.markdown).split("\n");
-  const heading = /^#{1,6}\s+(.+?)\s*#*$/.exec(body[0])?.[1];
-  if (heading && heading.replaceAll("**", "").trim().toLowerCase() === title.toLowerCase()) body.shift();
-  const logo = link(props.logo);
-  if (title && logo) {
-    const url = new URL(logo);
-    url.searchParams.set("raycast-width", "40");
-    url.searchParams.set("raycast-height", "40");
-    // Raycast's Markdown image tint uses the alpha channel of the mark.
-    url.searchParams.set("raycast-tintColor", "blue");
-    const target = url.href.replaceAll("(", "%28").replaceAll(")", "%29");
-    sections.push("# ![](" + target + ") " + title);
-  }
-  sections.push(body.join("\n").trim());
+  let body = prose(props.markdown);
+  const leading = /^(?:#{1,6}\s+)?!\[[^\]]*\]\((https:\/\/[^()\s]+)\)\s*/i.exec(body);
+  const logo = link(props.logo) || link(leading?.[1]);
+  if (leading && logo) body = body.slice(leading[0].length);
+  const lines = body.split("\n");
+  const heading = /^#{1,6}\s+(.+?)\s*#*$/.exec(lines[0])?.[1] ?? (leading ? lines[0] : "");
+  if (heading && heading.replaceAll("**", "").trim().toLowerCase() === title.toLowerCase()) lines.shift();
+  if (title && logo) sections.push("# " + title);
+  sections.push(scheduleText(lines.join("\n").trim(), title));
   const news: string[] = [];
   for (const { typeName, props: article } of nodes(props.news)) {
     const url = link(article.url);
@@ -229,6 +226,11 @@ export function detailMarkdown(props: Record<string, unknown>) {
   }
   if (news.length) sections.push("## News\n\n" + news.join("\n"));
   const content = sanitizeMarkdown(sections.filter(Boolean).join("\n\n"));
-  // CommonMark collapses trailing blank lines. Leave a final line below the links.
-  return news.length ? content + "\n\n\u200b" : content;
+  return { markdown: content, logo, news: news.length > 0 };
+}
+
+// CommonMark collapses blank lines. Use empty paragraphs only for display.
+export function withBottomSpace(body: string, news = false) {
+  if (!news && body.length < 280 && body.split("\n").length < 10 && !body.includes("_Tool text ·")) return body;
+  return body + "\n\n\u200b".repeat(3);
 }

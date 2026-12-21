@@ -36,7 +36,7 @@ export const library = createLibrary({
       "Display a scalar. money takes a reported currency code or a value already containing a symbol.",
       {
         value: z.unknown(),
-        kind: z.enum(["money", "minimum", "compact", "count", "time", "date", "enum", "host"]),
+        kind: z.enum(["money", "minimum", "compact", "count", "duration", "time", "date", "enum", "host"]),
         currency: optional,
       },
     ),
@@ -50,7 +50,7 @@ export const library = createLibrary({
       icon: visual,
       relative: z.boolean().optional(),
     }),
-    component("Detail", "One entity. Optional logo URL beside title and news as Links.", {
+    component("Detail", "One entity. Optional logo URL and news as Links.", {
       title,
       markdown: z.string(),
       metadata,
@@ -126,7 +126,7 @@ p = Query("demo/profile",{queryParams:{domain:"example.org"}},{})
 f = Query("demo/funding",{queryParams:{domain:"example.org"}},{})
 n = Query("demo/news",{body:{query:"example.org"}},{})
 tile = Tile("Stats",[Entry("Raised",Format(f.raised_usd,"money","USD"))])`,
-  `root = List("Nonstop flights",@Each(rows,"r",Item(r.airline,null,r.logo,[Tag(Format(r.fare,"money",q.currency),"Green",rows.fare)],Detail(r.airline,r.number,[Meta("Departure",Format(r.start,"time"),"Clock"),Meta("Arrival",Format(r.end,"time")),Tags("Stops",[Tag(r.stopsLabel,"Green")]),Divider(),Link("Booking","Book flight",r.url)]),[Open(r.url)])),[Pin()],tile)
+  `root = List("Nonstop flights",@Each(rows,"r",Item(r.airline+" · "+r.start,null,r.logo,[Tag(Format(r.fare,"money",q.currency),"Green",rows.fare)],Detail(r.airline,r.number,[Meta("Departure",Format(r.start,"time"),"Clock"),Meta("Arrival",Format(r.end,"time")),Meta("Duration",Format(r.minutes,"duration")),Tags("Stops",[Tag(r.stopsLabel,"Green")]),Divider(),Link("Booking","Book flight",r.url)]),[Open(r.url)])),[Pin()],tile)
 q = Query("demo/routes",{body:{from:"LAX",to:"SEA"}},{})
 rows = @Filter(q.options,"stops","==",0)
 tile = Tile("List",@Each(rows,"r",Entry(r.airline+" · "+r.start+" – "+r.end,Tag(Format(r.fare,"money",q.currency),"Green",rows.fare),r.number,r.url,r.logo)))`,
@@ -138,9 +138,9 @@ tile = Tile("Stats",[Entry("Photos",@Count(q.images))])`,
 
 const design = `## Raycast design
 Keep titles short. Use native components. These demo/ tools illustrate syntax only.
-One entity → Detail combining successful Queries. Pass logo and up to five news Links (source, short headline, URL, date) after tile. Body = one short description. No repeated title, raw JSON or tables over three columns. Never write tags, categories or labels in the body. Use 6–8 Meta fields with icons, one Tags row for industries or tech, then Links for website, LinkedIn and X. Divider between groups. Prioritize stage, total raised, latest round amount and date, valuation, employees, founded, HQ. Open site, Copy, FollowUp("Email me this brief"), Pin().
+One entity → Detail combining successful Queries. Pass logo and up to five news Links (source, short headline, URL, date) after tile. Body = one short description. No repeated title, raw JSON or tables over three columns. Never write tags, categories or labels in the body. At most 6 Meta fields with icons, one Tags row of up to 6 pills, then at most 3 Links for website, LinkedIn and X. Same cap on list panes. Divider between groups. Prioritize stage, total raised, latest round amount and date, valuation, employees, founded, HQ. Open site, Copy, FollowUp("Email me this brief"), Pin().
 Ranked results → List. Logo or tinted Icon, short title, deciding number as Tag. Detail pane = one visible accessory, one headline, Meta times, duration and CO2, Tags for stops, booking Link. Otherwise use up to three varying accessories. Open first. Never duplicate actions. Section subtitle for count.
-Flights: put route and date once in title. Use time-only subtitles Format([r.start,r.end],"time"). One row per flight unless cabins requested, then show cabin Tag. Only varying fares, duration and stops on rows.
+Put shared route and date once in the screen title. Make similar rows distinct at a glance. Flight title = airline + departure time with fare Tag on the right. Use an image field from the row as the row icon when one exists. Never guess a logo URL. Use Format([r.start,r.end],"time") and Format(r.minutes,"duration") or Format(r.seconds,"duration","seconds"). One row per flight unless cabins requested, then show cabin Tag. Only varying fares, duration and stops on rows.
 Pictures → Grid with credits. Missing inputs → Form with dotted field IDs.
 Green for good, cheapest or nonstop, Orange caution, Red bad, Blue or Purple categories. Use real names like Icon("Star","Yellow").
 Use scalar fields. Never concatenate Format nodes. Use "time" for ISO times, "date" for days, "count" for exact headcount, "compact" for large numbers, "enum" for Title Case. Never guess units. Only pass reported currency or explicit suffix like _usd. Keep embedded symbols. Pass comparable fares as Tag's lowestOf. Format(rows.fare,"minimum",q.currency) handles currency strings.

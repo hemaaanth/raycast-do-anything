@@ -1,6 +1,6 @@
 import { Action, ActionPanel, Widget } from "@raycast/api";
 import type { ReactElement } from "react";
-import { displayValue, scalar } from "./format";
+import { displayValue, scalar, scheduleText } from "./format";
 import { image, tint } from "./visual";
 import { displayText, link } from "./values";
 import { withChartValues, type WidgetSpec } from "./spec";
@@ -15,7 +15,7 @@ interface Props {
 
 export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoading = spec.isLoading }: Props) {
   spec = withChartValues(spec);
-  const label = (title: string) => (spec.replay ? "Replay · " : "") + displayText(title);
+  const label = (title: string) => (spec.replay ? "Replay · " : "") + displayText(scheduleText(title));
   const shared = { actions, isLoading };
   const entries = error
     ? []

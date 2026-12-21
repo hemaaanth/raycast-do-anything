@@ -43,3 +43,23 @@ it("preserves counts and wall clock readings", () => {
   expect(formatValue("2027-01-15T00:01", "time")).toBe("12:01 AM");
   expect(formatValue("2027-01-15T23:59:45+09:00", "time")).toBe("11:59 PM +09:00");
 });
+
+it.each([
+  [879100000, "$879.1M"],
+  [300000000, "$300M"],
+  [9300000000, "$9.3B"],
+  ["879.1M", "$879.1M"],
+  [138, "$138"],
+  [138.4, "$138.40"],
+  ["$138.4", "$138.40"],
+  [-138.4, "-$138.40"],
+] as const)("keeps USD on %s and uses cents for fractional fares", (value, expected) => {
+  expect(formatValue(value, "money", "USD")).toBe(expected);
+});
+it("formats minutes, seconds and same-day local time pairs", () => {
+  expect(formatValue(399, "duration")).toBe("6h 39m");
+  expect(formatValue("399 min", "duration")).toBe("6h 39m");
+  expect(formatValue(23940, "duration", "seconds")).toBe("6h 39m");
+  expect(formatValue(0, "duration")).toBe("0m");
+  expect(formatValue("Fri, Jan 15, 2027 11:30 → Fri, Jan 15, 2027 15:09", "time")).toBe("11:30 AM → 3:09 PM");
+});

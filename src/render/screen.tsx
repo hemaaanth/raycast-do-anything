@@ -1,10 +1,10 @@
 import { Color, Detail, Form, Grid, Icon, List } from "@raycast/api";
 import type { ElementNode } from "@openuidev/lang-core";
 import { displayText, element, link, nodes, text } from "./values";
-import { displayMarkdown, paneMarkdown, detailMarkdown } from "./markdown";
+import { displayMarkdown, paneMarkdown, detailContent, withBottomSpace } from "./markdown";
 import { panel, fieldPath, type ScreenProps } from "./actions";
 import { metadata, metadataRows } from "./metadata";
-import { displayValue, valueText, rowText } from "./format";
+import { displayValue, valueText, rowText, scheduleText } from "./format";
 import { accessory, rowIcon } from "./visual";
 
 function field({ props: p }: ElementNode) {
@@ -50,13 +50,13 @@ export function OpenUIScreen(props: ScreenProps) {
       </List>
     );
   if (root.typeName === "Detail") {
-    const markdown = detailMarkdown(p);
+    const { markdown, logo, news } = detailContent(p);
     return (
       <Detail
         {...shared}
-        navigationTitle={p.logo ? (replay ? "Replay · Do Anything" : "Do Anything") : title}
-        markdown={displayMarkdown(markdown) || (isLoading ? "" : "No details available")}
-        metadata={metadata(metadataRows(p.metadata))}
+        navigationTitle={logo ? (replay ? "Replay · Do Anything" : "Do Anything") : title}
+        markdown={withBottomSpace(displayMarkdown(markdown), news) || (isLoading ? "" : "No details available")}
+        metadata={metadata(metadataRows(p.metadata, title), undefined, logo)}
         actions={panel(props, actions, markdown ? { type: "copy", text: markdown } : undefined)}
       />
     );
@@ -114,7 +114,7 @@ export function OpenUIScreen(props: ScreenProps) {
     const subtitle = primary && secondary && secondary !== primary ? secondary : undefined;
     const detail = element(p.detail) ? p.detail.props : undefined;
     const local = [...nodes(p.actions), ...nodes(detail?.actions)];
-    const meta = metadataRows(detail?.metadata);
+    const meta = metadataRows(detail?.metadata, heading);
     const primaryUrl = isGrid ? link(p.url) : meta.find((row) => row.kind === "link")?.target;
     if (primaryUrl && !local.some((action) => action.typeName === "Open" && link(action.props.url))) {
       local.unshift({ type: "element", typeName: "Open", props: { url: primaryUrl }, partial: false });
@@ -139,14 +139,19 @@ export function OpenUIScreen(props: ScreenProps) {
       : accessories.slice(0, 3);
     let pane;
     if (showDetail) {
-      const body = valueText(detail?.markdown) || subtitle || title;
+      const body = scheduleText(valueText(detail?.markdown), heading) || subtitle || title;
       const summary = subtitle && subtitle !== body && !facts.includes(subtitle) ? subtitle : "";
       const labels = meta.filter((row) => row.kind === "label");
       const markdown = paneMarkdown([body, summary].filter(Boolean).join("\n\n"), labels);
       const overflow = [...new Set(facts)].filter(
         (fact) => !visible.some((a) => a.label === fact) && fact !== markdown,
       );
-      pane = <List.Item.Detail markdown={markdown || "No details available"} metadata={metadata(meta, overflow)} />;
+      pane = (
+        <List.Item.Detail
+          markdown={withBottomSpace(markdown) || "No details available"}
+          metadata={metadata(meta, overflow)}
+        />
+      );
     }
     return (
       <List.Item
