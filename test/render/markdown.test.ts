@@ -1,5 +1,8 @@
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { displayMarkdown, sanitizeMarkdown } from "../../src/render/markdown";
+
+beforeAll(() => vi.useFakeTimers({ now: new Date(2026, 11, 20), toFake: ["Date"] }));
+afterAll(() => vi.useRealTimers());
 
 it("keeps ordinary Markdown, comparisons and safe HTTPS links", () => {
   const value =
@@ -90,4 +93,32 @@ it("skips inline and fenced code while formatting surrounding text", () => {
   expect(displayMarkdown(sanitizeMarkdown("On 2026-12-20\n" + code + "\nOn 2026-12-21"))).toBe(
     "On Sun, Dec 20\n" + code + "\nOn Mon, Dec 21",
   );
+});
+
+it.each([
+  ["1969-07-20", "Sun, Jul 20, 1969"],
+  ["Founded 1998-04-01", "Founded Wed, Apr 1, 1998"],
+  ["2027-01-05", "Tue, Jan 5, 2027"],
+  ["2027-01-05T07:15", "Jan 5, 2027, 7:15 AM"],
+  ["2027-01-01T00:05+14:00", "Jan 1, 2027, 12:05 AM +14:00"],
+  ["2026-12-31T23:59Z", "Dec 31, 11:59 PM UTC"],
+])("displays %s relative to the current calendar year", (raw, expected) => {
+  expect(displayMarkdown(raw)).toBe(expected);
+});
+
+it("leaves dates touching URL delimiters intact without a scheme", () => {
+  const input = "api.example.com/q?from=2026-12-21 2026-12-21&to 2026-12-21?from /2026-12-21";
+  expect(displayMarkdown(input)).toBe(input);
+  const escaped = sanitizeMarkdown("api.example.com/q?x&2026-12-21");
+  expect(displayMarkdown(escaped)).toBe(escaped);
+});
+
+it("rechecks the local year after New Year without reloading the renderer", () => {
+  const before = new Date();
+  try {
+    vi.setSystemTime(new Date(2027, 0, 1, 0, 1));
+    expect(displayMarkdown("2026-12-31 to 2027-01-05")).toBe("Thu, Dec 31, 2026 to Tue, Jan 5");
+  } finally {
+    vi.setSystemTime(before);
+  }
 });

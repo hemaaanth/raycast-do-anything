@@ -27,19 +27,21 @@ const calendarDay = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
 });
 const monthDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
-// Exclude identifiers, path segments and partial timestamps. A trailing
-// period is punctuation unless it starts a file extension or numeric suffix.
+// Exclude identifiers, paths, query delimiters and partial timestamps.
+// Markdown escapes an ampersand as &#38; before formatting dates.
 const iso =
-  /(?<![\p{L}\p{M}\p{N}_/\\-])(?<![\p{L}\p{N}]\.)(\d{4}-\d{2}-\d{2})(?:T([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?(?![\p{L}\p{M}\p{N}_/\\-]|\.[\p{L}\p{N}]|[:+]\d)/gu;
+  /(?<![\p{L}\p{M}\p{N}_/\\=?&-])(?<!&#38;)(?<![\p{L}\p{N}]\.)(\d{4}-\d{2}-\d{2})(?:T([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?(?![\p{L}\p{M}\p{N}_/\\=?&-]|\.[\p{L}\p{N}]|[:+]\d)/gu;
 
 // Only the calendar date goes through Date. Keep the supplied clock and zone
 // separate so neither the host timezone nor an offset can move the day.
 function formatDate(raw: string, date: string, hour?: string, minute?: string, zone?: string) {
   const day = new Date(date + "T00:00:00Z");
   if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== date) return raw;
-  if (hour === undefined) return calendarDay.format(day);
+  const year = day.getUTCFullYear() === new Date().getFullYear() ? "" : ", " + date.slice(0, 4);
+  if (hour === undefined) return calendarDay.format(day) + year;
+  const suffix = zone === "Z" ? " UTC" : zone ? " " + zone : "";
   const h = Number(hour);
-  return `${monthDay.format(day)}, ${h % 12 || 12}:${minute} ${h < 12 ? "AM" : "PM"}${zone ? " " + zone : ""}`;
+  return `${monthDay.format(day)}${year}, ${h % 12 || 12}:${minute} ${h < 12 ? "AM" : "PM"}${suffix}`;
 }
 
 // Split out code delimiters, link destinations and URLs, including query strings.
