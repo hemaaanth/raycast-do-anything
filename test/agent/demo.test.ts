@@ -14,18 +14,32 @@ import surf from "./fixtures/i-surf.json";
 import search from "./fixtures/r-surf-search-web.json";
 
 // Recorded Monid responses from fixtures/monid-live-shapes. Only the model turns are scripted.
+const summary = 'r.weather + " · High " + r.temp_max + " · Low " + r.temp_min';
+const forecastDemo = {
+  request: "Weather in New York for 3 days",
+  title: "New York · 3-Day Forecast",
+  inspect: weather,
+  args: forecast.input,
+  price: 950,
+  result: undefined,
+  kind: "List",
+  rows: forecast.output.rows.map((row) => row.date),
+  list: `@Each(q.rows, "r", Item(r.date, ${summary}, "Cloud", [r.precipitation_chance + "%"], Detail(r.date, r.weather, [Meta("Max wind", r.wind_max)])))`,
+  tile: `@Each(q.rows, "r", Entry(r.date, ${summary}))`,
+};
+
 const demos = [
+  forecastDemo,
   {
-    request: "Weather in New York for 3 days",
-    inspect: weather,
-    args: forecast.input,
-    price: 950,
-    rows: forecast.output.rows.map((row) => row.date),
-    list: '@Each(q.rows, "r", Item(r.date, r.weather))',
-    tile: '@Each(q.rows, "r", Entry(r.date, r.weather))',
+    ...forecastDemo,
+    request: "Weather in New York for 3 days with today's numbers on the tile",
+    kind: "Stats",
+    tile: '[Entry("High", q.rows[0].temp_max), Entry("Low", q.rows[0].temp_min), Entry("Rain", q.rows[0].precipitation_chance + "%")]',
   },
   {
     request: "Nonstop flights New York to San Francisco on Dec 28",
+    title: "New York to San Francisco · Dec 28",
+    kind: "List",
     inspect: flight,
     args: {
       body: {
@@ -40,11 +54,13 @@ const demos = [
     price: 0,
     result: schedule,
     rows: schedule.data.trips.map((t) => t.slices[0].segments[0].flight_number),
-    list: '@Each(q.trips, "t", Item(t.slices[0].segments[0].flight_number, t.slices[0].segments[0].depart.time_local))',
+    list: '@Each(q.trips, "t", Item(t.slices[0].segments[0].flight_number, t.slices[0].segments[0].depart.time_local + " · " + t.cabin_class))',
     tile: '@Each(q.trips, "t", Entry(t.slices[0].segments[0].flight_number, t.cabin_class, t.slices[0].segments[0].flight_number + "-" + t.cabin_class))',
   },
   {
     request: "Search the web for best new Raycast extensions",
+    title: "New Raycast Extensions",
+    kind: "List",
     inspect: surf,
     args: { queryParams: { q: "best new Raycast extensions", limit: 5 } },
     price: 6000,
@@ -68,9 +84,9 @@ it.each(demos)("$request", async (demo) => {
   });
   vi.spyOn(client, "discover").mockResolvedValue([await client.inspect(inspect.provider, inspect.endpoint)]);
   const kv = new MemoryKV();
-  const program = `root = List("${request}", ${list}, [Pin()], tile)
+  const program = `root = List("${demo.title}", ${list}, [Pin()], tile)
 q = Query("${tool}", ${JSON.stringify(args)}, {})
-tile = Tile("List", ${tile})`;
+tile = Tile("${demo.kind}", ${tile})`;
   const script = [
     JSON.stringify({ action: "discover", q: request }),
     JSON.stringify({ action: "inspect", tool }),
@@ -113,7 +129,32 @@ tile = Tile("List", ${tile})`;
   const screen = await evaluate(answer.text, { ...answer, mode: "preview", queryRunner });
   expect(queryRunner).not.toHaveBeenCalled();
   expect(screen.root?.props.items).toMatchObject(rows.map((title) => ({ props: { title } })));
-  expect(toWidgetSpec(screen).items).toHaveLength(rows.length);
+  const spec = toWidgetSpec(screen);
+  if (inspect === weather) {
+    const expected = forecast.output.rows.map((row) => ({
+      title: row.date,
+      subtitle: `${row.weather} · High ${row.temp_max} · Low ${row.temp_min}`,
+      accessories: [row.precipitation_chance + "%"],
+    }));
+    expect(screen.root?.props.items).toMatchObject(expected.map((props) => ({ props })));
+    if (demo.kind === "Stats") {
+      expect(spec).toMatchObject(firstRowStats(forecast.output.rows[0]));
+      const next = forecast.output.rows.slice(1);
+      const refreshed = await evaluate(answer.text, {
+        tools: answer.tools,
+        mode: "widget-refresh",
+        queryRunner: async () => ({ data: { rows: next }, fetchedAt: 2, fromCache: false }),
+      });
+      expect(toWidgetSpec(refreshed)).toMatchObject(firstRowStats(next[0]));
+    } else {
+      expect(spec).toMatchObject({
+        kind: "List",
+        items: expected.map(({ title, subtitle }) => ({ title, value: subtitle })),
+      });
+    }
+  } else {
+    expect(spec.items).toHaveLength(rows.length);
+  }
   const history = screenHistory(answer.seed);
   expect(history[0].content).toContain(rows[0]);
   expect(history[0].content).not.toContain("reportedCostMicros");
@@ -130,18 +171,25 @@ it("keeps forecast labels plain when the tool omits units", () => {
   expect(prompt).not.toContain("label the unit as not reported");
 });
 
-it("projects a temperature column into numeric chart points without adding units", async () => {
-  const tool = weather.provider + weather.endpoint;
-  const text = `root = List("Weather", @Each(q.rows, "r", Item(r.date, r.weather)), [Pin()], tile)
-q = Query("${tool}", ${JSON.stringify(forecast.input)}, {})
-tile = Tile("Charts", [Entry("High", q.rows.temp_max)])`;
-  const screen = await evaluate(text, {
-    tools: [tool],
-    mode: "preview",
-    queryRunner: async () => ({ data: forecast.output, fetchedAt: 1, fromCache: false }),
-  });
-  expect(toWidgetSpec(screen)).toMatchObject({
-    kind: "Charts",
-    items: [{ title: "High", points: forecast.output.rows.map((row) => row.temp_max) }],
-  });
+function firstRowStats(row: (typeof forecast.output.rows)[number]) {
+  return {
+    kind: "Stats",
+    items: [
+      { title: "High", value: String(row.temp_max) },
+      { title: "Low", value: String(row.temp_min) },
+      { title: "Rain", value: row.precipitation_chance + "%" },
+    ],
+  };
+}
+
+it("asks for useful row subtitles and query values on every tile", () => {
+  const prompt = instructions([], 0);
+  expect(prompt).toContain("row label as the Item title");
+  expect(prompt).toContain("2 or 3 key facts in plain words in the subtitle");
+  expect(prompt).toContain("at most one short accessory");
+  expect(prompt).toContain("Every tile must show at least one real Query value as text");
+  expect(prompt).toContain("Stats with 2 to 4");
+  expect(prompt).toContain('Entry("High", q.rows[0].temp_max)');
+  expect(prompt).toContain("List tiles for ranked or dated rows");
+  expect(prompt).toContain("Charts only for series with at least 8 points");
 });
