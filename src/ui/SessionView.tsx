@@ -272,7 +272,7 @@ export function WorkingList(props: { request: string; rows: WorkRow[]; approvedP
   const actions = props.actions;
   // Follow mode: select the row that shows what is happening now, so Raycast keeps it in view.
   // The ref changes only when the target moves, so a re-render with the same rows changes nothing.
-  const follow = useRef<Follow>(startFollow());
+  const follow = useRef<Follow>(startFollow(Date.now()));
   follow.current = aim(follow.current, props.rows, Date.now());
   return (
     <List

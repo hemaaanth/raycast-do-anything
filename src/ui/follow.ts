@@ -19,6 +19,8 @@ export interface Follow {
   target?: string;
   /** Targets this screen moved away from, and when. A late selection event for one of them is still ours. */
   left: { id: string; at: number }[];
+  /** When the target last changed. Mount counts as a change. */
+  changedAt: number;
 }
 
 /**
@@ -27,8 +29,15 @@ export interface Follow {
  */
 export const staleMs = 1000;
 
-export function startFollow(): Follow {
-  return { following: true, left: [] };
+/**
+ * How long after a target change any selection event is ignored. Raycast may report a row we did not pick,
+ * such as the first row, when the list mounts or while it applies a new selection.
+ */
+export const settleMs = 600;
+
+/** Follow mode at mount. `now` is the mount time, which counts as the first target change. */
+export function startFollow(now: number): Follow {
+  return { following: true, left: [], changedAt: now };
 }
 
 /**
@@ -50,16 +59,18 @@ export function aim(follow: Follow, rows: readonly FollowRow[], now: number): Fo
   const target = followTarget(rows, follow.target);
   if (target === follow.target) return follow;
   const left = follow.target === undefined ? follow.left : [...follow.left, { id: follow.target, at: now }];
-  return { following: true, target, left: left.filter((item) => now - item.at <= staleMs) };
+  return { following: true, target, left: left.filter((item) => now - item.at <= staleMs), changedAt: now };
 }
 
 /**
- * A selection event from Raycast. It is ours when it names the current target, or a target we left
- * less than `staleMs` ago. An empty selection means nothing. Any other row means the user moved
- * the selection, and following stops for this run.
+ * A selection event from Raycast. It is ignored when it names the current target, when it names a target
+ * we left at most `staleMs` ago, or when it arrives at most `settleMs` after the last target change.
+ * An empty selection means nothing. Any other row means the user moved the selection,
+ * and following stops for this run.
  */
 export function selected(follow: Follow, id: string | null | undefined, now: number): Follow {
   if (!follow.following || !id || id === follow.target) return follow;
+  if (now - follow.changedAt <= settleMs) return follow;
   if (follow.left.some((item) => item.id === id && now - item.at <= staleMs)) return follow;
-  return { following: false, target: follow.target, left: [] };
+  return { ...follow, following: false, left: [] };
 }
