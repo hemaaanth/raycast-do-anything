@@ -1,7 +1,9 @@
 import {
   Action,
   ActionPanel,
+  Alert,
   Color,
+  confirmAlert,
   Icon,
   Keyboard,
   LaunchType,
@@ -16,7 +18,19 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import type { PinRecord, PinSlot } from "./pins/store";
 import { AnswerView } from "./ui/AnswerView";
-import { buildRequest, examples, howToPin, loadRecents, matchesSearch, rememberRequest, shownRecents } from "./ui/ask";
+import {
+  buildRequest,
+  clearRecents,
+  examples,
+  forgetRequest,
+  howToPin,
+  loadRecents,
+  matchesSearch,
+  rememberRequest,
+  removePin,
+  removeRecent,
+  shownRecents,
+} from "./ui/ask";
 import { OwnerEmailSetupView } from "./ui/OwnerEmailSetupView";
 import { OwnerSetupView } from "./ui/OwnerSetupView";
 import { currentSetup, services as makeServices, type Services } from "./ui/services";
@@ -76,6 +90,32 @@ function Ask({ pinId }: { pinId?: string }) {
       void rememberRequest(services.kv, text).catch(() => undefined);
     }
     push(<SessionView services={services} request={request} />);
+  };
+
+  // Removing rows updates the list at once; the stored list follows. Receipts, spend and pins are not touched.
+  const forget = (text: string) => {
+    setRecents((list) => removeRecent(list, text));
+    void forgetRequest(services.kv, text).catch(() => undefined);
+  };
+  const forgetAll = () => {
+    setRecents([]);
+    void clearRecents(services.kv).catch(() => undefined);
+  };
+  const unpin = async (slot: PinSlot, title: string) => {
+    const confirm = () =>
+      confirmAlert({
+        title: "Remove Pin?",
+        message: `"${title}" leaves slot ${slot}. Its widget shows the empty slot.`,
+        icon: { source: Icon.PinDisabled, tintColor: Color.Red },
+        primaryAction: { title: "Remove Pin", style: Alert.ActionStyle.Destructive },
+      });
+    try {
+      if (!(await removePin(services.pins, slot, confirm))) return;
+      setPins((list) => list.map((pin) => (pin.slot === slot ? { slot } : pin)));
+      await showToast({ style: Toast.Style.Success, title: `Removed pin from slot ${slot}` });
+    } catch (error) {
+      await showToast({ style: Toast.Style.Failure, title: "Could not remove pin", message: String(error) });
+    }
   };
 
   const more = <MoreActions services={services} />;
@@ -140,6 +180,22 @@ function Ask({ pinId }: { pinId?: string }) {
                     shortcut={Keyboard.Shortcut.Common.Edit}
                     onAction={() => setSearch(text)}
                   />
+                  <ActionPanel.Section>
+                    <Action
+                      title="Remove from Recent"
+                      icon={Icon.XMarkCircle}
+                      style={Action.Style.Destructive}
+                      shortcut={{ modifiers: ["ctrl"], key: "x" }}
+                      onAction={() => forget(text)}
+                    />
+                    <Action
+                      title="Clear All Recent"
+                      icon={Icon.Trash}
+                      style={Action.Style.Destructive}
+                      shortcut={{ modifiers: ["ctrl", "shift"], key: "x" }}
+                      onAction={forgetAll}
+                    />
+                  </ActionPanel.Section>
                   {more}
                 </ActionPanel>
               }
@@ -164,6 +220,15 @@ function Ask({ pinId }: { pinId?: string }) {
                       icon={Icon.ArrowRight}
                       onAction={() => push(<PinnedAnswerView services={services} pin={record} />)}
                     />
+                    <ActionPanel.Section>
+                      <Action
+                        title="Remove Pin"
+                        icon={Icon.PinDisabled}
+                        style={Action.Style.Destructive}
+                        shortcut={{ modifiers: ["ctrl"], key: "x" }}
+                        onAction={() => void unpin(slot, record.title)}
+                      />
+                    </ActionPanel.Section>
                     {more}
                   </ActionPanel>
                 ) : (

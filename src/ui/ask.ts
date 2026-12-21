@@ -41,6 +41,36 @@ export async function rememberRequest(kv: KV, text: string) {
   await kv.set(recentKey, addRecent(await loadRecents(kv), text));
 }
 
+/** The list without one request. Matching ignores case, as in addRecent. */
+export function removeRecent(list: readonly string[], text: string): string[] {
+  const key = text.trim().toLowerCase();
+  return list.filter((item) => item.toLowerCase() !== key);
+}
+
+/** Forget one recent request. Only the Recent list changes; receipts, spend and pins stay. */
+export async function forgetRequest(kv: KV, text: string) {
+  await kv.set(recentKey, removeRecent(await loadRecents(kv), text));
+}
+
+/** Forget every recent request. Only the Recent list changes. */
+export async function clearRecents(kv: KV) {
+  await kv.set(recentKey, []);
+}
+
+/**
+ * Free a pin slot after the person confirms. The pin store removes the record, so the slot's widget
+ * finds no pin on its next render and shows its empty state. Returns true when the pin was removed.
+ */
+export async function removePin<Slot>(
+  pins: { clearPin(slot: Slot): Promise<void> },
+  slot: Slot,
+  confirm: () => Promise<boolean>,
+): Promise<boolean> {
+  if (!(await confirm())) return false;
+  await pins.clearPin(slot);
+  return true;
+}
+
 export function matchesSearch(text: string, search: string) {
   const query = search.trim().toLowerCase();
   return !query || text.toLowerCase().includes(query);
