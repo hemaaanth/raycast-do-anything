@@ -34,7 +34,11 @@ const demos = [
     ...forecastDemo,
     request: "Weather in New York for 3 days with today's numbers on the tile",
     kind: "Stats",
-    list: `@Each(q.rows, "r", Item(r.date, null, "Cloud", [r.temp_max + " / " + r.temp_min], Detail(r.date, ${summary}, [Meta("Rain", r.precipitation_chance + "%"), Meta("Max wind", r.wind_max)])))`,
+    list: `@Each(q.rows, "r", Item(r.date, null, "Cloud", [r.temp_max + " / " + r.temp_min],
+      Detail(r.date, r.weather, [
+        Meta("High", r.temp_max), Meta("Low", r.temp_min), Meta("Precipitation", r.precipitation_mm + " mm"),
+        Meta("Rain chance", r.precipitation_chance + "%"), Meta("Max wind", r.wind_max)
+      ]), [Copy(${summary})]))`,
     tile: '[Entry("High", q.rows[0].temp_max), Entry("Low", q.rows[0].temp_min), Entry("Rain", q.rows[0].precipitation_chance + "%")]',
   },
   {
@@ -138,12 +142,25 @@ tile = Tile("${demo.kind}", ${tile})`;
       accessories: [row.precipitation_chance + "%"],
     }));
     if (demo.kind === "Stats") {
+      expect(screen.root?.props.actions).toMatchObject([{ typeName: "Pin" }]);
       expect(screen.root?.props.items).toMatchObject(
         forecast.output.rows.map((row, i) => ({
           props: {
             title: row.date,
             accessories: [`${row.temp_max} / ${row.temp_min}`],
-            detail: { props: { markdown: expected[i].subtitle } },
+            actions: [{ typeName: "Copy", props: { text: expected[i].subtitle } }],
+            detail: {
+              props: {
+                markdown: row.weather,
+                metadata: [
+                  { props: { title: "High", value: row.temp_max } },
+                  { props: { title: "Low", value: row.temp_min } },
+                  { props: { title: "Precipitation", value: row.precipitation_mm + " mm" } },
+                  { props: { title: "Rain chance", value: row.precipitation_chance + "%" } },
+                  { props: { title: "Max wind", value: row.wind_max } },
+                ],
+              },
+            },
           },
         })),
       );
@@ -177,7 +194,7 @@ it("keeps forecast labels plain when the tool omits units", () => {
   expect(prompt).toContain("precipitation_mm → mm, precipitation_chance → %");
   expect(prompt).toContain('bare numbers under plain labels like "High", "Low" and "Max wind"');
   expect(prompt).not.toContain("may use a bare degree sign");
-  expect(prompt).toContain("at most one short note in a Detail body");
+  expect(prompt).toContain("at most one short note in a standalone Detail body");
   expect(prompt).not.toContain("label the unit as not reported");
 });
 
@@ -192,12 +209,20 @@ function firstRowStats(row: (typeof forecast.output.rows)[number]) {
   };
 }
 
+it("keeps List details and actions free of duplicates", () => {
+  const prompt = instructions([], 0);
+  expect(prompt).toContain("one short headline");
+  expect(prompt).toContain("each remaining fact once as a Meta row");
+  expect(prompt).toContain("Never repeat Meta facts in the body");
+  expect(prompt).toContain("at most one action of each kind per item");
+  expect(prompt).toContain("Never repeat screen actions on items");
+});
+
 it("asks for useful row subtitles and query values on every tile", () => {
   const prompt = instructions([], 0);
   expect(prompt).toContain("row label as the Item title");
   expect(prompt).toContain("With a detail pane, only the title and one accessory are visible");
   expect(prompt).toContain("most important fact in that accessory");
-  expect(prompt).toContain("every fact in Detail");
   expect(prompt).toContain("Without a detail pane, put 2 or 3 key facts in the subtitle");
   expect(prompt).toContain("up to three accessories");
   expect(prompt).toContain("Every tile must show at least one real Query value as text");
