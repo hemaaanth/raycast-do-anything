@@ -5,6 +5,10 @@ import { formatValue } from "../../src/render/format";
 it.each([
   [863000000, "money", "USD", "$863M"],
   ["863M", "money", "USD", "$863M"],
+  ["-5M", "money", "USD", "-$5M"],
+  ["-5M", "money", undefined, "-5M"],
+  ["-5.20 b", "money", "EUR", "-€5.20B"],
+  ["-$5M", "money", "USD", "-$5M"],
   ["9.3B", "money", "USD", "$9.3B"],
   ["1.2k", "money", "USD", "$1.2K"],
   [" 863 M ", "money", "$", "$863M"],
@@ -42,6 +46,7 @@ it.each(["money", "compact", "date", "enum", "host"])("omits missing %s values",
 });
 
 it("compares reported amounts before display rounding and omits ambiguous minima", () => {
+  expect(formatValue(["-4M", "-5M", "3K"], "minimum", "USD")).toBe("-$5M");
   expect(formatValue(["9.3B", "863 M", "990000000"], "minimum", "USD")).toBe("$863M");
   expect(formatValue(["1.20k", "1500"], "minimum", "EUR")).toBe("€1.20K");
   expect(formatValue(["$1.20m", "$9B"], "minimum", "USD")).toBe("$1.20m");

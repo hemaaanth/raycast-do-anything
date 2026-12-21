@@ -1,6 +1,8 @@
 import { displayValue, scalar, scheduleText } from "./format";
 import { displayText, link, nodes } from "./values";
 
+const paymentWord = /\b(?:fees?|charges?|charged|pays?|paid)\b/i;
+
 // This heuristic hides common receipt labels. It cannot identify every way to describe a charge.
 export function isBillingLine(line: string) {
   const plain = line
@@ -10,12 +12,12 @@ export function isBillingLine(line: string) {
   const words = plain.replace(/[^a-z0-9]+/gi, " ").trim();
   const amount = /\p{Sc}|\bUSD\b/iu.test(plain);
   return (
-    /\b(?:reported ?cost(?: ?micros)?|(?:exact|estimated|maximum|confirmed|monid) price|(?:reported|actual|final|monid) charge)\b/i.test(
+    /\b(?:reported ?cost(?: ?micros)?|(?:exact|estimated|maximum|confirmed|monid) price|(?:reported|actual|final|monid) charges?)\b/i.test(
       words,
     ) ||
     /\b(?:receipt|charged|cap sent|max ?cost|billing|run ?id)\b/i.test(words) ||
-    /^(?:price|cost|charge|fee|paid|cap)(?:$| (?:free|not reported|\d))/i.test(words) ||
-    (amount && /\b(?:price|cost|charge|fee|total(?! raised)|paid|cap|monid)\b/i.test(words)) ||
+    /^(?:price|cost|charges?|fees?|pays?|paid|cap)(?:$| (?:free|not reported|\d))/i.test(words) ||
+    (amount && (paymentWord.test(words) || /\b(?:price|cost|total(?! raised)|cap|monid)\b/i.test(words))) ||
     (amount && /^(?:usd )?\d[\d ]*(?: usd)?$/i.test(words))
   );
 }
@@ -97,7 +99,7 @@ export function sanitizeMarkdown(markdown: string) {
       .normalize("NFKC")
       .replace(/[\p{Cf}*_~`]/gu, "");
     return (
-      /\b(?:costs?|charged?|fee|billed|spent|paid)\b/i.test(visible) &&
+      (paymentWord.test(visible) || /\b(?:costs?|billed|spent)\b/i.test(visible)) &&
       /(?:\p{Sc}|\bUSD\b)[\s+.,-]*\p{Nd}/iu.test(visible)
     );
   });

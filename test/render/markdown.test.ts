@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { displayMarkdown, sanitizeMarkdown } from "../../src/render/markdown";
+import { displayMarkdown, isBillingLine, sanitizeMarkdown } from "../../src/render/markdown";
 
 beforeAll(() => vi.useFakeTimers({ now: new Date(2026, 11, 20), toFake: ["Date"] }));
 afterAll(() => vi.useRealTimers());
@@ -50,11 +50,18 @@ it("labels only visible amounts with a payment word on the same line", () => {
   expect(sanitizeMarkdown("runId: 01MAAQ...")).toBe("");
 });
 
+it.each(["Fees: $0.00", "Fees: $2.00", "Charges: $5.00", "You will pay $20", "The user pays $20"])(
+  "removes a payment claim without losing adjacent news in %s",
+  (line) => {
+    expect(isBillingLine(line)).toBe(true);
+    expect(sanitizeMarkdown(line + "\nToken Pass now starts at $5")).toBe("Token Pass now starts at $5");
+  },
+);
+
 it.each([
   "Token Pass now starts at $5",
   "Token Pass now starts at $5\nWhat it costs",
   "[Token Pass now starts at $5](https://example.org/costs)",
-  "Fees: $0.00",
   "Prepaid plans start at $10",
   "Amount: $0.00",
   "| Tool | Cost |\n| Search | $0.00 |",

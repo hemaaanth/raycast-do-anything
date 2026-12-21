@@ -12,15 +12,16 @@ function numberParts(raw: string) {
   if (Number.isFinite(n)) return { n, mark: match[2], raw };
 }
 
-const compactAmount = /^(\p{Sc}?)\s*(\d+(?:\.\d+)?)\s*([KMBT])$/iu;
+const compactAmount = /^(-?)(\p{Sc}?)\s*(\d+(?:\.\d+)?)\s*([KMBT])$/iu;
 
 // Compare in base units, retaining the original digits for display.
 function amountParts(raw: string) {
   const compact = compactAmount.exec(raw);
   if (!compact) return numberParts(raw);
-  const exponent = 3 * ("KMBT".indexOf(compact[3].toUpperCase()) + 1);
-  const n = Number(compact[2] + "e" + exponent);
-  if (Number.isFinite(n)) return { n, mark: compact[1], raw };
+  const [, sign, mark, digits, suffix] = compact;
+  const exponent = 3 * ("KMBT".indexOf(suffix.toUpperCase()) + 1);
+  const n = Number(sign + digits + "e" + exponent);
+  if (Number.isFinite(n)) return { n, mark, raw };
 }
 
 // The built-in @Min treats currency strings as zero. Compare before compacting,
@@ -63,9 +64,10 @@ function currencyMark(currency: string) {
 function numberText(raw: string, money: boolean, currency: string) {
   const compact = money && compactAmount.exec(raw);
   if (compact) {
-    if (compact[1]) return raw;
+    const [, sign, existingMark, digits, suffix] = compact;
+    if (existingMark) return raw;
     const mark = currencyMark(currency);
-    return mark ? mark + compact[2] + compact[3].toUpperCase() : raw;
+    return mark ? sign + mark + digits + suffix.toUpperCase() : raw;
   }
   const parts = numberParts(raw);
   if (!parts) return raw;
