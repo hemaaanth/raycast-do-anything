@@ -43,16 +43,34 @@ export function daySubtitle(receipts: readonly Receipt[]) {
     .join(" · ");
 }
 
-/** Newest day first. Within a day, newest run first. */
+/**
+ * Runs that were in flight at the same time, such as the tools of one approved batch, stay next to each other
+ * in the order they started. Groups are newest first.
+ */
+export function togetherFirst(receipts: readonly Receipt[]): Receipt[] {
+  const groups: Receipt[][] = [];
+  let end = -Infinity;
+  for (const receipt of [...receipts].sort((a, b) => a.startedAt - b.startedAt)) {
+    if (groups.length && receipt.startedAt <= end) groups[groups.length - 1].push(receipt);
+    else groups.push([receipt]);
+    end = Math.max(end, receipt.finishedAt);
+  }
+  return groups.reverse().flat();
+}
+
+/** Newest day first. Within a day, newest run first, with runs that ran together kept together. */
 export function groupByDay(receipts: readonly Receipt[], now = Date.now()): ReceiptDay[] {
   const days = new Map<string, Receipt[]>();
-  for (const receipt of [...receipts].sort((a, b) => b.finishedAt - a.finishedAt)) {
+  for (const receipt of receipts) {
     const key = utcDay(receipt.startedAt);
     days.set(key, [...(days.get(key) ?? []), receipt]);
   }
   return [...days.entries()]
     .sort(([a], [b]) => (a < b ? 1 : -1))
-    .map(([key, list]) => ({ key, title: dayTitle(key, now), subtitle: daySubtitle(list), receipts: list }));
+    .map(([key, list]) => {
+      const ordered = togetherFirst(list);
+      return { key, title: dayTitle(key, now), subtitle: daySubtitle(ordered), receipts: ordered };
+    });
 }
 
 export function spendSubtitle(spentMicros: number, capMicros: number) {

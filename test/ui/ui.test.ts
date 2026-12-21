@@ -391,6 +391,23 @@ describe("receipts list", () => {
     expect(days[0].receipts[0].runId).toBe("new");
   });
 
+  it("keeps runs that ran together next to each other, in start order, newest group first", () => {
+    const at = (runId: string, start: number, end: number) =>
+      receipt({ runId, startedAt: now - 60_000 + start, finishedAt: now - 60_000 + end });
+    const days = groupByDay(
+      [
+        at("earlier", 0, 900),
+        // One batch of three: started together, finished out of order.
+        at("batch-1", 5_000, 9_000),
+        at("batch-2", 5_001, 6_000),
+        at("batch-3", 5_002, 7_500),
+        at("later", 20_000, 21_000),
+      ],
+      now,
+    );
+    expect(days[0].receipts.map((r) => r.runId)).toEqual(["later", "batch-1", "batch-2", "batch-3", "earlier"]);
+  });
+
   it("sums reported live charges and counts unreported ones", () => {
     expect(daySubtitle([receipt(), receipt({ runId: "2", reportedCostMicros: null })])).toBe(
       "2 runs · $0.00095 charged · 1 not reported",
