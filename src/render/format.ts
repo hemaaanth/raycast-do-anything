@@ -1,0 +1,83 @@
+import { displayText, element, link, text } from "./values";
+
+const english = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+const date = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", year: "numeric", month: "short", day: "numeric" });
+const currencies = new Set(Intl.supportedValuesOf("currency"));
+
+function numberText(raw: string, money: boolean, currency: string) {
+  // Accept grouped digits and an existing currency mark. Never strip units or ranges.
+  const match = /^([+-]?)(\p{Sc}?)\s*(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)$/u.exec(raw);
+  if (!match || (match[1] && match[3].startsWith("-"))) return raw;
+  const n = Number(match[1] + match[3].replaceAll(",", ""));
+  if (!Number.isFinite(n)) return raw;
+  const magnitude = Math.abs(n);
+  const digits = magnitude < 1000 ? String(magnitude) : english.format(magnitude).replace(/K$/, "k");
+  let mark = match[2];
+  if (money && !mark) {
+    const code = currency.toUpperCase();
+    if (/^\p{Sc}$/u.test(currency)) mark = currency;
+    else if (currencies.has(code)) {
+      mark =
+        new Intl.NumberFormat("en-US", { style: "currency", currency: code })
+          .formatToParts(0)
+          .find((part) => part.type === "currency")?.value ?? code;
+      if (/\w$/.test(mark)) mark += " ";
+    }
+  }
+  return (n < 0 ? "-" : "") + mark + digits;
+}
+
+export function scalar(value: unknown) {
+  const raw = text(value).trim();
+  return /^(?:undefined|null|—)$/i.test(raw) ? "" : raw;
+}
+
+export function formatValue(value: unknown, kind: unknown, currency?: unknown) {
+  const raw = scalar(value);
+  if (!raw) return "";
+  switch (kind) {
+    case "money":
+    case "compact":
+      return numberText(raw, kind === "money", scalar(currency));
+    case "date": {
+      const day = /^(\d{4}-\d{2}-\d{2})(?:T|$)/.exec(raw)?.[1];
+      if (!day) return raw;
+      const d = new Date(day + "T00:00:00Z");
+      return Number.isFinite(d.getTime()) && d.toISOString().startsWith(day) ? date.format(d) : raw;
+    }
+    case "enum":
+      return raw
+        .toLowerCase()
+        .split(/[\s_-]+/)
+        .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+        .join(" ");
+    case "host":
+      return link(raw) ? new URL(raw).hostname.replace(/^www\./i, "") : "";
+    default:
+      return raw;
+  }
+}
+
+// Resolve Format only at display boundaries. Query arguments and actions retain their original values.
+export function valueText(value: unknown) {
+  if (element(value) && value.typeName === "Format")
+    return formatValue(value.props.value, value.props.kind, value.props.currency);
+  return scalar(value);
+}
+
+export function displayValue(value: unknown) {
+  return displayText(valueText(value));
+}
+
+export interface IconSpec {
+  name: string;
+  color?: string;
+  mask?: string;
+}
+
+export function iconSpec(value: unknown): IconSpec | undefined {
+  const props = element(value) && value.typeName === "Icon" ? value.props : undefined;
+  const name = scalar(props ? props.name : value);
+  if (!name || (!link(name) && !/^[A-Za-z][A-Za-z0-9]*$/.test(name))) return;
+  return { name, color: scalar(props?.color) || undefined, mask: scalar(props?.mask) || undefined };
+}

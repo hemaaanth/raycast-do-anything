@@ -1,4 +1,5 @@
 import type { EvaluatedProgram } from "../openui";
+import { iconSpec, scalar, valueText, type IconSpec } from "./format";
 import { element, link, nodes, record, text } from "./values";
 
 const kinds = ["List", "Stats", "Charts", "Gauges", "Status", "Timer", "Media"] as const;
@@ -8,6 +9,8 @@ interface TileItem {
   title: string;
   value?: string;
   url?: string;
+  icon?: IconSpec;
+  color?: string;
   fraction?: number;
   endsAt?: number;
   points?: (number | null)[];
@@ -61,7 +64,7 @@ export function withChartValues(spec: WidgetSpec): WidgetSpec {
 }
 
 function item(kind: Kind, props: Record<string, unknown>): TileItem | undefined {
-  const title = text(props.title);
+  const title = valueText(props.title);
   if (!title) return;
   const url = link(props.url);
   const base = { title, url, id: text(props.id) || url || title };
@@ -99,10 +102,15 @@ function item(kind: Kind, props: Record<string, unknown>): TileItem | undefined 
         };
       return;
     case "Stats":
-      if (!text(value)) return;
-      return { ...base, value: text(value) };
+    case "List": {
+      const label = valueText(value);
+      if (!label && (kind === "Stats" || Object.hasOwn(props, "value"))) return;
+      return kind === "List"
+        ? { ...base, value: label || undefined, icon: iconSpec(props.icon), color: scalar(props.color) || undefined }
+        : { ...base, value: label };
+    }
     default:
-      return { ...base, value: text(value) || undefined };
+      return { ...base, value: valueText(value) || undefined };
   }
 }
 

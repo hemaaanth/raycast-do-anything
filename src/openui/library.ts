@@ -3,6 +3,7 @@ import { z } from "zod/v4";
 import type { ToolDescriptor } from "../core/contracts";
 
 const title = z.string();
+const visual = z.unknown().optional();
 const optional = z.string().optional();
 const items = z.array(z.unknown());
 const actions = items.optional();
@@ -16,25 +17,60 @@ function component(name: string, description: string, props: z.ZodRawShape) {
 export const library = createLibrary({
   components: [
     component("List", "Ranked results. Items are Item or Section.", { title, items, actions, tile }),
-    component("Section", "Group related Item or Picture nodes.", { title, items }),
-    component("Item", "List row. Use a Raycast icon name, short text accessories and an optional Detail.", {
+    component("Section", "Group Item or Picture rows.", { title, items, subtitle: visual }),
+    component("Item", "Row with icon, Tag, Accessory or text accessories and optional Detail.", {
       title,
       subtitle: optional,
-      icon: optional,
+      icon: visual,
       accessories: items.optional(),
       detail: z.unknown().optional(),
       actions,
     }),
-    component("Detail", "One entity with optional Meta rows.", {
+    component("Icon", "Raycast Icon name and Color name, or HTTPS image with RoundedRectangle or Circle mask.", {
+      name: title,
+      color: optional,
+      mask: optional,
+    }),
+    component(
+      "Format",
+      "Display a scalar. money takes a reported currency code or a value already containing a symbol.",
+      { value: z.unknown(), kind: z.enum(["money", "compact", "date", "enum", "host"]), currency: optional },
+    ),
+    component("Tag", "Colored pill.", { value: z.unknown(), color: optional }),
+    component("Accessory", "Short text with icon. Use relative for a native relative date.", {
+      value: z.unknown(),
+      icon: visual,
+      relative: z.boolean().optional(),
+    }),
+    component("Detail", "One entity. Optional logo URL beside title and news as Links.", {
       title,
       markdown: z.string(),
       metadata,
       actions,
       tile,
+      logo: optional,
+      news: items.optional(),
     }),
-    component("Meta", "One label and value.", { title, value: z.unknown() }),
-    component("Grid", "Image results. Use Picture nodes.", { title, items, actions, tile }),
-    component("Picture", "Remote image.", { title, url: z.string(), subtitle: optional, actions }),
+    component("Meta", "Label with text or Format and optional icon.", { title, value: z.unknown(), icon: visual }),
+    component("Tags", "Metadata row of Tag pills.", { title, items }),
+    component("Link", "Metadata or news link. HTTPS only.", { title, text: z.unknown(), url: title }),
+    component("Divider", "Separate metadata groups.", {}),
+    component("Grid", "Picture gallery. Ratios like 4/3 or 1.", {
+      title,
+      items,
+      actions,
+      tile,
+      columns: z.number().optional(),
+      fit: z.enum(["fill", "contain"]).optional(),
+      aspectRatio: optional,
+    }),
+    component("Picture", "Image with fallback Icon.", {
+      title,
+      url: optional,
+      subtitle: optional,
+      actions,
+      icon: visual,
+    }),
     component("Form", "Collect missing input. Field ids become Run input keys on submit.", {
       title,
       fields: items,
@@ -64,6 +100,8 @@ export const library = createLibrary({
         value: z.unknown().optional(),
         id: optional,
         url: optional,
+        icon: visual,
+        color: optional,
       },
     ),
   ],

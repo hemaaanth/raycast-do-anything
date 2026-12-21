@@ -123,7 +123,7 @@ it.each([config, preview])(
   },
 );
 
-it("displays the recorded amount after a paid forecast refresh and resets it at UTC midnight", async () => {
+it("displays the recorded amount after a paid pin refresh and resets it at UTC midnight", async () => {
   const kv = new MemoryKV();
   const pin = saved(await fromFixture(weather), approved());
   const runStart = Date.parse("2026-12-20T23:59:00Z");

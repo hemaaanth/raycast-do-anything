@@ -1,0 +1,112 @@
+{
+  "search_params": {
+    "origin": "New York (JFK)",
+    "destination": "San Francisco (SFO)",
+    "origin_code": "JFK",
+    "destination_code": "SFO",
+    "depart_date": "Fri, Jan 15",
+    "return_date": null,
+    "trip_type": "one_way"
+  },
+  "fare": { "currency": "USD" },
+  "flights": {
+    "date": "Fri, Jan 15",
+    "city": "New York",
+    "code": "JFK",
+    "flights": [
+      {
+        "airline": "Alaska",
+        "airline_code": "AS",
+        "airline_logo": "https://www.gstatic.com/flights/airline_logos/70px/AS.png",
+        "flight_number": "AS 27",
+        "departure_time": "11:30\u202fAM",
+        "arrival_time": "3:09\u202fPM",
+        "origin_airport": "JFK",
+        "destination_airport": "SFO",
+        "duration": "6 hr 39 min",
+        "stops": 0,
+        "stops_detail": "Nonstop",
+        "price": "$139",
+        "price_raw": "139 US dollars",
+        "trip_type": "one_way",
+        "co2_emissions": "403 kg CO2e",
+        "flight_class": "economy",
+        "segments": [
+          { "origin": "JFK", "destination": "SFO", "airline": "AS", "flightNo": "27", "date": "2027-01-15" }
+        ],
+        "booking_url": "https://www.google.com/travel/flights/booking?tfs=EXAMPLE"
+      },
+      {
+        "airline": "JetBlue",
+        "airline_code": "B6",
+        "airline_logo": "https://www.gstatic.com/flights/airline_logos/70px/B6.png",
+        "flight_number": "B6 615",
+        "departure_time": "4:43\u202fPM",
+        "arrival_time": "8:30\u202fPM",
+        "origin_airport": "JFK",
+        "destination_airport": "SFO",
+        "duration": "6 hr 47 min",
+        "stops": 0,
+        "stops_detail": "Nonstop",
+        "price": "$139",
+        "price_raw": "139 US dollars",
+        "trip_type": "one_way",
+        "co2_emissions": "495 kg CO2e",
+        "flight_class": "economy",
+        "segments": [
+          { "origin": "JFK", "destination": "SFO", "airline": "B6", "flightNo": "615", "date": "2027-01-15" }
+        ],
+        "booking_url": "https://www.google.com/travel/flights/booking?tfs=EXAMPLE"
+      },
+      {
+        "airline": "American",
+        "airline_code": "AA",
+        "airline_logo": "https://www.gstatic.com/flights/airline_logos/70px/AA.png",
+        "flight_number": "AA 179",
+        "departure_time": "8:29\u202fAM",
+        "arrival_time": "12:15\u202fPM",
+        "origin_airport": "JFK",
+        "destination_airport": "SFO",
+        "duration": "6 hr 46 min",
+        "stops": 0,
+        "stops_detail": "Nonstop",
+        "price": "$156",
+        "price_raw": "156 US dollars",
+        "trip_type": "one_way",
+        "co2_emissions": "789 kg CO2e",
+        "flight_class": "economy",
+        "segments": [
+          { "origin": "JFK", "destination": "SFO", "airline": "AA", "flightNo": "179", "date": "2027-01-15" }
+        ],
+        "booking_url": "https://www.google.com/travel/flights/booking?tfs=EXAMPLE"
+      },
+      {
+        "airline": "JetBlue",
+        "airline_code": "B6",
+        "airline_logo": "https://www.gstatic.com/flights/airline_logos/70px/B6.png",
+        "flight_number": "B6 618",
+        "departure_time": "3:45\u202fPM",
+        "arrival_time": "10:24\u202fPM",
+        "origin_airport": "JFK",
+        "destination_airport": "SFO",
+        "duration": "9 hr 39 min",
+        "stops": 1,
+        "stops_detail": "1 stop",
+        "price": "$139",
+        "price_raw": "139 US dollars",
+        "trip_type": "one_way",
+        "co2_emissions": "679 kg CO2e",
+        "flight_class": "economy",
+        "segments": [
+          { "origin": "JFK", "destination": "BOS", "airline": "B6", "flightNo": "618", "date": "2027-01-15" }
+        ],
+        "booking_url": "https://www.google.com/travel/flights/booking?tfs=EXAMPLE"
+      }
+    ],
+    "total_results": 58
+  },
+  "total_flights_found": 58,
+  "flight_class": "economy",
+  "platform": "google_flights",
+  "scraped_at": "2026-12-21T02:11:54.311Z"
+}

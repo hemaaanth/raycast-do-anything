@@ -2,6 +2,8 @@ import { Children, isValidElement, type ReactElement, type ReactNode } from "rea
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { evaluate } from "../../src/openui";
 import { OpenUIScreen, OpenUITile, toWidgetSpec } from "../../src/render";
+import { flightProgram } from "./flights";
+import flights from "./fixtures/flights.json";
 import run from "../core/fixtures/r0-photon-platforms-list.json";
 import forecast from "../agent/fixtures/run-crawl4ai-open-meteo-forecast.json";
 
@@ -11,7 +13,12 @@ afterAll(() => vi.useRealTimers());
 vi.mock("@raycast/api", () => {
   const component = (name: string, children: Record<string, unknown> = {}) =>
     Object.assign(() => null, { displayName: name }, children);
-  const Metadata = component("Metadata", { Label: "Label", Separator: "Separator" });
+  const Metadata = component("Metadata", {
+    Label: "Label",
+    Separator: "Separator",
+    Link: "Link",
+    TagList: component("TagList", { Item: "Pill" }),
+  });
   const Detail = component("Detail", { Metadata });
   const row = { Item: component("Item", { Detail }), Section: "Section", EmptyView: "EmptyView" };
   const Widget = Object.fromEntries(
@@ -22,10 +29,27 @@ vi.mock("@raycast/api", () => {
   );
   return {
     List: component("List", row),
-    Grid: component("Grid", row),
+    Grid: component("Grid", {
+      ...row,
+      Fit: { Contain: "contain", Fill: "fill" },
+      AspectRatio: { One: "1", FourToThree: "4/3", ThreeToTwo: "3/2" },
+    }),
     Detail,
     Widget,
-    Icon: { Globe: "globe" },
+    Icon: {
+      Globe: "globe",
+      Star: "star",
+      Clock: "clock",
+      Coins: "coins",
+      Image: "image",
+      TwoPeople: "people",
+      Code: "code",
+      Calendar: "calendar",
+      Leaf: "leaf",
+      BarChart: "chart",
+    },
+    Color: { Green: "green", Blue: "blue", Purple: "purple", Orange: "orange", Yellow: "yellow" },
+    Image: { Mask: { RoundedRectangle: "rounded", Circle: "circle" } },
     ActionPanel: component("Actions", { Section: "Group" }),
     Action: component("Action", { Push: "Push", SubmitForm: "Submit", OpenInBrowser: "Open" }),
     Form: component("Form", {
@@ -207,7 +231,7 @@ tile = Tile("Charts", @Each(q.rows,"r",Entry(r.title,r.points,r.id)))`,
   return toWidgetSpec(program);
 }
 
-it("shows the three forecast readings in order for each short series", async () => {
+it("shows the three readings in order for each short series", async () => {
   const spec = await forecastChart([
     [6.7, 9.5, 6.3],
     [-1.6, 0.4, -0.4],
@@ -427,7 +451,7 @@ it("keeps up to three accessories in full-width lists", async () => {
   expect(row.props.accessories).toEqual([{ text: "Rain 6%" }, { text: "0 mm" }, { text: "Wind 19.8 km/h" }]);
 });
 
-it("displays the forecast date and sunrise in rows, details and widgets while copying and querying raw values", async () => {
+it("displays the date and time in rows, details and widgets while copying and querying raw values", async () => {
   const day = forecast.output.rows[0];
   const tool = forecast.provider + forecast.endpoint;
   const table = "| Event | Local time |\n|---|---|\n| Sunrise | " + day.sunrise + " |";
@@ -489,7 +513,7 @@ it("formats standalone ISO values in Detail without shifting midnight or changin
   expect(onIntent).toHaveBeenCalledWith({ type: "copy", text: value });
 });
 
-it("formats composed forecast fields on screen and tile while keeping the copy and stored spec raw", async () => {
+it("formats composed date fields on screen and tile while keeping the copy and stored spec raw", async () => {
   const day = forecast.output.rows[0];
   const tool = forecast.provider + forecast.endpoint;
   const source = `root = Detail(q.date + " · " + q.place, summary, [], [Copy(summary)], tile)
@@ -650,7 +674,7 @@ it("keeps temperatures attached to a different day", async () => {
 });
 
 const compactWeather = "**overcast**\nPrecipitation 0 mm, 6 % chance";
-it("keeps the first non-empty weather line and preserves the reordered chance phrase", async () => {
+it("keeps the first non-empty line and preserves the reordered chance phrase", async () => {
   const pane = await weatherPane("\n" + weatherBody);
   expect(pane.props.markdown.trim()).toBe(compactWeather);
   expect(
@@ -670,4 +694,44 @@ it("leaves panes without metadata and full-screen detail bodies untouched", asyn
   expect((await weatherPane(weatherBody, "[]")).props.markdown).toBe(weatherBody);
   const program = await evaluate(`root = Detail("Weather",${JSON.stringify(weatherBody)},${weatherMeta})`, options);
   expect(OpenUIScreen({ program, onIntent: vi.fn() }).props.markdown).toBe(weatherBody);
+});
+
+const flightOptions = {
+  ...options,
+  tools: ["mrscraper/google/flights"],
+  queryRunner: async () => ({ data: flights, fromCache: false, fetchedAt: 1 }),
+};
+
+it("keeps the flight watch logo, fare, times and action through a saved spec and fresh query", async () => {
+  const screen = await evaluate(flightProgram, flightOptions);
+  expect(screen.warnings).toEqual([]);
+  const spec = toWidgetSpec(screen);
+  expect(spec.kind).toBe("List");
+  expect(spec.items.map((i) => i.id)).toEqual(["AS 27", "B6 615", "AA 179"]);
+  const tile = OpenUITile({ spec: JSON.parse(JSON.stringify(spec)) });
+  const row = descendants(tile).find((e) => name(e) === "Entry")!;
+  const first = flights.flights.flights[0];
+  expect(row.props).toMatchObject({
+    title: first.airline + " · " + first.departure_time + " – " + first.arrival_time,
+    icon: { source: first.airline_logo, mask: "rounded" },
+    accessories: [{ text: { value: "$139", color: "green" } }],
+  });
+  expect(descendants(row).find((e) => name(e) === "Open")?.props.url).toBe(first.booking_url);
+  expect(tree(tile)).not.toContain("Push");
+  const data = structuredClone(flights);
+  data.flights.flights[0].price = "$125";
+  const queryRunner = vi.fn(async () => ({ data, fromCache: false, fetchedAt: 2 }));
+  const refreshed = await evaluate(flightProgram, { ...flightOptions, mode: "widget-refresh", queryRunner });
+  expect(queryRunner).toHaveBeenCalledOnce();
+  expect(toWidgetSpec(refreshed).items[0].value).toBe("$125");
+  expect(spec.items[0].value).toBe("$139");
+});
+
+it("still draws legacy List pins without icon or tint as subtitle rows", () => {
+  const tile = OpenUITile({
+    spec: { kind: "List", items: [{ title: "Saved", value: "Legacy", id: "old" }], isLoading: false, replay: false },
+  });
+  const entry = descendants(tile).find((e) => name(e) === "Entry")!;
+  expect(entry.props.subtitle).toBe("Legacy");
+  expect(entry.props.accessories).toBeUndefined();
 });

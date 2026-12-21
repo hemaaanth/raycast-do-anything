@@ -86,12 +86,15 @@ export async function evaluate(program: string | ParsedProgram, options: Evaluat
   }
   signal?.throwIfAborted();
   const root = bounded(() => evaluateRoot(parsed, { ctx, library, store: null }));
+  const warnings = parsed.meta.errors.map((e) => "Could not show " + (e.component || "part of this answer"));
+  if (root && !["List", "Detail", "Grid", "Form"].includes(root.typeName))
+    warnings.push("Use a List, Detail, Grid or Form as the screen.");
   return {
     root,
     queries: Array.from(plan.values(), (entry) => entry.query),
     dataSources,
     isLoading: streaming,
     replay: !!options.replay || dataSources.some((s) => s.receipt?.source === "replay"),
-    warnings: parsed.meta.errors.map((e) => "Could not show " + (e.component || "part of this answer")),
+    warnings,
   };
 }

@@ -1,6 +1,8 @@
 import { Action, ActionPanel, Widget } from "@raycast/api";
 import type { ReactElement } from "react";
-import { displayText } from "./values";
+import { displayValue, scalar } from "./format";
+import { image, tint } from "./visual";
+import { displayText, link } from "./values";
 import { withChartValues, type WidgetSpec } from "./spec";
 
 interface Props {
@@ -15,7 +17,9 @@ export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoad
   spec = withChartValues(spec);
   const label = (title: string) => (spec.replay ? "Replay · " : "") + displayText(title);
   const shared = { actions, isLoading };
-  const entries = error ? [] : spec.items;
+  const entries = error
+    ? []
+    : spec.items.filter((item) => scalar(item.title) && (spec.kind !== "Stats" || scalar(item.value))).slice(0, 12);
   const first = entries[0];
   const emptyTitle = label(error ? "Couldn’t refresh" : "No results");
   const empty = <Widget.EmptyState title={emptyTitle} subtitle={emptySubtitle} />;
@@ -23,7 +27,7 @@ export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoad
     id,
     title: label(title),
     actions:
-      url && !spec.replay ? (
+      url && link(url) && !spec.replay ? (
         <ActionPanel>
           <Action.OpenInBrowser url={url} />
         </ActionPanel>
@@ -34,7 +38,7 @@ export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoad
       return (
         <Widget.Stats {...shared}>
           {entries.map((i, n) => (
-            <Widget.Stats.Item key={i.id} {...props[n]} value={displayText(i.value) || "—"} />
+            <Widget.Stats.Item key={i.id} {...props[n]} value={displayValue(i.value)} />
           ))}
           {empty}
         </Widget.Stats>
@@ -60,9 +64,19 @@ export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoad
     case "List":
       return (
         <Widget.List {...shared} layout="rows">
-          {entries.map((i, n) => (
-            <Widget.List.Item key={i.id} {...props[n]} subtitle={displayText(i.value) || undefined} />
-          ))}
+          {entries.map((i, n) => {
+            const value = displayValue(i.value);
+            const color = tint(i.color);
+            return (
+              <Widget.List.Item
+                key={i.id}
+                {...props[n]}
+                icon={image(i.icon)}
+                subtitle={color ? undefined : value || undefined}
+                accessories={color && value ? [{ text: { value, color } }] : undefined}
+              />
+            );
+          })}
           {empty}
         </Widget.List>
       );
