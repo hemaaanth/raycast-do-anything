@@ -21,6 +21,16 @@ const run = z.strictObject({
 });
 export type RunRequest = z.infer<typeof run>;
 
+const script = z.strictObject({
+  action: z.literal("script"),
+  purpose,
+  tools: z
+    .array(z.strictObject({ tool: text, maxCalls: z.number().int().min(1).max(6) }))
+    .min(1)
+    .max(6),
+});
+export type ScriptAction = z.infer<typeof script> & { body: string };
+
 // Normalize the original single-tool protocol at the boundary.
 const action = z.union([
   z.strictObject({ action: z.literal("discover"), queries: names }),
@@ -47,6 +57,9 @@ Use one entry for a single lookup. For independent facts, group entries in each 
 {"action":"discover","queries":["first fact by input type","second fact by input type"]}
 {"action":"inspect","tools":["provider/first","provider/second"]}
 {"action":"run","runs":[{"tool":"provider/first","input":{"body":{}},"purpose":"First fact"},{"tool":"provider/second","input":{"queryParams":{}},"purpose":"Second fact"}]}
+Use script only when a read needs an earlier result or runs once per row. List inspected exact-price reads only. Count all maxCalls toward six runs. After the header write a raw async JavaScript body using only await monid.run(tool, input) and plain JS. Return compact JSON.
+{"action":"script","purpose":"Look up each match","tools":[{"tool":"provider/first","maxCalls":1},{"tool":"provider/second","maxCalls":3}]}
+const first = await monid.run("provider/first", {}); const rows = []; for (const row of first.rows.slice(0, 3)) rows.push(await monid.run("provider/second", {queryParams:{id:row.id}})); return rows;
 {"action":"ask_user","question":"...","fields":[{"id":"city","label":"City","required":true}]}
 {"action":"fail","reason":"short reason"}
 For a screen, output exactly {"action":"render"} on its own line, THEN the raw OpenUI program starting on the next line with root = .
@@ -149,7 +162,7 @@ export async function* turn(
   llm: LLM,
   request: StreamRequest,
   id: string,
-): AsyncGenerator<AgentEvent, z.infer<typeof action>> {
+): AsyncGenerator<AgentEvent, z.infer<typeof action> | ScriptAction> {
   let raw = "",
     rendering = false;
   for await (const chunk of llm.stream(request)) {
@@ -174,6 +187,12 @@ export async function* turn(
   );
   let decoded: unknown;
   try {
+    const text = raw.trim();
+    const newline = text.indexOf("\n");
+    if (newline > 0 && text.slice(0, newline).trimEnd().endsWith("}")) {
+      const header = script.safeParse(JSON.parse(text.slice(0, newline)));
+      if (header.success) return { ...header.data, body: text.slice(newline + 1) };
+    }
     decoded = JSON.parse(raw);
   } catch {
     throw malformed;

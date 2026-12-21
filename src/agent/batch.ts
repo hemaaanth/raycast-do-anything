@@ -20,9 +20,10 @@ export async function prepareBatch(
   request: string,
   deps: AgentDeps,
   signal: AbortSignal,
+  usedRuns = executed.size,
 ) {
-  if (executed.size + requests.length > 6)
-    throw new AgentError("RUN_LIMIT", "Reached the limit of six tool runs.", requests[6 - executed.size].tool);
+  if (usedRuns + requests.length > 6)
+    throw new AgentError("RUN_LIMIT", "Reached the limit of six tool runs.", requests[6 - usedRuns].tool);
   const descriptors = requests.map(({ tool }) => {
     const descriptor = inspected.get(tool);
     if (!descriptor) throw new AgentError("INVALID_INPUT", "Inspect this tool before running it.", tool);
@@ -108,6 +109,7 @@ export async function* executeBatch(
   deps: AgentDeps,
   signal: AbortSignal,
   seed: Record<string, QueryResult>,
+  scriptContext?: QueryContext,
 ) {
   const steps = plans.map(({ confirmation }, i) => ({
     type: "step" as const,
@@ -130,7 +132,9 @@ export async function* executeBatch(
     // A failed preflight must wake peers waiting for the shared spending check.
     pending.set(
       i,
-      execute(plan, i, deps, context ?? { mode: "interactive", signal }).finally(() => context?.finish()),
+      execute(plan, i, deps, scriptContext ?? context ?? { mode: "interactive", signal }).finally(() =>
+        context?.finish(),
+      ),
     );
   }
   const outcomes: Awaited<ReturnType<typeof execute>>[] = [];

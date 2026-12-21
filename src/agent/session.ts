@@ -1,4 +1,5 @@
 import { evaluate as expression, isElementNode, type ASTNode } from "@openuidev/lang-core";
+import { executeScript, prepareScript } from "./script";
 import { executeBatch, prepareBatch } from "./batch";
 import { classifyPrice, type ToolDescriptor, type QueryResult } from "../core/contracts";
 import { formatMicros } from "../core/ledger";
@@ -137,10 +138,12 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
     const content = JSON.stringify({ request: input.request });
     const messages: Message[] = [...recentHistory(input.history, content.length), { role: "user", content }];
     const discovered = new Map<string, ToolDescriptor>();
+    const searches = new Map<string, string>();
     const inspected = new Map<string, ToolDescriptor>();
     const seed: Record<string, QueryResult> = {};
     const executed = new Set<string>();
     const broadRequest = /\b(?:dossier|comparison|brief\s+(?:for|on|about|covering))\b/i.test(input.request);
+    let usedRuns = 0;
     let plannedFacts = 1;
     let reviewedCoverage = false;
     let inputRepairs = 0,
@@ -161,7 +164,7 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
         if (error instanceof AgentError && error.code === "MALFORMED_OUTPUT" && !protocolRepairs++) {
           messages.push({
             role: "user",
-            content: "Return one valid JSON action. For render, put the raw program after the JSON header.",
+            content: "Return one valid JSON action. For render or script, put the raw program after the JSON header.",
           });
           continue;
         }
@@ -170,7 +173,14 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
       signal.throwIfAborted();
       messages.push({
         role: "assistant",
-        content: action.action === "render" ? '{"action":"render"}\n' + action.program : JSON.stringify(action),
+        content:
+          action.action === "render"
+            ? '{"action":"render"}\n' + action.program
+            : action.action === "script"
+              ? JSON.stringify({ action: action.action, purpose: action.purpose, tools: action.tools }) +
+                "\n" +
+                action.body
+              : JSON.stringify(action),
       });
       if (action.action === "ask_user") {
         const answer = new Promise<Record<string, string>>((resolve) => {
@@ -185,7 +195,7 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
         continue;
       }
       if (action.action === "fail") throw new AgentError("FAILED", action.reason);
-      const kind = action.action;
+      const kind = action.action === "script" ? "run" : action.action;
       let dispatched = false;
       const progress = (
         status: "active" | "done" | "failed",
@@ -220,6 +230,7 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
               const price = classifyPrice(t.price);
               if (price.kind === "unsupported" || found.has(tool)) return [];
               discovered.set(tool, t);
+              searches.set(tool, queries[i]);
               found.add(tool);
               return [
                 {
@@ -268,18 +279,21 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
           continue;
         }
 
-        const { plans, runs, totalMaxCostMicros, needsApproval } = await prepareBatch(
-          action.runs,
-          inspected,
-          executed,
-          input.request,
-          deps,
-          signal,
-        );
+        const plan =
+          action.action === "script"
+            ? await prepareScript(action, inspected, searches, usedRuns, deps, signal)
+            : await prepareBatch(action.runs, inspected, executed, input.request, deps, signal, usedRuns);
+        const { runs, totalMaxCostMicros, needsApproval } = plan;
         // One output can cover several facts. Ask once before approval and never
         // add paid calls automatically or combine a write with reads.
         const checkCoverage = runs.length < plannedFacts || (broadRequest && runs.length === 1);
-        if (checkCoverage && !reviewedCoverage && !executed.size && !runs.some((run) => run.isSend)) {
+        if (
+          "plans" in plan &&
+          checkCoverage &&
+          !reviewedCoverage &&
+          !executed.size &&
+          !runs.some((run) => run.isSend)
+        ) {
           reviewedCoverage = true;
           const detail =
             plannedFacts > 1
@@ -294,6 +308,7 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
           });
           continue;
         }
+        if ("body" in plan) deps.onScript?.(plan.body, structuredClone(runs), totalMaxCostMicros);
         if (needsApproval) {
           const approval = new Promise<boolean>((resolve) => {
             pending = { id, resolve };
@@ -304,8 +319,16 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
         }
         signal.throwIfAborted();
         dispatched = true;
-        for (const plan of plans) executed.add(plan.key);
         try {
+          if (!("plans" in plan)) {
+            usedRuns += plan.count;
+            const content = yield* executeScript(plan.body, plan.runs, id, input.request, deps, signal, executed, seed);
+            messages.push({ role: "user", content });
+            continue;
+          }
+          const { plans } = plan;
+          usedRuns += plans.length;
+          for (const item of plans) executed.add(item.key);
           const results = yield* executeBatch(plans, id, deps, signal, seed);
           if (!results) return;
           messages.push({ role: "user", content: groupObservation("results", results) });

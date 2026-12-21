@@ -49,7 +49,10 @@ export interface Confirmation {
 export interface AgentDeps {
   llm: LLM;
   monid: {
-    discover(q: string, options?: { signal?: AbortSignal; limit?: number }): Promise<ToolDescriptor[]>;
+    discover(
+      q: string,
+      options?: { signal?: AbortSignal; limit?: number; readonly?: boolean },
+    ): Promise<ToolDescriptor[]>;
     inspect(provider: string, endpoint: string, options?: { signal?: AbortSignal }): Promise<ToolDescriptor>;
   };
   makeQueryRunner(confirmation: Confirmation): QueryRunner;
@@ -57,6 +60,8 @@ export interface AgentDeps {
   preferences: AgentPreferences;
   now: () => number;
   timeoutMs?: number;
+  /** CLI preview before approval, including scripts that only use free tools. */
+  onScript?(body: string, runs: ConfirmRun[], totalMaxCostMicros: number): void;
 }
 
 export interface AskField {
@@ -73,6 +78,8 @@ export interface ConfirmRun {
   classification: Exclude<PriceClassification, { kind: "unsupported" }>;
   maxCostMicros: number;
   maxResults?: number;
+  /** For scripts classification is per call, while maxCostMicros covers this many calls. */
+  maxCalls?: number;
   isSend: boolean;
   recipient?: string;
   idempotencyKey: string;

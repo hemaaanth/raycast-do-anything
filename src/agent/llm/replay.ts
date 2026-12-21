@@ -68,6 +68,7 @@ const event = z.discriminatedUnion("type", [
             z.object({ kind: z.literal("estimate"), unitPriceMicros: micros }),
           ]),
           maxCostMicros: micros,
+          maxCalls: z.number().int().min(1).max(6).optional(),
           maxResults: z.number().int().min(1).max(1000).optional(),
           isSend: z.boolean(),
           recipient: text.optional(),
@@ -75,7 +76,7 @@ const event = z.discriminatedUnion("type", [
         }),
       )
       .min(1)
-      .max(4),
+      .max(6),
   }),
   z.object({
     type: z.literal("ask_user"),
@@ -98,6 +99,19 @@ const recording = z
     events.every((e) => {
       if (e.type !== "confirm_needed") return true;
       if (e.runs.length > 1 && e.runs.some((run) => run.isSend)) return false;
+      if (e.runs.some((run) => run.maxCalls !== undefined)) {
+        if (
+          e.runs.some(
+            (run) =>
+              run.isSend ||
+              !run.maxCalls ||
+              run.classification.kind !== "exact" ||
+              run.classification.amountMicros * run.maxCalls !== run.maxCostMicros,
+          )
+        )
+          return false;
+        if (e.runs.reduce((n, run) => n + run.maxCalls!, 0) > 6) return false;
+      } else if (e.runs.length > 4) return false;
       return e.totalMaxCostMicros === e.runs.reduce((sum, run) => sum + run.maxCostMicros, 0);
     }),
   );
