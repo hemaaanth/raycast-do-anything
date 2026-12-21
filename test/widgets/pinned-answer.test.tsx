@@ -107,7 +107,7 @@ const entries = [
   { id: "lo", title: "Low", value: "-1.6", points: [0, 1], fraction: 0.2 },
 ];
 
-it.each(["Stats", "Gauges"] as const)("keeps %s labels and values ahead of the last item's short age", (kind) => {
+it.each(["Stats", "Gauges"] as const)("keeps %s labels and values with a short age on the first item", (kind) => {
   const tile = PinnedTile({
     spec: { kind, items: entries, replay: false, isLoading: false },
     age: "5m ago",
@@ -115,11 +115,35 @@ it.each(["Stats", "Gauges"] as const)("keeps %s labels and values ahead of the l
     reason: "Daily limit reached.",
   });
   const items = Children.toArray(tile.props.children).filter(isValidElement<Record<string, unknown>>);
-  expect(items[0].props.title).toBe("High");
-  expect(items[1].props.title).toBe("Low · 5m ago");
+  expect(items[0].props.title).toBe("High · 5m ago");
+  expect(items[1].props.title).toBe("Low");
   expect(items[1].props.tooltip).toBe("Daily limit reached. · Spent today $0.00095 · Charge pending");
   expect(items[1].props.isStale).toBe(true);
   if (kind === "Stats") expect(items.map((item) => item.props.value).slice(0, 2)).toEqual(["6.7", "-1.6"]);
+});
+
+it.each(["Stats", "Gauges"] as const)("marks all 12 %s readings stale when refresh is blocked", (kind) => {
+  const readings = Array.from({ length: 12 }, (_, index) => ({
+    id: String(index),
+    title: `T${index}`,
+    value: String(index),
+    fraction: index / 12,
+  }));
+  const tile = PinnedTile({
+    spec: { kind, items: readings, replay: false, isLoading: false },
+    age: "3h ago",
+    reason: "Daily limit reached.",
+  });
+
+  const items = Children.toArray(tile.props.children).filter(isValidElement<Record<string, unknown>>);
+  expect(items.slice(0, 12).map(({ props: { title, isStale, tooltip } }) => ({ title, isStale, tooltip }))).toEqual(
+    readings.map(({ title }, index) => ({
+      title: index === 0 ? "T0 · 3h ago" : title,
+      isStale: true,
+      tooltip: "Daily limit reached.",
+    })),
+  );
+  expect(items[12].props.isStale).toBeUndefined();
 });
 
 it.each(["List", "Charts"] as const)("uses a single accessory to keep all %s titles intact", (kind) => {

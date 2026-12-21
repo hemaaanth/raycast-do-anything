@@ -37,16 +37,17 @@ export function PinnedTile({ age, reason, spend, ...props }: Props) {
   }
 
   const hasAccessory = kind === "List" || kind === "Charts";
-  const statusIndex = hasAccessory ? 0 : items.length - 1;
   const children = Children.map(tile.props.children, (child, index) => {
-    if (index !== statusIndex || !isValidElement<ItemProps>(child)) return child;
+    if (index >= items.length || !isValidElement<ItemProps>(child)) return child;
+    const first = index === 0;
+    if (!first && (hasAccessory || !reason)) return child;
     if (hasAccessory) {
       return cloneElement(child, {
         accessories: [{ text: age, tooltip: note || undefined, icon: reason ? Icon.ExclamationMark : undefined }],
       });
     }
     return cloneElement(child, {
-      title: details(child.props.title, age),
+      title: first ? details(child.props.title, age) : child.props.title,
       isStale: Boolean(reason),
       tooltip: note || undefined,
     });
