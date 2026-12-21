@@ -28,3 +28,11 @@ it.each(["money", "compact", "date", "enum", "host"])("omits missing %s values",
   for (const empty of [null, undefined, "", "  ", "undefined", "null", "—"])
     expect(formatValue(empty, kind, "USD")).toBe("");
 });
+
+it("compares reported amounts before display rounding and omits ambiguous minima", () => {
+  expect(formatValue(["$310", "$99", null, "$120"], "minimum", "USD")).toBe("$99");
+  expect(formatValue([0, null, 16], "minimum", "USD")).toBe("$0");
+  expect(formatValue(["€90", "$25"], "minimum")).toBe("");
+  expect(formatValue(["$99", "unavailable"], "minimum")).toBe("");
+  expect(formatValue([], "minimum")).toBe("");
+});

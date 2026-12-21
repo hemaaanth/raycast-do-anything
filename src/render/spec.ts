@@ -1,5 +1,5 @@
 import type { EvaluatedProgram } from "../openui";
-import { iconSpec, scalar, valueText, type IconSpec } from "./format";
+import { iconSpec, scalar, tagColor, valueText, type IconSpec } from "./format";
 import { element, link, nodes, record, text } from "./values";
 
 const kinds = ["List", "Stats", "Charts", "Gauges", "Status", "Timer", "Media"] as const;
@@ -103,10 +103,16 @@ function item(kind: Kind, props: Record<string, unknown>): TileItem | undefined 
       return;
     case "Stats":
     case "List": {
-      const label = valueText(value);
+      const tag = element(value) && value.typeName === "Tag" ? value.props : undefined;
+      const label = valueText(tag ? tag.value : value);
       if (!label && (kind === "Stats" || Object.hasOwn(props, "value"))) return;
       return kind === "List"
-        ? { ...base, value: label || undefined, icon: iconSpec(props.icon), color: scalar(props.color) || undefined }
+        ? {
+            ...base,
+            value: label || undefined,
+            icon: iconSpec(props.icon),
+            color: (tag ? tagColor(tag) : scalar(props.color)) || undefined,
+          }
         : { ...base, value: label };
     }
     default:

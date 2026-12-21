@@ -890,3 +890,25 @@ it("sets gallery proportions and uses a tinted fallback when the source is absen
     { source: "image", tintColor: "blue" },
   ]);
 });
+
+it("moves the cheapest highlight and minimum Stats reading when the ordering changes", async () => {
+  const data = structuredClone(flights);
+  data.flights.flights[2].price = "$98";
+  data.flights.flights[3].price = "$85";
+  const context = {
+    ...flightOptions,
+    mode: "widget-refresh" as const,
+    queryRunner: async () => ({ data, fromCache: false, fetchedAt: 2 }),
+  };
+  const program = await evaluate(flightProgram, context);
+  const rows = descendants(OpenUIScreen({ program, onIntent: vi.fn() })).filter((e) => name(e) === "Item");
+  expect(rows[0].props.accessories).toEqual([{ tag: { value: "$139", color: "blue" } }]);
+  expect(rows[2].props.accessories).toEqual([{ tag: { value: "$98", color: "green" } }]);
+  expect(toWidgetSpec(program).items.map((item) => item.color)).toEqual(["Blue", "Blue", "Green"]);
+  const statsProgram =
+    flightProgram.split("tile = ")[0] +
+    'tile = Tile("Stats",[Entry("Lowest",Format(rows.price,"minimum",q.fare.currency))])';
+  const spec = toWidgetSpec(await evaluate(statsProgram, context));
+  const item = descendants(OpenUITile({ spec })).find((e) => name(e) === "Entry");
+  expect(item?.props).toMatchObject({ title: "Lowest", value: "$98" });
+});

@@ -1,5 +1,5 @@
 import { Color, Icon, Image, type List } from "@raycast/api";
-import { displayValue, iconSpec, scalar, type IconSpec } from "./format";
+import { displayValue, iconSpec, scalar, tagColor, type IconSpec } from "./format";
 import { element, link } from "./values";
 
 export function tint(value: unknown) {
@@ -26,7 +26,7 @@ export function accessory(value: unknown): { label: string; props: List.Item.Acc
   const raw = node ? node.props.value : value;
   const label = displayValue(raw);
   if (!label) return;
-  if (node?.typeName === "Tag") return { label, props: { tag: { value: label, color: tint(node.props.color) } } };
+  if (node?.typeName === "Tag") return { label, props: { tag: { value: label, color: tint(tagColor(node.props)) } } };
   const icon = rowIcon(node?.props.icon);
   if (node?.props.relative === true) {
     const date = new Date(scalar(raw));

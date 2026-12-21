@@ -1,5 +1,5 @@
 import { Detail, List } from "@raycast/api";
-import { displayValue } from "./format";
+import { displayValue, tagColor } from "./format";
 import { isBillingLine } from "./markdown";
 import { link, nodes } from "./values";
 import { rowIcon, tint } from "./visual";
@@ -25,7 +25,7 @@ export function metadataRows(value: unknown) {
     if (typeName === "Tags") {
       const tags = nodes(props.items)
         .filter((i) => i.typeName === "Tag")
-        .map(({ props }) => ({ text: displayValue(props.value), color: tint(props.color) }))
+        .map(({ props }) => ({ text: displayValue(props.value), color: tint(tagColor(props)) }))
         .filter((tag) => tag.text && !isBillingLine(title + " " + tag.text));
       if (!tags.length) continue;
       row = { kind: "tags", title, tags };

@@ -4,15 +4,46 @@ const english = new Intl.NumberFormat("en-US", { notation: "compact", maximumFra
 const date = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", year: "numeric", month: "short", day: "numeric" });
 const currencies = new Set(Intl.supportedValuesOf("currency"));
 
-function numberText(raw: string, money: boolean, currency: string) {
+function numberParts(raw: string) {
   // Accept grouped digits and an existing currency mark. Never strip units or ranges.
   const match = /^([+-]?)(\p{Sc}?)\s*(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)$/u.exec(raw);
-  if (!match || (match[1] && match[3].startsWith("-"))) return raw;
+  if (!match || (match[1] && match[3].startsWith("-"))) return;
   const n = Number(match[1] + match[3].replaceAll(",", ""));
-  if (!Number.isFinite(n)) return raw;
+  if (Number.isFinite(n)) return { n, mark: match[2], raw };
+}
+
+// The built-in @Min treats currency strings as zero. Compare before compacting,
+// and never combine different currency marks or quietly discard a non-numeric fare.
+function minimum(values: unknown) {
+  if (!Array.isArray(values)) return;
+  let lowest: ReturnType<typeof numberParts>;
+  for (const value of values) {
+    const raw = scalar(value);
+    if (!raw) continue;
+    const part = numberParts(raw);
+    if (!part || (lowest && lowest.mark !== part.mark)) return;
+    if (!lowest || lowest.n > part.n) lowest = part;
+  }
+  return lowest;
+}
+
+export function tagColor(props: Record<string, unknown>) {
+  const color = scalar(props.color);
+  if (!Object.hasOwn(props, "lowestOf")) return color;
+  const value = props.value;
+  const raw = element(value) && value.typeName === "Format" ? value.props.value : value;
+  const current = numberParts(scalar(raw));
+  const lowest = minimum(props.lowestOf);
+  return current && lowest && current.n === lowest.n && current.mark === lowest.mark ? color : "Blue";
+}
+
+function numberText(raw: string, money: boolean, currency: string) {
+  const parts = numberParts(raw);
+  if (!parts) return raw;
+  const { n } = parts;
   const magnitude = Math.abs(n);
   const digits = magnitude < 1000 ? String(magnitude) : english.format(magnitude).replace(/K$/, "k");
-  let mark = match[2];
+  let mark = parts.mark;
   if (money && !mark) {
     const code = currency.toUpperCase();
     if (/^\p{Sc}$/u.test(currency)) mark = currency;
@@ -33,6 +64,7 @@ export function scalar(value: unknown) {
 }
 
 export function formatValue(value: unknown, kind: unknown, currency?: unknown) {
+  if (kind === "minimum") return numberText(minimum(value)?.raw ?? "", true, scalar(currency));
   const raw = scalar(value);
   if (!raw) return "";
   switch (kind) {
