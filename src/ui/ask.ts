@@ -12,7 +12,12 @@ export const maxRecents = 5;
  */
 export const examples = [
   { title: "Company dossier for vercel.com", tool: "Funding · Profile · News", icon: "Building", tint: "Purple" },
-  { title: "Nonstop flights JFK to SFO on Jan 15", tool: "Live fares · Pin as widget", icon: "Airplane", tint: "Blue" },
+  {
+    title: "Cheapest nonstop flights JFK to SFO on Jan 15",
+    tool: "Live fares · Pin as widget",
+    icon: "Airplane",
+    tint: "Blue",
+  },
   { title: "What is trending on GitHub today", tool: "GitHub Trending", icon: "Code", tint: "Orange" },
 ] as const;
 
