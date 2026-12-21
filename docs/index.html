@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Do Anything for Raycast</title>
+<meta name="description" content="One request in Raycast. Real tools from Monid, one price-checked Confirm, and the answer as a native Raycast screen drawn with OpenUI Lang.">
+<meta property="og:title" content="Do Anything for Raycast">
+<meta property="og:description" content="One request in Raycast. Real tools from Monid, one price-checked Confirm, and the answer as a native Raycast screen.">
+<meta property="og:image" content="https://hemaaanth.github.io/raycast-do-anything/shots/04-dossier.png">
+<style>
+  :root {
+    --bg: #101421; --panel: #171c2c; --line: #262d42; --text: #eef0f6; --muted: #9aa3b8;
+    --accent: #8f7bff; --green: #5fd39a; --amber: #f0a65a; --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: #b3a5ff; text-decoration: underline; text-underline-offset: 3px; }
+  code, kbd { font: 0.88em ui-monospace, "SF Mono", Menlo, monospace; }
+  code { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
+  kbd { background: #20263a; border: 1px solid #343c56; border-bottom-width: 2px; border-radius: 6px; padding: 1px 7px; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+  header { padding: 72px 0 24px; text-align: center; }
+  .mark { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); font-size: 15px; margin-bottom: 20px; }
+  .mark span { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: #1b1840; color: #a99bff; font-weight: 700; }
+  h1 { font-size: clamp(38px, 6vw, 62px); line-height: 1.08; letter-spacing: -0.02em; margin: 0 0 18px; }
+  h1 em { font-style: normal; color: var(--accent); }
+  .lede { font-size: 20px; color: var(--muted); max-width: 720px; margin: 0 auto 28px; }
+  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .btn { display: inline-block; padding: 11px 20px; border-radius: 10px; font-weight: 600; text-decoration: none; border: 1px solid var(--line); color: var(--text); background: var(--panel); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #0d0b24; }
+  video, .shot { width: 100%; height: auto; display: block; border-radius: var(--radius); border: 1px solid var(--line); background: #0c0f19; }
+  .hero-video { margin: 44px auto 0; max-width: 940px; }
+  .caption { color: var(--muted); font-size: 15px; margin: 10px 0 0; text-align: center; }
+  section { padding: 72px 0 0; }
+  h2 { font-size: 32px; letter-spacing: -0.01em; margin: 0 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 28px; max-width: 760px; }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; }
+  .card h3 { margin: 0 0 6px; font-size: 19px; }
+  .card p { margin: 0; color: var(--muted); font-size: 16px; }
+  .num { color: var(--accent); font-weight: 700; font-size: 14px; display: block; margin-bottom: 8px; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; }
+  .tab { cursor: pointer; font: inherit; font-size: 15px; font-weight: 600; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 8px 16px; }
+  .tab[aria-selected="true"] { color: #0d0b24; background: var(--accent); border-color: var(--accent); }
+  .tab:focus-visible, .btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .example { display: none; }
+  .example.on { display: block; }
+  .ask { font: 600 19px/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin: 0 0 16px; }
+  .ask::before { content: "› "; color: var(--accent); }
+  .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 0 0 20px; }
+  .fact { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .fact b { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+  .fact span { font-size: 16px; }
+  .badge { display: inline-block; font-size: 12.5px; font-weight: 700; border-radius: 999px; padding: 3px 10px; margin: 0 0 12px; }
+  .badge.live { color: #0c2a1c; background: var(--green); }
+  .badge.idea { color: #2e1c08; background: var(--amber); }
+  .flow { display: grid; gap: 26px; }
+  .flow figure { margin: 0; }
+  .flow figcaption { color: var(--muted); font-size: 15.5px; margin-top: 10px; }
+  .flow figcaption b { color: var(--text); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  table { width: 100%; border-collapse: collapse; font-size: 15.5px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  th, td { text-align: left; padding: 12px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 13.5px; }
+  tr:last-child td { border-bottom: 0; }
+  td.money { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .scroll { overflow-x: auto; }
+  ul.clean { margin: 0; padding-left: 20px; color: var(--muted); }
+  ul.clean li { margin: 6px 0; }
+  ul.clean b { color: var(--text); }
+  .ideas { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .idea { background: var(--panel); border: 1px dashed #3a4260; border-radius: 12px; padding: 14px 16px; font: 15px/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
+  pre { background: #0c0f19; border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; overflow-x: auto; font: 15px/1.6 ui-monospace, "SF Mono", Menlo, monospace; margin: 0 0 16px; }
+  footer { padding: 72px 0 56px; color: var(--muted); font-size: 15px; text-align: center; }
+  @media (max-width: 780px) { .steps, .facts, .two, .ideas { grid-template-columns: 1fr; } header { padding-top: 48px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div class="mark"><span>›</span> A Raycast extension built with OpenUI Lang and Monid</div>
+  <h1>Ask for anything.<br>Get the <em>right screen</em>.</h1>
+  <p class="lede">Do Anything turns one request into a native Raycast screen. It finds real tools on Monid at run time, shows you the exact price on one Confirm, runs them together, and draws the answer with OpenUI Lang.</p>
+  <div class="cta">
+    <a class="btn primary" href="#examples">See the examples</a>
+    <a class="btn" href="https://github.com/hemaaanth/raycast-do-anything">Code on GitHub</a>
+    <a class="btn" href="#install">Install</a>
+  </div>
+  <div class="hero-video">
+    <video controls preload="metadata" playsinline poster="shots/04-dossier.png" src="demo.mp4"></video>
+    <p class="caption">75 seconds, recorded live in Raycast. A dossier from three tools, a follow-up email, a chained script and a live flight watch.</p>
+  </div>
+</header>
+
+<section>
+  <h2>How it works</h2>
+  <p class="sub">No data source is built in. There is no flights command and no company command in the code. The agent discovers each tool on Monid, reads its input schema and price, and writes the screen for the data that comes back.</p>
+  <div class="steps">
+    <div class="card"><span class="num">1. ASK</span><h3>One input</h3><p>Type what you want in plain words. The agent searches Monid for tools that can do it and picks them.</p></div>
+    <div class="card"><span class="num">2. CONFIRM</span><h3>One price, before any charge</h3><p>Every tool is listed with its price from Monid. One <kbd>↵</kbd> approves the whole plan. Free reads run directly.</p></div>
+    <div class="card"><span class="num">3. USE</span><h3>A native screen, then a widget</h3><p>The answer is a real Raycast <code>Detail</code>, <code>List</code> or <code>Grid</code>. Pin it and it becomes a live Root Search widget.</p></div>
+  </div>
+</section>
+
+<section id="examples">
+  <h2>Walk through the examples</h2>
+  <p class="sub">Each example below ran live against Monid. Every charge is the number Monid reported for that run. Pick one.</p>
+
+  <div class="tabs" role="tablist" aria-label="Examples">
+    <button class="tab" role="tab" aria-selected="true" data-for="ex-dossier">Company dossier</button>
+    <button class="tab" role="tab" aria-selected="false" data-for="ex-email">Follow-up email</button>
+    <button class="tab" role="tab" aria-selected="false" data-for="ex-script">Chained script</button>
+    <button class="tab" role="tab" aria-selected="false" data-for="ex-flights">Flight watch widget</button>
+    <button class="tab" role="tab" aria-selected="false" data-for="ex-project">Open source brief</button>
+  </div>
+
+  <div class="example on" id="ex-dossier" role="tabpanel">
+    <span class="badge live">Ran live in Raycast</span>
+    <p class="ask">Company dossier for vercel.com</p>
+    <div class="facts">
+      <div class="fact"><b>Tools the agent chose</b><span>DefiLlama raises, Hunter company profile, Crawl4AI Google News</span></div>
+      <div class="fact"><b>Price on Confirm</b><span>$0.0006 + $0.0049 + $0.00012 = $0.00562</span></div>
+      <div class="fact"><b>Charge Monid reported</b><span>$0.00562 for 3 runs</span></div>
+    </div>
+    <div class="flow">
+      <figure><img class="shot" loading="lazy" src="shots/02-confirm.png" alt="Confirm screen with three tools and one total"><figcaption><b>One Confirm for three tools.</b> Each tool shows its own price. The total is checked against your daily limit.</figcaption></figure>
+      <figure><img class="shot" loading="lazy" src="shots/03-working.png" alt="Working screen with a charge and a time for each tool"><figcaption><b>The three tools run together.</b> Each row reports its own charge and time as it finishes.</figcaption></figure>
+      <figure><img class="shot" loading="lazy" src="shots/04-dossier.png" alt="Vercel dossier as a native Raycast Detail"><figcaption><b>One native Detail from three sources.</b> Funding, valuation, headcount, location and the latest news, merged into one screen.</figcaption></figure>
+      <figure><img class="shot" loading="lazy" src="shots/05-receipt.png" alt="Receipts screen"><figcaption><b>A receipt for every run.</b> It shows only what Monid reported.</figcaption></figure>
+    </div>
+  </div>
+
+  <div class="example" id="ex-email" role="tabpanel">
+    <span class="badge live">Ran live in Raycast</span>
+    <p class="ask">Email me this brief</p>
+    <div class="facts">
+      <div class="fact"><b>Tool the agent chose</b><span>AgentMail send messages</span></div>
+      <div class="fact"><b>Price on Confirm</b><span>Up to $0.001, on its own Confirm</span></div>
+      <div class="fact"><b>Charge Monid reported</b><span>$0.001</span></div>
+    </div>
+    <div class="flow">
+      <figure><img class="shot" loading="lazy" src="shots/04b-followup.png" alt="Follow-up screen under the dossier"><figcaption><b>Keep going from any answer.</b> The follow-up screen keeps the dossier in context and suggests next steps. The agent found a mail tool on Monid, wrote the brief and sent it after one Confirm.</figcaption></figure>
+    </div>
+    <ul class="clean" style="margin-top:20px">
+      <li><b>The recipient is locked.</b> Mail goes only to the address in your preferences. Core code fills it in. The model cannot change it.</li>
+      <li><b>A send never hides in a batch.</b> It always gets its own Confirm with its own price.</li>
+    </ul>
+  </div>
+
+  <div class="example" id="ex-script" role="tabpanel">
+    <span class="badge live">Ran live in Raycast</span>
+    <p class="ask">Find the top 3 trending GitHub repositories today, then look up the owner profile of each one</p>
+    <div class="facts">
+      <div class="fact"><b>Tools the agent chose</b><span>Crawl4AI GitHub trending × 1, then Litescrape GitHub user × 3</span></div>
+      <div class="fact"><b>Price on Confirm</b><span>$0.00014 + 3 × $0.00015 = up to $0.00059</span></div>
+      <div class="fact"><b>Charge Monid reported</b><span>$0.00059 in four receipts</span></div>
+    </div>
+    <div class="flow">
+      <figure><img class="shot" loading="lazy" src="shots/08-script-confirm.png" alt="Confirm screen for a chained script with a price cap"><figcaption><b>Monid as code mode.</b> The second step needs the result of the first. So the agent writes one short script that chains the calls, and you approve it once with a hard price cap. <kbd>⌘</kbd><kbd>⇧</kbd><kbd>T</kbd> shows the script before you run it.</figcaption></figure>
+    </div>
+    <ul class="clean" style="margin-top:20px">
+      <li><b>Bounded by core code, not by the script.</b> It can call only the tools on its Confirm, only as often as the Confirm says.</li>
+      <li><b>Sandboxed.</b> The script runs in a separate worker thread with a time limit.</li>
+      <li><b>Every call gets its own receipt.</b></li>
+    </ul>
+  </div>
+
+  <div class="example" id="ex-flights" role="tabpanel">
+    <span class="badge live">Ran live in Raycast</span>
+    <p class="ask">Cheapest nonstop flights JFK to SFO on Jan 15</p>
+    <div class="facts">
+      <div class="fact"><b>Tool the agent chose</b><span>Parallel flight search</span></div>
+      <div class="fact"><b>Price on Confirm</b><span>$0.00. Free reads need no Confirm.</span></div>
+      <div class="fact"><b>Charge Monid reported</b><span>$0.00</span></div>
+    </div>
+    <div class="flow">
+      <figure><img class="shot" loading="lazy" src="shots/06-flights.png" alt="Live flight list as a native Raycast List"><figcaption><b>A List, because the answer is a list.</b> Live fares, sorted, with the airline and times on each row.</figcaption></figure>
+      <figure><img class="shot" loading="lazy" src="shots/07-widget.png" alt="Root Search widget with the lowest fare"><figcaption><b>Pin it to Root Search.</b> The same answer becomes a live widget. Each refresh runs the saved OpenUI <code>Query</code> again and redraws the screen. No model is called, so a refresh costs zero LLM tokens.</figcaption></figure>
+    </div>
+  </div>
+
+  <div class="example" id="ex-project" role="tabpanel">
+    <span class="badge live">Ran live from the CLI</span>
+    <p class="ask">Overview of the open source project supabase for a developer choosing a backend</p>
+    <div class="facts">
+      <div class="fact"><b>Tools the agent chose</b><span>Crawl4AI GitHub repo, Hunter company profile, TinyFish search, DefiLlama raises</span></div>
+      <div class="fact"><b>Price on Confirm</b><span>$0.00014 + $0.0049 + $0.00 + $0.0006 = $0.00564</span></div>
+      <div class="fact"><b>Charge Monid reported</b><span>$0.00564</span></div>
+    </div>
+    <ul class="clean">
+      <li><b>A different kind of question, the same code.</b> This is an open source project, not a company. The agent planned four reads by itself: repository stats, company profile, news and funding.</li>
+      <li><b>One Confirm, one screen.</b> It drew a <code>Detail</code> with stars, forks, funds raised and valuation.</li>
+      <li><b>Try it yourself</b> with <code>npm run cli -- ask "…"</code>. The CLI runs the same agent and prints every tool and price before it asks for a typed <code>yes</code>.</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Every run, with the real charge</h2>
+  <p class="sub">The model never writes a cost. Prices come from Monid <code>inspect</code>. Charges come from the Monid run record.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Request</th><th>Tools chosen at run time</th><th>Price on Confirm</th><th>Charged</th></tr>
+    <tr><td>Company dossier for vercel.com</td><td>3 tools, one Confirm</td><td class="money">$0.00562</td><td class="money">$0.00562</td></tr>
+    <tr><td>Email me this brief</td><td>1 send, own Confirm</td><td class="money">up to $0.001</td><td class="money">$0.001</td></tr>
+    <tr><td>Top 3 trending repositories, then each owner profile</td><td>1 script, 4 calls</td><td class="money">up to $0.00059</td><td class="money">$0.00059</td></tr>
+    <tr><td>Cheapest nonstop flights JFK to SFO on Jan 15</td><td>1 free read</td><td class="money">$0.00</td><td class="money">$0.00</td></tr>
+    <tr><td>Overview of the open source project supabase</td><td>4 tools, one Confirm</td><td class="money">$0.00564</td><td class="money">$0.00564</td></tr>
+    <tr><td>What is trending on GitHub today</td><td>1 tool</td><td class="money">$0.00014</td><td class="money">$0.00014</td></tr>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>More to try</h2>
+  <p class="sub"><span class="badge idea">Ideas</span><br>These prompts are starting points, not recorded runs. The agent picks the tools when you ask, and the Confirm shows the real price before anything is charged.</p>
+  <div class="ideas">
+    <div class="idea">Compare stripe.com and adyen.com: funding, headcount and latest news</div>
+    <div class="idea">Brief me on the top trending repository today, then email it to me</div>
+    <div class="idea">Latest news about Anthropic as a list I can open</div>
+    <div class="idea">Who is behind the next.js repository: repo stats and the company</div>
+    <div class="idea">Cheapest nonstop flights SFO to JFK next Friday, and pin it</div>
+    <div class="idea">Top 5 trending Rust repositories with each owner's follower count</div>
+  </div>
+</section>
+
+<section>
+  <h2>You stay in control of every cent</h2>
+  <div class="two">
+    <div class="card"><h3>Confirm before every charge or send</h3><p>Paid runs and sends wait for your approval on a screen with the price from Monid. Each run is checked again against its approved price before it starts.</p></div>
+    <div class="card"><h3>Daily spend limit</h3><p>Set a limit in preferences. Leave it blank and only free calls run.</p></div>
+    <div class="card"><h3>Bounded widget refreshes</h3><p>A paid pin needs one approval that shows the cost per refresh and per day. Free pins never spend money.</p></div>
+    <div class="card"><h3>Truthful receipts</h3><p>A receipt shows only what Monid reports. If Monid reports nothing, the receipt says so.</p></div>
+  </div>
+</section>
+
+<section id="install">
+  <h2>Install</h2>
+  <p class="sub">You need macOS with Raycast 2.16 or newer and Node 22.8 or newer.</p>
+<pre>git clone https://github.com/hemaaanth/raycast-do-anything
+cd raycast-do-anything
+npm ci
+npm run dev</pre>
+  <ul class="clean">
+    <li>Open <b>Do Anything</b> in Raycast and set the preferences: <b>Monid API Key</b>, <b>Anthropic API Key</b>, <b>Your Email</b> and <b>Daily Spend Limit (USD)</b>.</li>
+    <li>Run one of the three examples on the Ask screen, or type your own request.</li>
+    <li>The <a href="https://github.com/hemaaanth/raycast-do-anything#readme">README</a> has the full details, the safety rules and the checks.</li>
+  </ul>
+</section>
+
+<footer>
+  Do Anything for Raycast. Built with OpenUI Lang, Monid and the Raycast API. MIT license.
+</footer>
+
+</div>
+<script>
+  const tabs = [...document.querySelectorAll(".tab")];
+  const show = (tab) => {
+    tabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
+    document.querySelectorAll(".example").forEach((p) => p.classList.toggle("on", p.id === tab.dataset.for));
+  };
+  tabs.forEach((tab, i) => {
+    tab.addEventListener("click", () => show(tab));
+    tab.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      const next = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+      next.focus(); show(next);
+    });
+  });
+</script>
+</body>
+</html>
