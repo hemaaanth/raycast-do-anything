@@ -122,3 +122,10 @@ it("rechecks the local year after New Year without reloading the renderer", () =
     vi.setSystemTime(before);
   }
 });
+
+it("reduces wide tables to labeled lines and removes unsafe targets", () => {
+  const table = "| From | To | Duration | Link |\n|---|---|---|---|\n| JFK | SFO | 6h | [Open](file:///x) |";
+  const markdown = sanitizeMarkdown(table);
+  expect(markdown).toContain("**Duration** 6h");
+  expect(markdown).not.toMatch(/file:|\|/);
+});

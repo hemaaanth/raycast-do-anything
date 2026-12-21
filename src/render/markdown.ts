@@ -1,4 +1,5 @@
-import { displayText, link } from "./values";
+import { displayValue, scalar } from "./format";
+import { displayText, link, nodes } from "./values";
 
 // This heuristic hides common receipt labels. It cannot identify every way
 // of describing a charge, so we also label blocks with monetary amounts.
@@ -15,7 +16,7 @@ export function isBillingLine(line: string) {
     ) ||
     /\b(?:receipt|charged|cap sent|max ?cost|billing|run ?id)\b/i.test(words) ||
     /^(?:price|cost|charge|fee|paid|cap)(?:$| (?:free|not reported|\d))/i.test(words) ||
-    (amount && /\b(?:price|cost|charge|fee|total|paid|cap|monid)\b/i.test(words)) ||
+    (amount && /\b(?:price|cost|charge|fee|total(?! raised)|paid|cap|monid)\b/i.test(words)) ||
     (amount && /^(?:usd )?\d[\d ]*(?: usd)?$/i.test(words))
   );
 }
@@ -52,8 +53,40 @@ function inline(line: string) {
   return result + literal(line.slice(start));
 }
 
+// Wide tables overflow the native pane. Preserve their cells as labeled lines.
+function narrowTables(markdown: string) {
+  const lines = markdown.split(/\r\n?|\n/);
+  const cells = (line: string) =>
+    line
+      .trim()
+      .replace(/^\||\|$/g, "")
+      .split("|")
+      .map((s) => s.trim());
+  const result: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const headers = cells(lines[i]);
+    if (
+      headers.length < 4 ||
+      !lines[i + 1]?.includes("|") ||
+      !cells(lines[i + 1]).every((cell) => /^:?-+:?$/.test(cell))
+    ) {
+      result.push(lines[i]);
+      continue;
+    }
+    i++;
+    while (lines[i + 1]?.includes("|")) {
+      const row = cells(lines[++i]);
+      result.push(
+        ...row.flatMap((value, index) => (value ? ["- **" + (headers[index] || "Value") + "** " + value] : [])),
+        "",
+      );
+    }
+  }
+  return result.join("\n");
+}
+
 export function sanitizeMarkdown(markdown: string) {
-  const body = markdown
+  const body = narrowTables(markdown)
     .split(/\r\n?|\n/)
     .map(inline)
     .filter((line) => !isBillingLine(line))
@@ -90,7 +123,7 @@ function phraseKey(value: string) {
 }
 
 export function paneMarkdown(body: string, labels: { title: string; text: string }[]) {
-  const markdown = displayMarkdown(sanitizeMarkdown(body));
+  const markdown = displayMarkdown(sanitizeMarkdown(prose(body)));
   // Leave code, tables and blocks with a monetary notice intact.
   if (!labels.length || /[`|\p{Sc}]|~~~|\bUSD\b|^(?: {4}|\t)/imu.test(markdown)) return markdown;
   const lines = markdown.split("\n");
@@ -114,4 +147,63 @@ export function paneMarkdown(body: string, labels: { title: string; text: string
     })
     .join("\n")
     .trimEnd();
+}
+
+function prose(raw: unknown) {
+  const value = scalar(raw);
+  const candidate = value.replace(/^```(?:json)?\s*|\s*```$/gi, "");
+  if (/^[{[]/.test(candidate)) {
+    try {
+      const data = JSON.parse(candidate);
+      const rows = Array.isArray(data) ? data : [data];
+      return rows
+        .slice(0, 12)
+        .map((item) =>
+          item && typeof item === "object"
+            ? Object.entries(item)
+                .flatMap(([key, v]) => (scalar(v) ? ["- **" + key.replaceAll("_", " ") + "** " + scalar(v)] : []))
+                .join("\n")
+            : scalar(item),
+        )
+        .join("\n\n");
+    } catch {
+      // Ordinary Markdown such as a link can also start with a bracket.
+    }
+  }
+  return value;
+}
+
+function inlineText(value: unknown) {
+  return displayValue(value)
+    .replace(/[\r\n[\]<>]/g, " ")
+    .trim();
+}
+
+export function detailMarkdown(props: Record<string, unknown>) {
+  const sections: string[] = [];
+  const logo = link(props.logo);
+  const title = inlineText(props.title);
+  if (title && (logo || Object.hasOwn(props, "logo") || props.news)) {
+    let image = "";
+    if (logo) {
+      const url = new URL(logo);
+      url.searchParams.set("raycast-width", "40");
+      url.searchParams.set("raycast-height", "40");
+      image = "![](" + url.href.replaceAll("(", "%28").replaceAll(")", "%29") + ") ";
+    }
+    sections.push("# " + image + title);
+  }
+  sections.push(prose(props.markdown));
+  const news = nodes(props.news)
+    .flatMap(({ typeName, props }) => {
+      const url = link(props.url);
+      const label = inlineText(props.text);
+      if (typeName !== "Link" || !url || !label || isBillingLine(label)) return [];
+      const source = inlineText(props.title);
+      const target = new URL(url).href.replaceAll("(", "%28").replaceAll(")", "%29");
+      return ["- [" + label + "](" + target + ")" + (source && label !== source ? " · " + source : "")];
+    })
+    .slice(0, 3);
+  if (news.length) sections.push("## News\n\n" + news.join("\n"));
+  return sanitizeMarkdown(sections.filter(Boolean).join("\n\n"));
 }

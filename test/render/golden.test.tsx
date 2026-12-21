@@ -3,6 +3,9 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { evaluate } from "../../src/openui";
 import { OpenUIScreen, OpenUITile, toWidgetSpec } from "../../src/render";
 import { flightProgram } from "./flights";
+import funding from "./fixtures/funding.json";
+import profile from "./fixtures/profile.json";
+import trending from "./fixtures/trending.json";
 import flights from "./fixtures/flights.json";
 import run from "../core/fixtures/r0-photon-platforms-list.json";
 import forecast from "../agent/fixtures/run-crawl4ai-open-meteo-forecast.json";
@@ -32,7 +35,6 @@ vi.mock("@raycast/api", () => {
     Grid: component("Grid", {
       ...row,
       Fit: { Contain: "contain", Fill: "fill" },
-      AspectRatio: { One: "1", FourToThree: "4/3", ThreeToTwo: "3/2" },
     }),
     Detail,
     Widget,
@@ -734,4 +736,157 @@ it("still draws legacy List pins without icon or tint as subtitle rows", () => {
   const entry = descendants(tile).find((e) => name(e) === "Entry")!;
   expect(entry.props.subtitle).toBe("Legacy");
   expect(entry.props.accessories).toBeUndefined();
+});
+
+it("shows an airline logo, deciding fare and booking details for nonstop flights", async () => {
+  const program = await evaluate(flightProgram, flightOptions);
+  const onIntent = vi.fn();
+  const screen = OpenUIScreen({ program, onIntent });
+  expect(screen.props.isShowingDetail).toBe(true);
+  const all = descendants(screen);
+  expect(all.find((e) => name(e) === "Section")?.props.subtitle).toBe("Fri, Jan 15");
+  const rows = all.filter((e) => name(e) === "Item");
+  expect(rows.map((r) => r.props.title)).toEqual(["Alaska", "JetBlue", "American"]);
+  const flight = flights.flights.flights[0];
+  expect(rows[0].props.icon).toEqual({ source: flight.airline_logo, mask: "rounded" });
+  expect(rows[0].props.accessories).toEqual([{ tag: { value: "$139", color: "green" } }]);
+  expect(rows[2].props.accessories).toEqual([{ tag: { value: "$156", color: "blue" } }]);
+  const first = descendants(rows[0]);
+  expect(first.find((e) => e.props.title === "Departure")?.props).toMatchObject({
+    text: flight.departure_time,
+    icon: { source: "clock", tintColor: "blue" },
+  });
+  expect(first.find((e) => name(e) === "Pill")?.props).toMatchObject({ text: "Nonstop", color: "green" });
+  expect(first.find((e) => name(e) === "Link")?.props).toMatchObject({ title: "Booking", target: flight.booking_url });
+  expect(first.filter((e) => name(e) === "Separator")).toHaveLength(1);
+  (first.find((e) => name(e) === "Action")!.props.onAction as () => void)();
+  expect(onIntent).toHaveBeenCalledWith({ type: "open_url", url: flight.booking_url });
+});
+
+it("renders a company dossier from company and profile queries with native metadata and linked news", async () => {
+  const source = `root = Detail(f.data.company.name,p.data.description,[
+    Meta("Total raised",Format(f.data.company.total_raised,"compact"),Icon("Coins","Green")),
+    Meta("Valuation",Format(f.data.company.latest_valuation_usd,"money","USD"),Icon("BarChart","Purple")),
+    Meta("Employees",Format(p.data.metrics.employeesCount,"compact"),"TwoPeople"),
+    Meta("Founded",p.data.foundedYear,"Calendar"),Meta("Ticker",p.data.ticker),
+    Divider(),Tags("Industries",@Each(f.data.company.industries,"i",Tag(i.name,"Blue"))),
+    Tags("Tech",[Tag(p.data.tech[3],"Purple"),Tag(p.data.tech[4],"Purple"),Tag(p.data.missing)]),
+    Divider(),Tags("Round",[Tag(Format(f.data.company.latest_deal.type,"enum"),"Green")]),
+    Meta("Amount",Format(f.data.company.latest_deal.financings[0].size_usd,"money","USD")),
+    Meta("Date",Format(f.data.company.latest_deal.date,"date")),Divider(),
+    Link("Site",p.data.domain,"https://"+p.data.domain),Link("Social",Format(f.data.company.linkedin,"host"),f.data.company.linkedin),
+    Link("Missing","See more",p.data.missing)
+  ],[Open("https://"+p.data.domain),Copy(p.data.description),FollowUp("Email me this brief"),Pin()],tile,p.data.logo,
+  @Each(f.data.company.latest_deal.articles,"a",Link(Format(a.date,"date"),Format(a.link,"host"),a.link)))
+f = Query("fundable/company",{queryParams:{domain:"vercel.com"}},{})
+p = Query("hunterio/companies/find",{queryParams:{domain:"vercel.com"}},{})
+tile = Tile("Stats",[Entry("Valuation",Format(f.data.company.latest_valuation_usd,"money","USD"))])`;
+  const program = await evaluate(source, {
+    ...options,
+    tools: ["fundable/company", "hunterio/companies/find"],
+    queryRunner: async ({ tool }) => ({
+      data: tool === "fundable/company" ? funding : profile,
+      fromCache: true,
+      fetchedAt: 1,
+    }),
+  });
+  expect(program.warnings).toEqual([]);
+  expect(program.queries).toHaveLength(2);
+  const screen = OpenUIScreen({ program, onIntent: vi.fn() });
+  expect(screen.props.markdown).toContain(
+    "# ![](https://logos.hunter.io/vercel.com?raycast-width=40&amp;raycast-height=40) Vercel",
+  );
+  expect(screen.props.markdown).toContain(profile.data.description);
+  expect(screen.props.markdown).toContain("[businesswire.com](https://www.businesswire.com/news/");
+  const meta = descendants(screen.props.metadata);
+  const label = (title: string) => meta.find((e) => e.props.title === title)?.props;
+  expect(label("Valuation")).toMatchObject({ text: "$9.3B", icon: { source: "chart", tintColor: "purple" } });
+  expect(label("Total raised")?.text).toBe("863M");
+  expect(label("Amount")?.text).toBe("$300M");
+  expect(label("Date")?.text).toBe("Sep 30, 2025");
+  expect(label("Employees")).toMatchObject({ text: "1k", icon: "people" });
+  expect(label("Social")).toMatchObject({ text: "linkedin.com", target: funding.data.company.linkedin });
+  expect(label("Ticker")).toBeUndefined();
+  expect(label("Missing")).toBeUndefined();
+  expect(meta.filter((e) => name(e) === "Separator")).toHaveLength(3);
+  expect(meta.filter((e) => name(e) === "Pill").map((e) => [e.props.text, e.props.color])).toEqual([
+    ...funding.data.company.industries.map((i) => [i.name, "blue"]),
+    ["bash", "purple"],
+    ["cloudflare", "purple"],
+    ["Series F", "green"],
+  ]);
+  expect(toWidgetSpec(program).items[0].value).toBe("$9.3B");
+});
+
+it("renders trending repositories with a readable count, language pill and two star counts", async () => {
+  const program = await evaluate(
+    `root = List("Trending",[Section("Repositories",@Each(q.rows,"r",Item(r.name,r.description,Icon("Code","Purple"),[Tag(r.language,"Blue"),Accessory(Format(r.stars,"compact"),Icon("Star","Yellow")),Accessory(Format(r.stars_today,"compact"),"Calendar")],null,[Open(r.url)])),@Count(q.rows))])
+q = Query("crawl4ai/github/trending",{})`,
+    {
+      ...options,
+      tools: ["crawl4ai/github/trending"],
+      queryRunner: async () => ({ data: trending, fromCache: false, fetchedAt: 1 }),
+    },
+  );
+  expect(program.warnings).toEqual([]);
+  const all = descendants(OpenUIScreen({ program, onIntent: vi.fn() }));
+  expect(all.find((e) => name(e) === "Section")?.props.subtitle).toBe("4");
+  expect(all.find((e) => name(e) === "Item")?.props).toMatchObject({
+    title: "google / GNM",
+    icon: { source: "code", tintColor: "purple" },
+    accessories: [
+      { tag: { value: "Python", color: "blue" } },
+      { text: "4.4k", icon: { source: "star", tintColor: "yellow" } },
+      { text: "1.2k", icon: "calendar" },
+    ],
+  });
+});
+
+it("omits missing labels, empty groups, dangling dividers and unsafe links", async () => {
+  const program = await evaluate(
+    `root = Detail("One", "Summary", [
+    Divider(),Meta("Null",null),Meta("No value"," "),Meta("Missing",Format(null,"money","USD")),
+    Tags("Empty",[Tag("null"),Tag(""),Tag(null)]),Link("Missing","", "https://example.com"),
+    Link("Bad","Read","file:///local"),Link("Bad","Read","https://user:pass@example.com"),
+    Meta("Zero",0), Divider(),Divider(),Meta("Total raised",Format(863000000,"money","USD")),Divider()
+  ])`,
+    options,
+  );
+  const meta = OpenUIScreen({ program, onIntent: vi.fn() }).props.metadata;
+  expect(tree(meta)).toBe("Metadata / Label Zero / Separator / Label Total raised");
+  expect(
+    descendants(meta)
+      .filter((e) => name(e) === "Label")
+      .map((e) => e.props.text),
+  ).toEqual(["0", "$863M"]);
+});
+
+it("uses relative dates, circle masks and no empty rows or accessories", async () => {
+  const program = await evaluate(
+    'root = List("Reports",[Item(null),Item("undefined"),Item("Report",null,Icon("https://example.com/a.png",null,"Circle"),[Tag(null),Accessory(""),Accessory("2025-09-30T15:04:26.000Z","Calendar",true)])])',
+    options,
+  );
+  const entries = descendants(OpenUIScreen({ program, onIntent: vi.fn() })).filter((e) => name(e) === "Item");
+  expect(entries).toHaveLength(1);
+  expect(entries[0].props.icon).toEqual({ source: "https://example.com/a.png", mask: "circle" });
+  expect(entries[0].props.accessories).toEqual([
+    { date: new Date("2025-09-30T15:04:26.000Z"), icon: "calendar", tooltip: "Sep 30, 2025, 3:04 PM UTC" },
+  ]);
+});
+
+it("sets gallery proportions and uses a tinted fallback when the source is absent", async () => {
+  const program = await evaluate(
+    'root = Grid("Work",[Section("Selected",[Picture("Alpha",null,"Studio",[],Icon("Star","Yellow")),Picture("Beta","file:///x","Studio")],"2")],[],null,4,"contain","3/2")',
+    options,
+  );
+  const screen = OpenUIScreen({ program, onIntent: vi.fn() });
+  expect(screen.props).toMatchObject({ columns: 4, fit: "contain", aspectRatio: "3/2" });
+  expect(
+    descendants(screen)
+      .filter((e) => name(e) === "Item")
+      .map((e) => e.props.content),
+  ).toEqual([
+    { source: "star", tintColor: "yellow" },
+    { source: "image", tintColor: "blue" },
+  ]);
 });

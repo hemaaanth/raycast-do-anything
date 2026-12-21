@@ -1,0 +1,50 @@
+{
+  "success": true,
+  "data": {
+    "company": {
+      "name": "Vercel",
+      "legal_name": "Vercel Inc.",
+      "domain": "vercel.com",
+      "region": "California",
+      "short_description": "Vercel provides AI-native cloud infrastructure and developer tools—including v0, Next.js, and the AI Cloud—that let developers and enterprises build, secure, and scale intelligent web applications.",
+      "operating_status": "active",
+      "founded_date": null,
+      "acquired": false,
+      "num_employees": "251-500",
+      "linkedin": "https://www.linkedin.com/company/vercel",
+      "twitter": "https://x.com/vercel",
+      "ipo_status": "private",
+      "num_funding_rounds": 6,
+      "num_investors": 21,
+      "total_raised": 863000000,
+      "latest_valuation_usd": 9300000000,
+      "latest_valuation_date": "2025-09-30T15:04:26.000Z",
+      "industries": [
+        { "permalink": "artificial-intelligence", "name": "Artificial Intelligence (AI)" },
+        { "permalink": "cloud-infrastructure", "name": "Cloud Infrastructure" },
+        { "permalink": "developer-platform", "name": "Developer Platform" },
+        { "permalink": "software", "name": "Software" },
+        { "permalink": "web-development", "name": "Web Development" }
+      ],
+      "latest_deal": {
+        "type": "SERIES_F",
+        "total_round_raised": 300000000,
+        "date": "2025-09-30T15:04:26.000Z",
+        "financings": [{ "type": "SERIES_F", "size_usd": 300000000, "size_native": 300000000, "currency": "usd" }],
+        "articles": [
+          {
+            "link": "https://www.businesswire.com/news/home/20250930898216/en/Vercel-Closes-Series-F-at-%249.3B-Valuation-to-Scale-the-AI-Cloud",
+            "date": "2025-09-30T15:04:26+00:00",
+            "is_primary": true
+          },
+          {
+            "link": "https://iaparahoy.com/noticia/17565-vercel-la-empresa-fundada-por-un-argentino-que-crece-con-la-infraestructura-de-la-ia",
+            "date": "2026-12-09T13:53:11+00:00",
+            "is_primary": false
+          }
+        ]
+      }
+    }
+  },
+  "meta": { "page": 0, "page_size": 1 }
+}

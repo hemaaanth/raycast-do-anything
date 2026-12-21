@@ -86,7 +86,22 @@ export async function evaluate(program: string | ParsedProgram, options: Evaluat
   }
   signal?.throwIfAborted();
   const root = bounded(() => evaluateRoot(parsed, { ctx, library, store: null }));
-  const warnings = parsed.meta.errors.map((e) => "Could not show " + (e.component || "part of this answer"));
+  // The parser already omits null display nodes. Do not turn those omissions into error rows.
+  const optionalDisplay = new Set([
+    "Item",
+    "Picture",
+    "Meta",
+    "Tags",
+    "Tag",
+    "Icon",
+    "Accessory",
+    "Format",
+    "Link",
+    "Entry",
+  ]);
+  const warnings = parsed.meta.errors
+    .filter((e) => e.code !== "null-required" || !optionalDisplay.has(e.component ?? ""))
+    .map((e) => "Could not show " + (e.component || "part of this answer"));
   if (root && !["List", "Detail", "Grid", "Form"].includes(root.typeName))
     warnings.push("Use a List, Detail, Grid or Form as the screen.");
   return {

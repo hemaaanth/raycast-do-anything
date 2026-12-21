@@ -1,35 +1,16 @@
-import { Detail, Form, Grid, Icon, List } from "@raycast/api";
+import { Color, Detail, Form, Grid, Icon, List } from "@raycast/api";
 import type { ElementNode } from "@openuidev/lang-core";
 import { displayText, element, link, nodes, text } from "./values";
-import { displayMarkdown, isBillingLine, paneMarkdown, sanitizeMarkdown } from "./markdown";
+import { displayMarkdown, paneMarkdown, detailMarkdown } from "./markdown";
 import { panel, fieldPath, type ScreenProps } from "./actions";
 
-function metadataLabels(value: unknown) {
-  return nodes(value)
-    .filter((i) => i.typeName === "Meta" && !isBillingLine(text(i.props.title) + " " + text(i.props.value)))
-    .map(({ props }) => ({ title: displayText(props.title), text: displayText(props.value) || "—" }));
-}
-
-function metadata(labels: ReturnType<typeof metadataLabels>, overflow?: string[]) {
-  const Meta = overflow ? List.Item.Detail.Metadata : Detail.Metadata;
-  // Row accessories are plain text. Preserve fares and totals here, separate
-  // from the model's Markdown and from the app's own receipt labels.
-  const shown = new Set(labels.map((label) => label.text));
-  const extra = overflow?.filter((fact) => !shown.has(fact)) ?? [];
-  extra.forEach((fact, i) => labels.push({ title: i === 0 ? "Details" : "", text: fact }));
-  if (labels.length)
-    return (
-      <Meta>
-        {labels.map((label, i) => (
-          <Meta.Label key={i} {...label} />
-        ))}
-      </Meta>
-    );
-}
+import { metadata, metadataRows } from "./metadata";
+import { displayValue, valueText } from "./format";
+import { accessory, rowIcon } from "./visual";
 
 function field({ props: p }: ElementNode) {
   const id = text(p.id);
-  const shared = { id, title: displayText(p.title) || id };
+  const shared = { id, title: displayValue(p.title) || id };
   switch (p.kind) {
     case "dropdown": {
       const choices = Array.isArray(p.choices) ? [...new Set(p.choices.map(text).filter(Boolean))] : [];
@@ -57,7 +38,7 @@ export function OpenUIScreen(props: ScreenProps) {
   const { program, error } = props;
   const { root, replay, warnings } = program;
   const p = root?.props ?? {};
-  const title = (replay ? "Replay · " : "") + (displayText(p.title) || "Do Anything");
+  const title = (replay ? "Replay · " : "") + (displayValue(p.title) || "Do Anything");
   const isLoading = !error && (props.isLoading ?? program.isLoading);
   const shared = { navigationTitle: title, isLoading };
   const actions = nodes(p.actions);
@@ -70,12 +51,12 @@ export function OpenUIScreen(props: ScreenProps) {
       </List>
     );
   if (root.typeName === "Detail") {
-    const markdown = sanitizeMarkdown(text(p.markdown));
+    const markdown = detailMarkdown(p);
     return (
       <Detail
         {...shared}
         markdown={displayMarkdown(markdown) || (isLoading ? "" : "No details available")}
-        metadata={metadata(metadataLabels(p.metadata))}
+        metadata={metadata(metadataRows(p.metadata))}
         actions={panel(props, actions, markdown ? { type: "copy", text: markdown } : undefined)}
       />
     );
@@ -104,9 +85,10 @@ export function OpenUIScreen(props: ScreenProps) {
     (i.typeName === "Section" ? nodes(i.props.items) : [i]).some((row) => element(row.props.detail)),
   );
   function row({ typeName, props: p }: ElementNode, index: number) {
-    const rawTitle = text(p.title) || "Untitled";
+    const rawTitle = valueText(p.title);
+    if (!rawTitle && (typeName === "Item" || typeName === "Picture")) return null;
     const title = displayText(rawTitle);
-    const subtitle = displayText(p.subtitle) || undefined;
+    const subtitle = displayValue(p.subtitle) || undefined;
     const detail = element(p.detail) ? p.detail.props : undefined;
     const local = [...nodes(p.actions), ...nodes(detail?.actions), ...actions];
     if (isGrid) {
@@ -116,30 +98,35 @@ export function OpenUIScreen(props: ScreenProps) {
           key={index}
           title={title}
           subtitle={subtitle}
-          content={url || Icon.Image}
+          content={url || rowIcon(p.icon) || { source: Icon.Image, tintColor: Color.Blue }}
           actions={panel(props, local, url ? { type: "open_url", url } : undefined)}
         />
       );
     }
-    const icon = text(p.icon);
-    const facts = Array.isArray(p.accessories) ? p.accessories.map(displayText).filter(Boolean) : [];
-    const visible = showDetail ? facts.filter((fact) => /^.{1,12}$/.test(fact)).slice(0, 1) : facts.slice(0, 3);
+    const accessories = Array.isArray(p.accessories) ? p.accessories.map(accessory).filter((a) => a !== undefined) : [];
+    const facts = accessories.map((a) => a.label);
+    const visible = showDetail
+      ? accessories.filter((a) => /^.{1,12}$/.test(a.label)).slice(0, 1)
+      : accessories.slice(0, 3);
     let pane;
     if (showDetail) {
       const body = text(detail?.markdown) || subtitle || title;
       const summary = subtitle && subtitle !== body && !facts.includes(subtitle) ? subtitle : "";
-      const labels = metadataLabels(detail?.metadata);
+      const rows = metadataRows(detail?.metadata);
+      const labels = rows.filter((row) => row.kind === "label");
       const markdown = paneMarkdown([body, summary].filter(Boolean).join("\n\n"), labels);
-      const overflow = [...new Set(facts)].filter((fact) => !visible.includes(fact) && fact !== markdown);
-      pane = <List.Item.Detail markdown={markdown || "No details available"} metadata={metadata(labels, overflow)} />;
+      const overflow = [...new Set(facts)].filter(
+        (fact) => !visible.some((a) => a.label === fact) && fact !== markdown,
+      );
+      pane = <List.Item.Detail markdown={markdown || "No details available"} metadata={metadata(rows, overflow)} />;
     }
     return (
       <List.Item
         key={index}
         title={typeName === "Item" ? title : "Unsupported item · " + title}
         subtitle={showDetail ? undefined : subtitle}
-        icon={Object.hasOwn(Icon, icon) ? Icon[icon as keyof typeof Icon] : link(icon)}
-        accessories={visible.map((text) => ({ text }))}
+        icon={rowIcon(p.icon)}
+        accessories={visible.map((a) => a.props)}
         actions={panel(props, local, { type: "copy", text: rawTitle })}
         detail={pane}
       />
@@ -148,19 +135,31 @@ export function OpenUIScreen(props: ScreenProps) {
   const children = items.map((node, i) => {
     if (node.typeName !== "Section") return row(node, i);
     const Section = isGrid ? Grid.Section : List.Section;
+    const children = nodes(node.props.items).map(row).filter(Boolean);
+    if (!children.length) return null;
     return (
-      <Section key={i} title={displayText(node.props.title)}>
-        {nodes(node.props.items).map(row)}
+      <Section key={i} title={displayValue(node.props.title)} subtitle={displayValue(node.props.subtitle) || undefined}>
+        {children}
       </Section>
     );
   });
-  if (isGrid)
+  if (isGrid) {
+    const ratios: Grid.AspectRatio[] = ["1", "3/2", "2/3", "4/3", "3/4", "16/9", "9/16"];
+    const ratio = ratios.find((r) => r === p.aspectRatio) ?? "4/3";
+    const columns =
+      typeof p.columns === "number" && Number.isInteger(p.columns) ? Math.min(8, Math.max(1, p.columns)) : 3;
     return (
-      <Grid {...shared}>
+      <Grid
+        {...shared}
+        columns={columns}
+        fit={p.fit === "contain" ? Grid.Fit.Contain : Grid.Fit.Fill}
+        aspectRatio={ratio}
+      >
         <Grid.EmptyView {...empty} />
         {children}
       </Grid>
     );
+  }
   return (
     <List {...shared} isShowingDetail={showDetail}>
       <List.EmptyView {...empty} />

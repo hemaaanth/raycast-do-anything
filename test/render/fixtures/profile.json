@@ -1,0 +1,37 @@
+{
+  "data": {
+    "name": "Vercel",
+    "legalName": "Vercel",
+    "domain": "vercel.com",
+    "description": "Vercel is a technology company that provides a platform for frontend developers to build, preview, and ship websites and applications efficiently.",
+    "foundedYear": 2015,
+    "logo": "https://logos.hunter.io/vercel.com",
+    "ticker": null,
+    "metrics": { "employeesCount": 1026, "marketCap": null, "raised": 863000000, "annualRevenue": null },
+    "tech": [
+      "amazon-s3",
+      "amazon-web-services",
+      "aws-cloudformation",
+      "bash",
+      "cloudflare",
+      "datadog",
+      "gatsby",
+      "go",
+      "google-cloud-platform",
+      "google-workspace",
+      "grafana",
+      "hsts",
+      "java",
+      "javascript"
+    ],
+    "fundingRounds": [
+      { "date": "2020-04-21", "type": "Series A", "amount": "$21000000", "investors": [] },
+      { "date": "2020-12-16", "type": "Series B", "amount": "$40000000", "investors": [] },
+      { "date": "2021-06-23", "type": "Series C", "amount": "$102000000", "investors": [] },
+      { "date": "2021-11-23", "type": "Series D", "amount": "$150000000", "investors": [] },
+      { "date": "2024-05-16", "type": "Series E", "amount": "$250000000" },
+      { "date": "2025-10-30", "type": "Series F", "amount": "$300000000", "investors": [] }
+    ]
+  },
+  "meta": { "domain": "vercel.com" }
+}
