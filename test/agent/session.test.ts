@@ -802,10 +802,10 @@ it.each([1, 2])("repairs a plan covering only %i of three searches before the fi
   expect(events.some((e) => e.type === "program")).toBe(true);
 });
 
-it("rechecks a broad request even when the model began with only one search", async () => {
+it.each(["dossier", "overview"])("rechecks a broad %s even when the model began with only one search", async (kind) => {
   const { session, calls, runner } = setup(
     [discover, inspect(surf), { action: "run", runs: [reads[0]] }, ...batchActions(reads), brief(reads)],
-    "Prepare a dossier on local activities",
+    `Local activities ${kind}`,
   );
   const events = await collect(session, true);
   expect(calls[3].messages.at(-1)!.content).toContain("missing facts");
@@ -822,6 +822,83 @@ it("reviews coverage once when one tool supplies multiple facts", async () => {
   expect(events.some((e) => e.type === "program")).toBe(true);
   expect(calls).toHaveLength(5);
   expect(runner).toHaveBeenCalledOnce();
+});
+
+it.each(["cheaper", "unusable", "none", "threshold", "offline"] as const)(
+  "checks a dominant read once before approval and preserves the other reads (%s)",
+  async (scenario) => {
+    const original = [{ ...reads[0], tool: surf.provider + "/premium" }, ...reads.slice(1)];
+    const final = scenario === "cheaper" ? reads : original;
+    const hasCandidate = scenario === "cheaper" || scenario === "unusable";
+    const { session, client, calls, makeQueryRunner } = setup([
+      ...batchActions(original),
+      ...(hasCandidate ? [inspect(surf), { action: "run", runs: final }] : []),
+      brief(final),
+    ]);
+    const [standard, places, conditions, higher, boundary, write] = await Promise.all(
+      [surf, maps, weather, createInbox, sms, imessage].map((t) => client.inspect(t.provider, t.endpoint)),
+    );
+    // Reuse fixture prices so the real classifier and total calculation stay in the path.
+    const premium = { ...standard, endpoint: "/premium", price: (scenario === "threshold" ? boundary : higher).price };
+    const options = [premium, places, conditions];
+    vi.mocked(client.discover)
+      .mockResolvedValueOnce([premium])
+      .mockResolvedValueOnce([places])
+      .mockResolvedValueOnce([conditions])
+      .mockResolvedValue([...options, write, ...(hasCandidate ? [standard] : [])]);
+    if (scenario === "offline") vi.mocked(client.discover).mockRejectedValueOnce(new monidApi.MonidError("NETWORK"));
+    const inspections = vi
+      .spyOn(client, "inspect")
+      .mockImplementation(async (provider, endpoint) =>
+        [...options, standard].find((t) => id(t) === provider + endpoint)!,
+      );
+    const events = await collect(session, true);
+    const approvals = events.filter((e) => e.type === "confirm_needed");
+    if (scenario === "offline") {
+      expect(events.find((e) => e.type === "error")?.code).toBe("NETWORK");
+      expect(events).toContainEqual(expect.objectContaining({ kind: "discover", status: "failed", tool: id(premium) }));
+      expect(approvals).toHaveLength(0);
+      expect(makeQueryRunner).not.toHaveBeenCalled();
+      return;
+    }
+    expect(approvals).toHaveLength(1);
+    expect(approvals[0].runs.map((r) => id(r.tool))).toEqual(final.map((r) => r.tool));
+    expect(approvals[0].totalMaxCostMicros).toBe(
+      maxCostFor((scenario === "cheaper" ? standard : premium).price) +
+        maxCostFor(places.price) +
+        maxCostFor(conditions.price),
+    );
+    expect(makeQueryRunner.mock.calls.map(([c]) => c.query.tool)).toEqual(final.map((r) => r.tool));
+    expect(client.discover).toHaveBeenCalledTimes(scenario === "threshold" ? 3 : 4);
+    if (scenario !== "threshold") {
+      expect(client.discover).toHaveBeenLastCalledWith(reads[0].purpose, expect.objectContaining({ limit: 12 }));
+    }
+    expect(inspections).toHaveBeenCalledTimes(hasCandidate ? 4 : 3);
+    expect(calls).toHaveLength(hasCandidate ? 6 : 4);
+    if (hasCandidate) {
+      const comparison = calls[3].messages.at(-1)!.content;
+      const { untrusted_data } = JSON.parse(comparison.split("\n").at(-1)!);
+      expect(JSON.parse(untrusted_data).discovered).toMatchObject([
+        { replacing: id(premium), tools: [{ tool: id(standard) }] },
+      ]);
+    }
+    expect(events.some((e) => e.type === "program")).toBe(true);
+  },
+);
+
+it("keeps screen examples out of the discovery, inspection and initial run decisions", async () => {
+  const { session, calls } = scriptedReads();
+  await collect(session, true);
+  expect(calls).toHaveLength(4);
+  for (const call of calls.slice(0, 3)) {
+    expect(call.system).not.toContain("## Examples");
+    expect(call.system).not.toContain("·");
+  }
+  const observation = JSON.parse(calls[2].messages.at(-1)!.content);
+  const { inspected } = JSON.parse(observation.untrusted_data);
+  expect(inspected.map((item: { tool: string }) => item.tool)).toEqual(reads.map((read) => read.tool));
+  expect(inspected.every((item: { inputSchema?: object }) => item.inputSchema)).toBe(true);
+  expect(calls[3].system).toContain("## Component Signatures");
 });
 
 it("approves three parallel reads once, records each receipt and validates a three-Query screen", async () => {

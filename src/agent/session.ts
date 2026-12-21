@@ -5,14 +5,14 @@ import { formatMicros } from "../core/ledger";
 import { MonidError } from "../core/monid";
 import { evaluate, parseProgram, OpenUIError } from "../openui";
 import { bounded } from "../openui/parse";
-import { AgentError, prepareInput, modelTool } from "./gates";
+import { AgentError, prepareInput, modelTool, requiresOwnerApproval } from "./gates";
 import { instructions, groupObservation, recentHistory, turn } from "./protocol";
-import type { AgentRequest, AgentDeps, AgentSession, AgentEvent, Message } from "./types";
+import type { AgentRequest, AgentDeps, AgentSession, AgentEvent, ConfirmRun, Message } from "./types";
 
 function priceLabel(tool: ToolDescriptor) {
   const price = classifyPrice(tool.price);
   if (price.kind === "unsupported") return "Unsupported pricing";
-  if (price.kind === "estimate") return "Estimated price, billed per result · " + formatMicros(price.unitPriceMicros);
+  if (price.kind === "estimate") return `Estimated price, billed per result: ${formatMicros(price.unitPriceMicros)}`;
   return "Price: " + formatMicros(price.amountMicros) + " per call";
 }
 
@@ -24,6 +24,43 @@ function comparePrice(left: ToolDescriptor, right: ToolDescriptor) {
   if (b.kind === "unsupported") return -1;
   if (a.kind === "exact") return b.kind === "exact" ? a.amountMicros - b.amountMicros : -1;
   return b.kind === "estimate" ? a.unitPriceMicros - b.unitPriceMicros : 1;
+}
+
+function candidates(list: ToolDescriptor[], discovered: Map<string, ToolDescriptor>, found = new Set<string>()) {
+  return list.toSorted(comparePrice).flatMap((t) => {
+    const tool = t.provider + t.endpoint;
+    const price = classifyPrice(t.price);
+    if (price.kind === "unsupported" || found.has(tool)) return [];
+    discovered.set(tool, t);
+    found.add(tool);
+    return [
+      {
+        tool,
+        description: (modelTool(t).description || t.title).replace(/\s+/g, " ").trim().slice(0, 140),
+        price:
+          price.kind === "exact"
+            ? `exact ${formatMicros(price.amountMicros)} per call`
+            : `estimate ${formatMicros(price.unitPriceMicros)} per result`,
+        p50Ms: t.p50Ms,
+      },
+    ];
+  });
+}
+
+// A search threshold only. The approval and all cost fields use inspected prices.
+const comparisonThresholdMicros = 20_000;
+
+// Compare a dominant read once, using the group label rather than argument values.
+function priceCheck(runs: ConfirmRun[], total: number, searches: Set<string>) {
+  if (runs.length < 2) return;
+  const costly = runs.find(
+    (r) => r.maxCostMicros > comparisonThresholdMicros && r.maxCostMicros > total - r.maxCostMicros,
+  );
+  if (!costly) return;
+  const query = [costly.purpose, costly.tool.title, costly.tool.description]
+    .map((s) => s?.trim().slice(0, 140))
+    .find((s) => s && !searches.has(s.toLowerCase()));
+  if (query) return { query, tool: costly.tool.provider + costly.tool.endpoint, maxCostMicros: costly.maxCostMicros };
 }
 
 // OpenUI stores actions in conditional expressions as Comp nodes until evaluation.
@@ -140,9 +177,11 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
     const inspected = new Map<string, ToolDescriptor>();
     const seed: Record<string, QueryResult> = {};
     const executed = new Set<string>();
-    const broadRequest = /\b(?:dossier|comparison|brief\s+(?:for|on|about|covering))\b/i.test(input.request);
+    const broadRequest = /\b(?:dossier|overview|comparison|brief\s+(?:for|on|about|covering))\b/i.test(input.request);
     let plannedFacts = 1;
     let reviewedCoverage = false;
+    let reviewedPrice = false;
+    const searches = new Set<string>();
     let inputRepairs = 0,
       renderRepairs = 0,
       protocolRepairs = 0;
@@ -152,11 +191,10 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
       const tools = [...inspected.values()];
       let action;
       try {
-        action = yield* turn(
-          deps.llm,
-          { system: instructions(tools, deps.now()), messages: [...messages], signal },
-          id,
-        );
+        // Discovery and inspection already supply the planning data. Keep screen
+        // examples out of tool choice and include them for rendering and repairs.
+        const system = instructions(executed.size || renderRepairs ? tools : [], deps.now());
+        action = yield* turn(deps.llm, { system, messages: [...messages], signal }, id);
       } catch (error) {
         if (error instanceof AgentError && error.code === "MALFORMED_OUTPUT" && !protocolRepairs++) {
           messages.push({
@@ -187,6 +225,7 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
       if (action.action === "fail") throw new AgentError("FAILED", action.reason);
       const kind = action.action;
       let dispatched = false;
+      let comparing: { id: string; tool: string } | undefined;
       const progress = (
         status: "active" | "done" | "failed",
         label: string,
@@ -209,30 +248,14 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
         if (action.action === "discover") {
           yield progress("active", "Finding tools");
           const queries = [...new Set(action.queries)];
+          for (const query of queries) searches.add(query.toLowerCase());
           const lists = await Promise.all(queries.map((q) => deps.monid.discover(q, { limit: 12, signal })));
           // A narrower follow-up search must not erase the original research plan.
           plannedFacts = Math.max(plannedFacts, queries.length);
           const found = new Set<string>();
           const groups = lists.map((list, i) => ({
             query: queries[i],
-            tools: list.toSorted(comparePrice).flatMap((t) => {
-              const tool = t.provider + t.endpoint;
-              const price = classifyPrice(t.price);
-              if (price.kind === "unsupported" || found.has(tool)) return [];
-              discovered.set(tool, t);
-              found.add(tool);
-              return [
-                {
-                  tool,
-                  description: (modelTool(t).description || t.title).replace(/\s+/g, " ").trim().slice(0, 140),
-                  price:
-                    price.kind === "exact"
-                      ? `exact ${formatMicros(price.amountMicros)} per call`
-                      : `estimate ${formatMicros(price.unitPriceMicros)} per result`,
-                  p50Ms: t.p50Ms,
-                },
-              ];
-            }),
+            tools: candidates(list, discovered, found),
           }));
           messages.push({ role: "user", content: groupObservation("discovered", groups) });
           yield progress("done", `Found ${found.size} tool${found.size === 1 ? "" : "s"}`);
@@ -294,6 +317,33 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
           });
           continue;
         }
+        const review = !reviewedPrice && !executed.size && priceCheck(runs, totalMaxCostMicros, searches);
+        if (review) {
+          reviewedPrice = true;
+          const { query, tool } = review;
+          comparing = { id: id + ":price", tool };
+          const check = { type: "step" as const, kind: "discover" as const, ...comparing };
+          yield { ...check, status: "active", label: "Checking lower prices" };
+          const list = await deps.monid.discover(query, { limit: 12, signal });
+          // A per-result rate alone cannot establish a lower total for the same work.
+          const alternatives = list.filter((t) => {
+            if (requiresOwnerApproval(t) || inspected.has(t.provider + t.endpoint)) return false;
+            const price = classifyPrice(t.price);
+            return price.kind === "exact" && price.amountMicros < review.maxCostMicros;
+          });
+          const choices = candidates(alternatives, discovered);
+          comparing = undefined;
+          yield { ...check, status: "done", label: "Checked lower prices" };
+          if (choices.length) {
+            messages.push({
+              role: "user",
+              content:
+                "Nothing ran. This second search is for the most expensive read. Compare the results with the original candidates. Inspect only the cheapest suitable alternative. If none fits, keep the original. Resubmit all groups together without another search.\n" +
+                groupObservation("discovered", [{ query, replacing: tool, tools: choices }]),
+            });
+            continue;
+          }
+        }
         if (needsApproval) {
           const approval = new Promise<boolean>((resolve) => {
             pending = { id, resolve };
@@ -314,11 +364,15 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
         }
       } catch (error) {
         if (dispatched) throw error;
+        if (comparing) {
+          yield { ...progress("failed", "Price check failed"), ...comparing, kind: "discover" };
+          throw error;
+        }
         const tool =
           (error instanceof AgentError ? error.tool : undefined) ??
           (action.action === "run" ? action.runs.map((r) => r.tool).join(", ") : undefined);
         const reason = error instanceof Error ? error.message : "Check the tool input.";
-        const detail = tool ? tool + " · " + reason : reason;
+        const detail = tool ? `Check ${tool}. ${reason}` : reason;
         if (kind === "run") {
           // No runner started. Keep the reason in the recording without marking a tool as failed.
           if (error instanceof AgentError && error.code === "DECLINED") throw error;

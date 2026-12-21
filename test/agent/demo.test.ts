@@ -15,7 +15,7 @@ import search from "./fixtures/r-surf-search-web.json";
 const demos = [
   {
     request: "Nonstop flights New York to San Francisco on Dec 28",
-    title: "New York to San Francisco · Dec 28",
+    title: "New York to San Francisco",
     kind: "List",
     inspect: flight,
     args: {
@@ -31,7 +31,7 @@ const demos = [
     price: 0,
     result: schedule,
     rows: schedule.data.trips.map((t) => t.slices[0].segments[0].flight_number),
-    list: '@Each(q.trips, "t", Item(t.slices[0].segments[0].flight_number, t.slices[0].segments[0].depart.time_local + " · " + t.cabin_class))',
+    list: '@Each(q.trips, "t", Item(t.slices[0].segments[0].flight_number, t.slices[0].segments[0].depart.time_local, null, [Tag(t.cabin_class)]))',
     tile: '@Each(q.trips, "t", Entry(t.slices[0].segments[0].flight_number, t.cabin_class, t.slices[0].segments[0].flight_number + "-" + t.cabin_class))',
   },
   {
@@ -108,22 +108,33 @@ tile = Tile("${demo.kind}", ${tile})`;
   expect(history[0].content).not.toContain("reportedCostMicros");
 });
 
-it("asks for independent reads in one batch and leaves screen design to OpenUI", () => {
+it("plans broad research from the request without prescribing a subject or a set of fields", () => {
   const prompt = instructions([], 0);
+  expect(prompt).toContain("dossier, brief, comparison or overview");
+  expect(prompt).toContain("default to three distinct groups");
+  expect(prompt).toContain("a fourth only when the user asks for more depth");
+  expect(prompt).toMatch(/defining facts.*financial measures.*distinguishing features.*recent developments/);
+  expect(prompt).toContain("one discover query per group");
+  expect(prompt).toContain("Cover each group with one read");
   expect(prompt).toContain("discover together, inspect together");
-  expect(prompt).toContain("ONE run action");
-  expect(prompt).toContain("one discover query per kind of fact");
-  expect(prompt).toContain("total raised, valuation, latest round, investors");
-  expect(prompt).toContain("logo, headcount, tech stack");
-  expect(prompt).toContain("general web search");
-  expect(prompt).toContain("exact per-call prices over per-result estimates");
-  expect(prompt).toContain("Do not stop at the first match");
-  expect(prompt).toContain("covering every kind for one Confirm");
+  expect(prompt).toContain("ONE run action (1 to 4 entries) for one Confirm");
   expect(prompt).toContain("Inspect the cheapest matching tool first");
-  expect(prompt).toContain("only if inspect shows the cheaper one cannot answer");
+  expect(prompt).toContain("Inspect just one per group unless it proves unusable");
+  expect(prompt).toContain("If each group has an inexpensive match, go straight to run");
+  expect(prompt).toContain("Keep the other reads");
+  expect(prompt).toContain("exact per-call prices over per-result estimates");
   expect(prompt).toContain("require a price field in the results");
   expect(prompt).toContain("10 steps and 6 runs");
+  expect(prompt).not.toMatch(
+    /company|funding|valuation|investors|profile|headcount|logo|news|airport|flight|weather|forecast/i,
+  );
+});
+
+it("asks for specific purpose titles and one fact per field", () => {
+  const prompt = instructions([], 0);
+  expect(prompt).toContain("noun phrase naming the specific facts");
+  expect(prompt).toContain("one fact per display field");
+  expect(prompt).not.toContain("·");
   expect(prompt).toContain("Every tile must show a real Query value as text");
   expect(prompt).toContain("Never invent facts, prices, costs, recipients, receipts, units or unit symbols");
-  expect(prompt).not.toMatch(/forecast|weather|accessory/i);
 });
