@@ -488,6 +488,40 @@ it("repairs once and hides malformed model output", async () => {
     message: "The AI gave an answer the app could not read. Try again or pick another model.",
   });
 });
+it.each([
+  { label: "finishes an approved run that outlasts the agent budget", renderMs: 900, timeout: false },
+  { label: "times out a slow model turn on the remaining budget after approval", renderMs: 1_100, timeout: true },
+])("$label", async ({ renderMs, timeout }) => {
+  vi.useFakeTimers();
+  try {
+    const { session, deps, calls, client, kv } = setup([discover, inspect(weather), run(weather, paid), paidScreen]);
+    const stream = deps.llm.stream;
+    deps.llm.stream = async function* (request) {
+      if (calls.length === 0) vi.advanceTimersByTime(119_000);
+      if (calls.length === 3) vi.advanceTimersByTime(renderMs);
+      yield* stream(request);
+    };
+    deps.makeQueryRunner = (confirmation) => createQueryRunner({ client, kv, dailyCapMicros: 950, confirmation });
+    vi.spyOn(client, "run").mockImplementationOnce(async (_, options) => {
+      vi.advanceTimersByTime(20_000);
+      options?.signal?.throwIfAborted();
+      return { ...forecast, status: "COMPLETED" };
+    });
+
+    const events = await collect(session, true);
+    expect(events.find((e) => e.type === "receipt")?.receipt.runId).toBe(forecast.runId);
+    expect(calls).toHaveLength(4);
+    const error = events.find((e) => e.type === "error");
+    if (timeout) expect(error?.code).toBe("TIMEOUT");
+    else {
+      expect(error).toBeUndefined();
+      expect(events.some((e) => e.type === "program")).toBe(true);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("pauses the active timer while reading a form and a confirmation", async () => {
   vi.useFakeTimers();
   try {

@@ -261,7 +261,8 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
         const key = queryKey(query);
         if (executed.has(key)) throw new AgentError("INVALID_INPUT", "Already run. Render the existing result.");
         const idempotencyKey = randomUUID();
-        if (prepared.isSend || classification.kind === "estimate" || maxCostMicros > 0) {
+        const needsApproval = prepared.isSend || classification.kind === "estimate" || maxCostMicros > 0;
+        if (needsApproval) {
           const approval = new Promise<boolean>((resolve) => {
             pending = { id, resolve };
           });
@@ -277,13 +278,18 @@ export function startAgent(input: AgentRequest, deps: AgentDeps): AgentSession {
             idempotencyKey,
           };
           if (!(await approval)) throw new AgentError("DECLINED", "Run declined.");
-          resume();
         }
         signal.throwIfAborted();
         yield progress("active", "Running " + action.tool);
         signal.throwIfAborted();
-        const runner = deps.makeQueryRunner({ query, idempotencyKey, maxCostMicros, maxResults });
-        const result = await runner(query, { mode: "interactive", signal });
+        // Keep the agent timer paused through an approved run. The runner owns its deadline.
+        let result: QueryResult;
+        try {
+          const runner = deps.makeQueryRunner({ query, idempotencyKey, maxCostMicros, maxResults });
+          result = await runner(query, { mode: "interactive", signal });
+        } finally {
+          if (needsApproval) resume();
+        }
         executed.add(key);
         if (result.receipt) yield { type: "receipt", receipt: result.receipt };
         if (email) {
