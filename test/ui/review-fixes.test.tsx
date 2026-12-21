@@ -112,7 +112,7 @@ function fakeAgent() {
     approve(false);
   });
   async function* events(): AsyncGenerator<AgentEvent> {
-    yield { type: "confirm_needed", id: "r1" } as AgentEvent;
+    yield { type: "confirm_needed", id: "r1", runs: [{}], totalMaxCostMicros: 1000 } as AgentEvent;
     if (!(await approved)) {
       yield { type: "error", code: "DECLINED", message: "Run declined." };
       yield { type: "done" };

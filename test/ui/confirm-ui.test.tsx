@@ -198,12 +198,17 @@ describe("Confirm screen", () => {
 const confirmEvent = {
   type: "confirm_needed",
   id: "c1",
-  tool: weather,
-  input: { queryParams: { place: "New York", days: 3 } },
-  classification: { kind: "exact", amountMicros: 950 },
-  maxCostMicros: 950,
-  isSend: false,
-  idempotencyKey: "k",
+  runs: [
+    {
+      tool: weather,
+      input: { queryParams: { place: "New York", days: 3 } },
+      classification: { kind: "exact", amountMicros: 950 },
+      maxCostMicros: 950,
+      isSend: false,
+      idempotencyKey: "k",
+    },
+  ],
+  totalMaxCostMicros: 950,
 } as unknown as AgentEvent;
 
 const receipt = (status: Receipt["status"] = "COMPLETED") =>

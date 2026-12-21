@@ -1,6 +1,17 @@
 import { Action, ActionPanel, Color, Detail, Icon, Keyboard, List, useNavigation } from "@raycast/api";
 import type { ToolDescriptor, ToolInput } from "../core/contracts";
-import { confirmHeading, inputSummary, messagePreview, priceTag, runTitle, toolLook, toolName } from "./tools";
+import {
+  batchHeading,
+  batchRunTitle,
+  batchTag,
+  confirmHeading,
+  inputSummary,
+  messagePreview,
+  priceTag,
+  runTitle,
+  toolLook,
+  toolName,
+} from "./tools";
 import type { Budget } from "./useBudget";
 import {
   actionSentence,
@@ -25,6 +36,8 @@ export interface ConfirmProps {
   budget: Budget;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Inspect Details from a batch: its ↵ runs the whole batch, so it carries the batch's title. */
+  runLabel?: string;
 }
 
 /** The price notes Monid sent with the tool, as plain strings. */
@@ -137,6 +150,82 @@ export function ConfirmView(props: ConfirmProps) {
   );
 }
 
+/** One tool in a batch, with the price the agent will cap it at. */
+export interface BatchItem {
+  id: string;
+  tool: ToolDescriptor;
+  input: ToolInput;
+  purpose?: string;
+  price: RunnablePrice;
+}
+
+export interface BatchConfirmProps {
+  items: BatchItem[];
+  /** The batch's total cap, from the event. Never summed here. */
+  totalMicros: number;
+  budget: Budget;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+/**
+ * Several tools behind one decision. One row per tool, its price as a tag, the total in the section title.
+ * ↵ runs them all, once. ⌘I opens one tool's full details.
+ */
+export function BatchConfirmView(props: BatchConfirmProps) {
+  const { items, totalMicros, budget } = props;
+  const estimate = items.some((item) => item.price.kind === "estimate");
+  const run = batchRunTitle(items.length, totalMicros, estimate);
+  return (
+    <List
+      navigationTitle="Confirm"
+      filtering={false}
+      searchBarPlaceholder={`Press ↵ to run ${items.length} tools, Esc to cancel`}
+    >
+      <List.Section title={batchHeading(items.length, totalMicros, estimate)} subtitle={budgetLine(budget)}>
+        {items.map((item) => {
+          const look = toolLook(item.tool);
+          const tag = batchTag(item.price);
+          const details: ConfirmProps = {
+            tool: item.tool,
+            input: item.input,
+            price: item.price,
+            isSend: false,
+            budget,
+            onConfirm: props.onConfirm,
+            onCancel: props.onCancel,
+            runLabel: run,
+          };
+          return (
+            <List.Item
+              key={item.id}
+              id={item.id}
+              icon={{ source: Icon[look.icon], tintColor: Color[look.tint] }}
+              title={toolName(item.tool)}
+              subtitle={item.purpose || inputSummary(item.input) || undefined}
+              accessories={[
+                { tag: { value: tag.value, color: Color[tag.tint] }, tooltip: priceTooltip(item.price, item.tool) },
+              ]}
+              actions={
+                <ActionPanel>
+                  <Action title={run} icon={Icon.CheckCircle} onAction={props.onConfirm} />
+                  <Action.Push
+                    title="Inspect Details"
+                    icon={Icon.Eye}
+                    shortcut={{ modifiers: ["cmd"], key: "i" }}
+                    target={<ConfirmDetails {...details} />}
+                  />
+                  <Action title="Cancel" icon={Icon.XMarkCircle} onAction={props.onCancel} />
+                </ActionPanel>
+              }
+            />
+          );
+        })}
+      </List.Section>
+    </List>
+  );
+}
+
 /** ⌘I: the full picture. Every input row, the whole message, Monid's notes and the budget. */
 function ConfirmDetails(props: ConfirmProps) {
   const { pop } = useNavigation();
@@ -174,7 +263,7 @@ function ConfirmDetails(props: ConfirmProps) {
       actions={
         <ActionPanel>
           <Action
-            title={runTitle(price, tool, isSend)}
+            title={props.runLabel ?? runTitle(price, tool, isSend)}
             icon={Icon.CheckCircle}
             onAction={() => {
               pop();

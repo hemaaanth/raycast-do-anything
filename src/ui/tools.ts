@@ -4,7 +4,7 @@ import type { Color, Icon } from "@raycast/api";
 import type { Receipt, ToolDescriptor, ToolInput } from "../core/contracts";
 import { formatMicros } from "../core/ledger";
 import type { RunnablePrice } from "./ConfirmView";
-import type { ConfirmEvent, SessionState, StepEvent } from "./session";
+import { runStepIds, type ConfirmRun, type SessionState, type StepEvent } from "./session";
 import { inputRows, isPending, messageRows, subjectOf, truncate } from "./wording";
 
 type ToolLike = Pick<ToolDescriptor, "provider" | "endpoint"> & Partial<Pick<ToolDescriptor, "title" | "categories">>;
@@ -119,6 +119,27 @@ export function runTitle(price: RunnablePrice, tool: ToolLike, isSend: boolean):
   return `${verb} (about ${formatMicros(price.maxCostMicros)})`;
 }
 
+/** A batch row's price tag: the exact price, "Free" for $0, or "up to $X" for an estimate. */
+export function batchTag(price: RunnablePrice): { value: string; tint: "Green" | "Blue" | "Orange" } {
+  if (price.kind === "estimate") return { value: `up to ${formatMicros(price.maxCostMicros)}`, tint: "Orange" };
+  return price.maxCostMicros === 0 ? { value: "Free", tint: "Green" } : { value: price.short, tint: "Blue" };
+}
+
+function totalText(totalMicros: number, estimate: boolean) {
+  if (totalMicros === 0) return "Free";
+  return estimate ? `up to ${formatMicros(totalMicros)}` : formatMicros(totalMicros);
+}
+
+/** "3 tools · Total $0.0709". The total is the event's, never summed in the UI. */
+export function batchHeading(count: number, totalMicros: number, estimate: boolean) {
+  return `${count} tools · Total ${totalText(totalMicros, estimate)}`;
+}
+
+/** "Run 3 Tools · $0.0709". */
+export function batchRunTitle(count: number, totalMicros: number, estimate: boolean) {
+  return `Run ${count} Tools · ${totalText(totalMicros, estimate)}`;
+}
+
 /** The toast title the moment ↵ is pressed. */
 export function runningTitle(tool: ToolLike, isSend: boolean): string {
   if (!isSend) return `Running ${toolName(tool)}…`;
@@ -160,6 +181,10 @@ export interface WorkRow {
   title: string;
   subtitle?: string;
   active: boolean;
+  /** A finished run's real cost, or why it failed. */
+  tag?: { value: string; tint: keyof typeof Color };
+  /** Quiet text after the tag, such as how long the run took. */
+  note?: string;
 }
 
 const kindIcon: Record<StepEvent["kind"], keyof typeof Icon> = {
@@ -182,51 +207,95 @@ function prettyDetail(detail?: string) {
   return tool ? toolName(tool) : detail;
 }
 
-/** The row for an approved run, built from what Confirm showed. */
+/** "820 ms", "14.2 s". */
+export function formatMs(ms: number) {
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+/** The cost a finished run reports: "$0.06", "Free", or "Cost not reported". Never a guess. */
+export function costTag(micros: number | null | undefined): NonNullable<WorkRow["tag"]> {
+  if (micros === null || micros === undefined) return { value: "Cost not reported", tint: "SecondaryText" };
+  return { value: micros === 0 ? "Free" : formatMicros(micros), tint: "Green" };
+}
+
+type RunLike = Pick<ConfirmRun, "tool" | "input" | "isSend"> & { id: string; purpose?: string };
+
+/**
+ * The row for an approved run, built from what Confirm showed.
+ * In a batch the title and subtitle are the Confirm row's, so the row stays in place and only its state changes.
+ */
 export function runRow(
-  confirm: Pick<ConfirmEvent, "id" | "tool" | "input" | "isSend">,
+  run: RunLike,
   status: StepEvent["status"],
+  options: { step?: StepEvent; receipt?: Receipt; batch?: boolean } = {},
 ): WorkRow {
-  const name = toolName(confirm.tool);
-  const base = { id: confirm.id, subtitle: inputSummary(confirm.input) || undefined };
+  const { step, receipt, batch } = options;
+  const name = toolName(run.tool);
+  const subtitle = (batch && run.purpose) || inputSummary(run.input) || undefined;
+  const base = { id: run.id, subtitle };
+  const note = step?.ms !== undefined ? formatMs(step.ms) : undefined;
   if (status === "done")
     return {
       ...base,
       icon: "CheckCircle",
       tint: "Green",
-      title: confirm.isSend ? `Sent with ${name}` : `Ran ${name}`,
+      title: batch ? name : run.isSend ? `Sent with ${name}` : `Ran ${name}`,
       active: false,
+      tag: costTag(step?.costMicros ?? receipt?.reportedCostMicros),
+      note,
     };
-  if (status === "failed") return { ...base, icon: "XMarkCircle", tint: "Red", title: `${name} Failed`, active: false };
-  const look = toolLook(confirm.tool);
+  if (status === "failed")
+    return {
+      ...base,
+      icon: "XMarkCircle",
+      tint: "Red",
+      title: batch ? name : `${name} Failed`,
+      subtitle: step?.detail ? truncate(prettyDetail(step.detail) ?? step.detail, 60) : subtitle,
+      active: false,
+      tag: { value: "Failed", tint: "Red" },
+      note,
+    };
+  const look = toolLook(run.tool);
   return {
     ...base,
     icon: look.icon,
     tint: look.tint,
-    title: confirm.isSend ? `Sending with ${name}` : `Running ${name}`,
+    title: batch ? name : run.isSend ? `Sending with ${name}` : `Running ${name}`,
     active: true,
   };
 }
 
 /**
- * The Working list, icon first. The approved run's row is built from the Confirm event itself,
- * so it shows "Running <Tool>" in the same frame as the key press, before the agent's next step arrives.
+ * The Working list, icon first. The approved runs' rows are built from the Confirm event itself,
+ * so they show in the same frame as the key press, in Confirm order, before the agent's next step arrives.
+ * Discover, inspect and render steps stay as quiet rows above and below.
  */
 export function workingRows(state: SessionState): WorkRow[] {
   const approved = state.confirm?.decision === "approved" ? state.confirm : undefined;
-  const receipt = approved && state.receipts.find((r) => r.at > approved.at);
-  const rows: WorkRow[] = state.steps.map((step) => {
-    if (approved && step.id === approved.id) {
-      // The receipt is the truth: it ends the run row even before the agent's "done" step.
-      return runRow(approved, receipt ? (receiptFailed(receipt) ? "failed" : "done") : step.status);
+  const ids = approved ? runStepIds(approved) : [];
+  const batch = ids.length > 1;
+  const receipt = approved && !batch ? state.receipts.find((r) => r.at > approved.at) : undefined;
+  const runRows = () =>
+    approved!.runs.map((run, index) => {
+      const step = state.steps.find((item) => item.id === ids[index]);
+      // For one run the receipt is the truth: it ends the run row even before the agent's "done" step.
+      const status = receipt ? (receiptFailed(receipt) ? "failed" : "done") : (step?.status ?? "active");
+      return runRow({ ...run, id: ids[index] }, status, { step, receipt, batch });
+    });
+  const rows: WorkRow[] = [];
+  let placed = false;
+  for (const step of state.steps) {
+    if (ids.includes(step.id)) {
+      if (!placed) rows.push(...runRows());
+      placed = true;
+      continue;
     }
     const base = { id: step.id, title: prettyLabel(step.label), subtitle: prettyDetail(step.detail) };
-    if (step.status === "done") return { ...base, icon: "CheckCircle", tint: "Green", active: false };
-    if (step.status === "failed") return { ...base, icon: "XMarkCircle", tint: "Red", active: false };
-    return { ...base, icon: kindIcon[step.kind], tint: "Blue", active: true };
-  });
-  if (approved && !rows.some((row) => row.id === approved.id))
-    rows.push(runRow(approved, receipt ? (receiptFailed(receipt) ? "failed" : "done") : "active"));
+    if (step.status === "done") rows.push({ ...base, icon: "CheckCircle", tint: "Green", active: false });
+    else if (step.status === "failed") rows.push({ ...base, icon: "XMarkCircle", tint: "Red", active: false });
+    else rows.push({ ...base, icon: kindIcon[step.kind], tint: "Blue", active: true });
+  }
+  if (approved && !placed) rows.push(...runRows());
   const ended = state.done || state.cancelled || !!state.error;
   if (!ended && !rows.some((row) => row.active))
     rows.push({

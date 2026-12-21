@@ -18,7 +18,7 @@ import type { AgentRequest } from "../agent/types";
 import type { Receipt } from "../core/contracts";
 import { formatMicros } from "../core/ledger";
 import { AnswerView } from "./AnswerView";
-import { ConfirmView, confirmMarkdown } from "./ConfirmView";
+import { BatchConfirmView, ConfirmView, confirmMarkdown } from "./ConfirmView";
 import { OwnerSetupView } from "./OwnerSetupView";
 import { DailyLimitView } from "./DailyLimitView";
 import { errorAction, errorMessage, errorTitle, overDailyLimit } from "./errors";
@@ -26,7 +26,17 @@ import { OwnerEmailSetupView } from "./OwnerEmailSetupView";
 import { isAgentMailSend } from "./plan";
 import { ReceiptView } from "./ReceiptView";
 import type { Services } from "./services";
-import { askFields, sessionView, type AskEvent, type ConfirmEvent, type StepEvent } from "./session";
+import {
+  askFields,
+  isBatch,
+  runStepIds,
+  sessionView,
+  type AskEvent,
+  type ConfirmEvent,
+  type ConfirmRun,
+  type SessionState,
+  type StepEvent,
+} from "./session";
 import { WalletEmptyView } from "./SetupView";
 import { useAgentSession } from "./useAgentSession";
 import { RunToast, type ToastUpdate } from "./pump";
@@ -65,9 +75,14 @@ export function SessionView({ services, request }: Props) {
     // A run still spinning from an earlier Confirm ended without news. Never leave it over this one.
     if (run.current && !run.current.tracker.done) void run.current.toast.then((toast) => toast.hide());
     decide(event.id, true);
+    const first = event.runs[0];
     run.current = {
-      tracker: new RunToast(event.id),
-      toast: showToast({ style: Toast.Style.Animated, title: runningTitle(event.tool, event.isSend), message }),
+      tracker: new RunToast(event.id, runStepIds(event)),
+      toast: showToast({
+        style: Toast.Style.Animated,
+        title: event.runs.length > 1 ? `Running ${event.runs.length} tools…` : runningTitle(first.tool, first.isSend),
+        message,
+      }),
     };
   };
 
@@ -150,13 +165,12 @@ export function SessionView({ services, request }: Props) {
   }
 
   const approved = state.confirm?.decision === "approved" ? state.confirm : undefined;
-  const approvedReceipt = approved && state.receipts.find((receipt) => receipt.at > approved.at);
   return (
     <WorkingList
       request={request.request}
       rows={workingRows(state)}
       // Once a paid run is approved it is at Monid. Closing ends the agent after the run, never the run.
-      approvedPaid={!!approved && approved.maxCostMicros > 0 && !approvedReceipt}
+      approvedPaid={!!approved && approved.totalMaxCostMicros > 0 && !runsFinished(state, approved)}
       actions={
         approved ? (
           <WorkingActions approved inspect={<RunDetails services={services} event={approved} />} onClose={pop} />
@@ -186,6 +200,11 @@ export function settleToast(toast: Toast, update: ToastUpdate, openReceipt?: (re
   toast.title = update.title;
   toast.message = undefined;
   const receipt = update.receipt;
+  if (update.receipts && !receipt)
+    toast.primaryAction = {
+      title: "Show Receipts",
+      onAction: () => void launchCommand({ name: "receipts", type: LaunchType.UserInitiated }),
+    };
   if (receipt)
     toast.primaryAction = {
       title: "Show Receipt",
@@ -260,7 +279,7 @@ export function WorkingList(props: { request: string; rows: WorkRow[]; approvedP
             icon={{ source: Icon[row.icon], tintColor: row.tint ? Color[row.tint] : undefined }}
             title={row.title}
             subtitle={row.subtitle}
-            accessories={row.active ? [{ icon: { source: spin, tintColor: Color.SecondaryText } }] : []}
+            accessories={workAccessories(row, spin)}
             actions={actions}
           />
         ))}
@@ -269,47 +288,87 @@ export function WorkingList(props: { request: string; rows: WorkRow[]; approvedP
   );
 }
 
+/** A running row spins. A finished run shows its real cost (or failure) as a tag, then its time as quiet text. */
+export function workAccessories(row: WorkRow, spin: Icon): List.Item.Accessory[] {
+  if (row.active) return [{ icon: { source: spin, tintColor: Color.SecondaryText } }];
+  return [
+    ...(row.tag ? [{ tag: { value: row.tag.value, color: Color[row.tag.tint] } }] : []),
+    ...(row.note ? [{ text: { value: row.note, color: Color.SecondaryText } }] : []),
+  ];
+}
+
 /** Closing never stops an approved run or loses its receipt, so this line is the whole truth. */
 export const approvedSubtitle = "Approved · closing does not stop the charge";
 
-/** The run the user approved, read-only. It has no actions, so ↵ here does nothing. */
+/** True once every approved run has its receipt (one run) or its done or failed step (a batch). */
+export function runsFinished(state: SessionState, approved: ConfirmEvent & { at: number }) {
+  const ids = runStepIds(approved);
+  if (ids.length === 1 && state.receipts.some((receipt) => receipt.at > approved.at)) return true;
+  return ids.every((id) => state.steps.some((step) => step.id === id && step.status !== "active"));
+}
+
+/** The runs the user approved, read-only. It has no actions, so ↵ here does nothing. */
 export function RunDetails(props: { services: Services; event: ConfirmEvent }) {
-  const { event } = props;
-  const price = eventPrice(event);
-  if (price.kind === "unsupported")
-    return <Detail navigationTitle="Approved Run" markdown="Monid did not report a price." />;
-  return (
-    <Detail
-      navigationTitle="Approved Run"
-      markdown={confirmMarkdown({
-        tool: event.tool,
-        input: event.input,
-        isSend: event.isSend,
-        price,
-        recipient: eventRecipient(props.services, event),
-      })}
-    />
-  );
+  const parts = props.event.runs.map((run) => {
+    const price = runPrice(run);
+    if (price.kind === "unsupported") return "Monid did not report a price.";
+    return confirmMarkdown({
+      tool: run.tool,
+      input: run.input,
+      isSend: run.isSend,
+      price,
+      recipient: runRecipient(props.services, run),
+    });
+  });
+  return <Detail navigationTitle="Approved Run" markdown={parts.join("\n\n---\n\n")} />;
 }
 
-function eventPrice(event: ConfirmEvent) {
+function runPrice(run: ConfirmRun) {
   return priceBlock(
-    event.classification,
-    event.maxResults ?? 1,
-    event.tool.price?.type,
-    resultNoun(event.tool),
-    isEmailSend(event.tool),
+    run.classification,
+    run.maxResults ?? 1,
+    run.tool.price?.type,
+    resultNoun(run.tool),
+    isEmailSend(run.tool),
   );
 }
 
-function eventRecipient(services: Services, event: ConfirmEvent) {
-  return event.recipient ?? (isAgentMailSend(event.tool) ? services.owner.ownerEmail : undefined);
+function runRecipient(services: Services, run: ConfirmRun) {
+  return run.recipient ?? (isAgentMailSend(run.tool) ? services.owner.ownerEmail : undefined);
+}
+
+/** Each run's price, or undefined when any price is missing or differs from the cap the agent will send. */
+export function batchPrices(event: ConfirmEvent) {
+  const prices = event.runs.map(runPrice);
+  const runnable = prices.filter(
+    (price): price is Exclude<typeof price, { kind: "unsupported" }> => price.kind !== "unsupported",
+  );
+  if (!event.runs.length || runnable.length !== prices.length) return undefined;
+  if (runnable.some((price, index) => price.maxCostMicros !== event.runs[index].maxCostMicros)) return undefined;
+  const sum = event.runs.reduce((total, run) => total + run.maxCostMicros, 0);
+  return sum === event.totalMaxCostMicros ? runnable : undefined;
 }
 
 export function capCopy(priceMicros: number, capMicros: number) {
   return capMicros > 0
     ? `This run can cost up to ${formatMicros(priceMicros)}. Your daily limit is ${formatMicros(capMicros)}. Nothing was run.`
     : `This run can cost up to ${formatMicros(priceMicros)}. Paid runs are off until you set a daily spend limit. Nothing was run.`;
+}
+
+/**
+ * What Confirm may show. Every check uses the batch total, so the daily limit covers all runs together.
+ * `committedMicros` is undefined while the ledger loads and null when it is not known.
+ */
+export function confirmGate(event: ConfirmEvent, capMicros: number, committedMicros: number | null | undefined) {
+  const prices = batchPrices(event);
+  // Never show a price that differs from the cap the agent will send. A send is always confirmed on its own.
+  if (!prices || (event.runs.length > 1 && !isBatch(event))) return { kind: "mismatch" } as const;
+  const total = event.totalMaxCostMicros;
+  if (total > capMicros) return { kind: "over-cap" } as const;
+  if (committedMicros === undefined) return { kind: "loading" } as const;
+  if (committedMicros != null && overDailyLimit(committedMicros, total, capMicros))
+    return { kind: "daily-limit", committedMicros } as const;
+  return { kind: "ok", prices } as const;
 }
 
 /** The agent asked to run something paid or a send. The agent owns the idempotency key. */
@@ -322,9 +381,9 @@ function AgentConfirm(props: {
 }) {
   const { event } = props;
   const budget = useBudget(props.services);
-  const price = eventPrice(event);
-  // Never show a price that differs from the cap the agent will send.
-  if (price.kind === "unsupported" || price.maxCostMicros !== event.maxCostMicros)
+  const gate = confirmGate(event, props.services.dailyCapMicros, budget.committedMicros);
+  const total = event.totalMaxCostMicros;
+  if (gate.kind === "mismatch")
     return (
       <List navigationTitle="Cannot Run">
         <List.EmptyView
@@ -339,13 +398,14 @@ function AgentConfirm(props: {
         />
       </List>
     );
-  if (event.maxCostMicros > props.services.dailyCapMicros)
+  // The daily limit applies to the whole batch: the total, not one tool.
+  if (gate.kind === "over-cap")
     return (
       <List navigationTitle="Daily Limit">
         <List.EmptyView
           icon={{ source: Icon.Gauge, tintColor: Color.Orange }}
           title="Raise your daily spend limit"
-          description={capCopy(event.maxCostMicros, props.services.dailyCapMicros)}
+          description={capCopy(total, props.services.dailyCapMicros)}
           actions={
             <ActionPanel>
               <Action title="Open Extension Preferences" icon={Icon.Gear} onAction={openExtensionPreferences} />
@@ -356,21 +416,43 @@ function AgentConfirm(props: {
       </List>
     );
   // The ledger's committed total is what the spend guard checks. Wait for it so Confirm never shows a run it will refuse.
-  if (budget.committedMicros === undefined) return <List isLoading navigationTitle="Confirm" />;
-  if (
-    budget.committedMicros != null &&
-    overDailyLimit(budget.committedMicros, event.maxCostMicros, props.services.dailyCapMicros)
-  )
+  if (gate.kind === "loading") return <List isLoading navigationTitle="Confirm" />;
+  if (gate.kind === "daily-limit")
     return (
-      <DailyLimitView services={props.services} committedMicros={budget.committedMicros} onCancel={props.onCancel} />
+      <DailyLimitView services={props.services} committedMicros={gate.committedMicros} onCancel={props.onCancel} />
     );
+  const { prices } = gate;
+  if (isBatch(event))
+    return (
+      <BatchConfirmView
+        items={event.runs.map((run, index) => ({
+          id: runStepIds(event)[index],
+          tool: run.tool,
+          input: run.input,
+          purpose: run.purpose,
+          price: prices[index],
+        }))}
+        totalMicros={total}
+        budget={budget}
+        onConfirm={() =>
+          props.onConfirm(
+            prices.some((price) => price.kind === "estimate")
+              ? `Est. up to ${formatMicros(total)}`
+              : formatMicros(total),
+          )
+        }
+        onCancel={props.onCancel}
+      />
+    );
+  const run = event.runs[0];
+  const price = prices[0];
   return (
     <ConfirmView
-      tool={event.tool}
-      input={event.input}
+      tool={run.tool}
+      input={run.input}
       price={price}
-      isSend={event.isSend}
-      recipient={eventRecipient(props.services, event)}
+      isSend={run.isSend}
+      recipient={runRecipient(props.services, run)}
       budget={budget}
       onConfirm={() => props.onConfirm(toastPrice(price))}
       onCancel={props.onCancel}

@@ -4,7 +4,24 @@ import type { AgentEvent } from "../agent/types";
 
 type Of<T extends AgentEvent["type"]> = Extract<AgentEvent, { type: T }>;
 export type StepEvent = Of<"step">;
-export type ConfirmEvent = Of<"confirm_needed"> & Of<"confirm_needed">["runs"][number];
+/** One decision for one or more runs. `runs` keeps the agent's order; the screens show them in that order. */
+export type ConfirmEvent = Of<"confirm_needed">;
+export type ConfirmRun = ConfirmEvent["runs"][number];
+
+/** The step id of run `index` (0-based): the Confirm id for a single run, else `<id>:1`, `<id>:2`, … */
+export function runStepId(event: Pick<ConfirmEvent, "id" | "runs">, index: number) {
+  return event.runs.length === 1 ? event.id : `${event.id}:${index + 1}`;
+}
+
+/** Every run step id of one Confirm, in the order of `runs`. */
+export function runStepIds(event: Pick<ConfirmEvent, "id" | "runs">) {
+  return event.runs.map((_, index) => runStepId(event, index));
+}
+
+/** A batch shows the multi-tool Confirm. A single run and any send keep the one-tool Confirm. */
+export function isBatch(event: Pick<ConfirmEvent, "runs">) {
+  return event.runs.length > 1 && !event.runs.some((run) => run.isSend);
+}
 export type AskEvent = Of<"ask_user">;
 export type ProgramEvent = Of<"program">;
 
@@ -55,7 +72,7 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       return { ...next, steps };
     }
     case "confirm_needed":
-      return { ...next, confirm: { ...event, ...event.runs?.[0], at: seq } };
+      return { ...next, confirm: { ...event, at: seq } };
     case "ask_user":
       return { ...next, ask: event };
     case "program":

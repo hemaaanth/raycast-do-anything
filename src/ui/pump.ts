@@ -1,28 +1,27 @@
 // Reads one agent session's events. Pure: no Raycast imports, so it is tested directly.
 import type { AgentEvent, AgentSession } from "../agent/types";
 import type { Receipt } from "../core/contracts";
+import { formatMicros } from "../core/ledger";
 import { errorTitle } from "./errors";
 import { receiptFailed } from "./tools";
+import { runStepIds } from "./session";
 import { chargeToast } from "./wording";
 
 /** `open` is false after the screen closed. The listener still hears how an approved run ends. */
 export type PumpListener = (event: AgentEvent, open: boolean) => void;
 
 /**
- * True while `event` is still part of the approved run `id`: the run's own step before it is done.
- * A failed run step is not the end yet: the receipt or error that explains it comes next.
- */
-export function runContinues(event: AgentEvent, id: string) {
-  return event.type === "step" && event.id === id && event.status !== "done";
-}
-
-/**
- * Closing the screen stops the agent, except for a run the user already approved.
- * That run is at Monid: it finishes, its receipt is recorded, and only then does the agent stop.
+ * Closing the screen stops the agent, except for runs the user already approved.
+ * Those runs are at Monid: each one finishes and records its receipt, and only then does the agent stop.
+ * A batch stays in flight until every run step (`<id>:1`, `<id>:2`, …) has its done or failed step.
  */
 export class AgentPump {
   private open = true;
-  private inFlight?: string;
+  /** Run step ids that were approved and have no done or failed step yet. */
+  private readonly pending = new Set<string>();
+  /** The last approved run failed: its receipt or error may still follow. Keep the agent alive for that one event. */
+  private trailing = false;
+  private readonly batches = new Map<string, string[]>();
 
   constructor(
     private readonly session: AgentSession,
@@ -30,28 +29,49 @@ export class AgentPump {
     private readonly toErrorEvent: (error: unknown) => AgentEvent,
   ) {}
 
-  /** An approved run has not reached its receipt, error or next step yet. */
+  /** An approved run has not reached its end yet. */
   get running() {
-    return this.inFlight !== undefined;
+    return this.pending.size > 0 || this.trailing;
   }
 
   async start() {
     try {
       for await (const event of this.session.events) {
-        if (this.inFlight && !runContinues(event, this.inFlight)) this.inFlight = undefined;
+        if (event.type === "confirm_needed") this.batches.set(event.id, runStepIds(event));
+        this.track(event);
         this.listener(event, this.open);
-        if (!this.open && !this.inFlight) break;
+        if (!this.open && !this.running) break;
       }
     } catch (error) {
-      this.inFlight = undefined;
+      this.clear();
       this.listener(this.toErrorEvent(error), this.open);
     }
-    this.inFlight = undefined;
+    this.clear();
     if (!this.open) this.session.cancel();
   }
 
+  private track(event: AgentEvent) {
+    if (event.type === "step" && this.pending.has(event.id)) {
+      if (event.status === "active") return;
+      this.pending.delete(event.id);
+      if (!this.pending.size) this.trailing = event.status === "failed";
+      return;
+    }
+    if (event.type === "program_delta") return;
+    if (this.trailing) this.trailing = false;
+    else if (event.type === "error" || event.type === "done") this.clear();
+  }
+
+  private clear() {
+    this.pending.clear();
+    this.trailing = false;
+  }
+
   decide(id: string, approved: boolean) {
-    if (approved) this.inFlight = id;
+    if (approved) {
+      this.trailing = false;
+      for (const step of this.batches.get(id) ?? [id]) this.pending.add(step);
+    }
     this.session.confirm(id, approved);
   }
 
@@ -59,10 +79,10 @@ export class AgentPump {
     this.session.answer(id, values);
   }
 
-  /** The screen closed. Stop now unless an approved run is in flight; then stop right after it ends. */
+  /** The screen closed. Stop now unless approved runs are in flight; then stop right after they end. */
   close() {
     this.open = false;
-    if (!this.inFlight) this.session.cancel();
+    if (!this.running) this.session.cancel();
   }
 
   /** The user pressed Cancel. Only offered before any approval. */
@@ -72,33 +92,58 @@ export class AgentPump {
 }
 
 /** What to do with an approved run's toast. Styles are names so this file stays free of Raycast runtime imports. */
-export type ToastUpdate = "hide" | { style: "success" | "failure"; title: string; receipt?: Receipt };
+export type ToastUpdate =
+  | "hide"
+  /** `receipts` asks for a "Show Receipts" action that opens the Receipts command (used for a batch). */
+  | { style: "success" | "failure"; title: string; receipt?: Receipt; receipts?: boolean };
 
 /**
- * Follows the events after one approved run and says once how its toast ends:
+ * Follows the events after one approval and says once how its toast ends:
  * the charge from the receipt, the error, or hidden when the run ended with nothing to report.
+ * A batch ends when every run has its done or failed step; its toast sums only what the receipts report.
  * A new Confirm, a question or the end of the turn also ends it, so a spinner never sits over the next screen.
  */
 export class RunToast {
   private settled = false;
-  private failed = false;
+  private failed = 0;
+  private readonly pending: Set<string>;
+  private readonly receipts: Receipt[] = [];
 
-  constructor(readonly runId: string) {}
+  constructor(
+    readonly runId: string,
+    private readonly stepIds: readonly string[] = [runId],
+  ) {
+    this.pending = new Set(stepIds);
+  }
 
   get done() {
     return this.settled;
   }
 
+  private get batch() {
+    return this.stepIds.length > 1;
+  }
+
   next(event: AgentEvent): ToastUpdate | undefined {
     if (this.settled) return undefined;
-    if (event.type === "receipt") return this.end(receiptToast(event.receipt));
     if (event.type === "error") return this.end({ style: "failure", title: errorTitle(event.code) });
-    if (event.type === "step" && event.id === this.runId) {
-      if (event.status === "done") return this.end("hide");
-      if (event.status === "failed") this.failed = true;
+    if (event.type === "receipt") {
+      if (!this.batch) return this.end(receiptToast(event.receipt));
+      this.receipts.push(event.receipt);
       return undefined;
     }
+    if (event.type === "step" && this.pending.has(event.id)) {
+      if (event.status === "active") return undefined;
+      if (event.status === "failed") this.failed += 1;
+      if (!this.batch) return event.status === "done" ? this.end("hide") : undefined;
+      this.pending.delete(event.id);
+      return this.pending.size ? undefined : this.end(batchToast(this.stepIds.length, this.failed, this.receipts));
+    }
     if (event.type === "program_delta") return undefined;
+    // In a batch, other steps may arrive while runs are still out. They do not end it.
+    if (this.batch && event.type === "step" && this.pending.size) return undefined;
+    if (this.batch && this.receipts.length)
+      return this.end(batchToast(this.stepIds.length, this.failed, this.receipts));
     return this.end(this.failed ? { style: "failure", title: "Run stopped" } : "hide");
   }
 
@@ -106,6 +151,22 @@ export class RunToast {
     this.settled = true;
     return update;
   }
+}
+
+/** A batch's toast. The total is the sum of reported charges only; any missing charge sends the user to Receipts. */
+export function batchToast(count: number, failed: number, receipts: readonly Receipt[]): ToastUpdate {
+  const failedCount = Math.max(failed, receipts.filter(receiptFailed).length);
+  if (failedCount) return { style: "failure", title: `${failedCount} of ${count} runs failed`, receipts: true };
+  if (receipts.length && receipts.every((receipt) => receipt.source === "replay"))
+    return { style: "success", title: `Replay · ${count} runs · Nothing was charged now`, receipts: true };
+  const reported = receipts.map((receipt) => receipt.reportedCostMicros);
+  if (receipts.length === count && reported.every((micros): micros is number => micros !== null))
+    return {
+      style: "success",
+      title: `Charged ${formatMicros(reported.reduce((sum, micros) => sum + micros, 0))} · ${count} runs`,
+      receipts: true,
+    };
+  return { style: "success", title: `Done · ${count} runs · Check Receipts for charges`, receipts: true };
 }
 
 /** The receipt's toast. The charge text comes only from the receipt. */
