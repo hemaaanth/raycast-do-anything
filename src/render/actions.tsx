@@ -5,7 +5,7 @@ import type { ElementNode } from "@openuidev/lang-core";
 import type { ActionIntent, ToolInput } from "../core/contracts";
 import { formatMicros } from "../core/ledger/money";
 import type { EvaluatedProgram } from "../openui";
-import { sanitizeMarkdown } from "./markdown";
+import { isBillingLine, sanitizeMarkdown } from "./markdown";
 import { displayText, link, record, text } from "./values";
 
 export interface ScreenProps {
@@ -93,16 +93,26 @@ function provenance({ dataSources, replay }: EvaluatedProgram) {
   );
 }
 
+const currency = `(?:${Intl.supportedValuesOf("currency").join("|")}|dollars?|cents?|euros?|pounds?|yen)`;
+const money = new RegExp(String.raw`\p{Sc}|\b${currency}[\s:.,+−-]*\p{N}|\p{N}\s*${currency}\b`, "iu");
+
 function preview(item: ActionIntent) {
   let value: string;
   switch (item.type) {
     case "copy":
     case "follow_up":
+      if (
+        isBillingLine(item.text) ||
+        (/[\r\n]/.test(item.text) && item.text.split(/[\r\n]/).some(isBillingLine)) ||
+        money.test(item.text.normalize("NFKC").replace(/[\p{Cf}*_`~]/gu, ""))
+      )
+        return "";
       value = displayText(item.text);
       break;
     case "open_url": {
       const url = new URL(item.url);
       value = url.host + (url.pathname === "/" ? "" : url.pathname);
+      if (/^\?(?:day|date|month|year|page)=\d{1,4}(?:-\d{2}){0,2}$/.test(url.search)) value += url.search;
       break;
     }
     case "run_tool":
@@ -136,20 +146,25 @@ export function panel(
     pin: ["Pin to Root Search", Icon.Pin],
   } as const;
   const titles = new Map<string, number>();
+  function titleFor(item: ActionIntent) {
+    const label = labels[item.type][0];
+    const siblings = items.filter((other) => other.type === item.type);
+    if (siblings.length === 1) return label;
+    const hint = preview(item);
+    if (!hint) return label + " " + (siblings.indexOf(item) + 1);
+    // Different URLs can share a path, and different texts can share a preview.
+    const key = label + "\n" + hint;
+    const number = (titles.get(key) ?? 0) + 1;
+    titles.set(key, number);
+    return label + (number > 1 ? " " + number : "") + " · " + hint;
+  }
   const shortcut = (n: number): Keyboard.Shortcut | undefined =>
     n === 1 ? { modifiers: ["cmd"], key: "return" } : undefined;
   return (
     <ActionPanel>
       <ActionPanel.Section>
         {items.map((i, n) => {
-          const [label, icon] = labels[i.type];
-          const hint = items.some((other) => other !== i && other.type === i.type) ? preview(i) : "";
-          // Different URLs can share a path, and different texts can share a preview.
-          const key = label + "\n" + hint;
-          const number = (titles.get(key) ?? 0) + 1;
-          titles.set(key, number);
-          const title = label + (number > 1 ? " " + number : "") + (hint ? " · " + hint : "");
-          const shared = { title, icon, shortcut: shortcut(n) };
+          const shared = { title: titleFor(i), icon: labels[i.type][1], shortcut: shortcut(n) };
           if (i.type === "run_tool" && program.root?.typeName === "Form")
             return (
               <Action.SubmitForm

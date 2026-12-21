@@ -83,8 +83,10 @@ export function displayMarkdown(markdown: string) {
 }
 
 // Match whole words and signed numbers. Keep units and other symbols significant.
-function tokens(value: string) {
-  return value.toLowerCase().match(/[+−-]?(?:\p{N}+(?:[.,:]\p{N}+)*|[.,]\p{N}+)|[\p{L}\p{M}]+|[^\s*.,:]/gu) ?? [];
+function phraseKey(value: string) {
+  return (
+    value.toLowerCase().match(/[+−-]?(?:\p{N}+(?:[.,:]\p{N}+)*|[.,]\p{N}+)|[\p{L}\p{M}]+|[^\s*.,:]/gu) ?? []
+  ).join(" ");
 }
 
 export function paneMarkdown(body: string, labels: { title: string; text: string }[]) {
@@ -93,18 +95,22 @@ export function paneMarkdown(body: string, labels: { title: string; text: string
   if (!labels.length || /[`|\p{Sc}]|~~~|\bUSD\b|^(?: {4}|\t)/imu.test(markdown)) return markdown;
   const lines = markdown.split("\n");
   const headline = lines.findIndex((line) => line.trim());
-  const facts = labels.map(({ title, text }) => new Set(tokens(title + " " + text)));
+  // Keep the whole measurement in order. A repeated reading can omit its unit.
+  const facts = new Set<string>();
+  for (const { title, text } of labels) {
+    const reading = text.replace(/(?<=\d)\s*(?:°[CF]?|%|km\/h|m\/s|mph|mm|cm|km)$/iu, "");
+    for (const value of [text, reading]) {
+      facts.add(phraseKey(title + " " + value));
+      facts.add(phraseKey(value));
+    }
+  }
+  facts.delete("");
   return lines
     .filter((line, index) => {
       if (index <= headline || !line.trim()) return true;
-      // Match each phrase against one field so a high cannot stand in for a low.
-      return line
-        .replace(/^\s*[-*•] +/, "")
-        .split(/,\s+| · /)
-        .some((phrase) => {
-          const words = tokens(phrase);
-          return !words.length || !facts.some((fact) => words.every((word) => fact.has(word)));
-        });
+      const content = line.replace(/^\s*[-*•] +/, "");
+      if (facts.has(phraseKey(content))) return false;
+      return content.split(/,\s+| · /).some((phrase) => !facts.has(phraseKey(phrase)));
     })
     .join("\n")
     .trimEnd();

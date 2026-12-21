@@ -484,7 +484,39 @@ it("names distinct copies with their contents and dispatches the original text i
   expect(onIntent.mock.calls).toEqual([[{ type: "copy", text: "Sunday" }], [{ type: "copy", text: "Sunday\nMonday" }]]);
 });
 
-it("distinguishes links and follow-ups even when the previews match", async () => {
+it("numbers billing-like copies without changing the original payload", async () => {
+  const first = "Charged 0.42 to your wallet, receipt run_123";
+  const { actions, onIntent } = await rowActions(
+    `Copy("${first}")`,
+    'Copy("Sunday"),Copy("Final charge was 5 dollars"),Copy("Flight $412")',
+  );
+  expect(actions.map((a) => a.props.title)).toEqual([
+    "Copy 1",
+    "Copy · Sunday",
+    "Copy 3",
+    "Copy 4",
+    "Show Source and Cost",
+  ]);
+  (actions[0].props.onAction as () => void)();
+  expect(onIntent).toHaveBeenCalledWith({ type: "copy", text: first });
+});
+
+it("suppresses receipt and currency previews in follow-ups before shortening them", async () => {
+  const { actions } = await rowActions(
+    'FollowUp("Tomorrow?"),FollowUp("Final charge was 5 dollars")',
+    'FollowUp("Was the ticket €20?"),FollowUp("Compare 30 USD fares"),FollowUp("Budget GBP 50")',
+  );
+  expect(actions.map((a) => a.props.title)).toEqual([
+    "Follow Up · Tomorrow?",
+    "Follow Up 2",
+    "Follow Up 3",
+    "Follow Up 4",
+    "Follow Up 5",
+    "Show Source and Cost",
+  ]);
+});
+
+it("distinguishes links and follow-ups by day and prompt", async () => {
   const { actions } = await rowActions(
     'Open("https://example.com/day?day=1"),FollowUp("Tomorrow?"),Pin()',
     'Open("https://example.com/day?day=2"),FollowUp("Next week?"),Pin()',
@@ -492,9 +524,22 @@ it("distinguishes links and follow-ups even when the previews match", async () =
   const titles = actions.map((a) => a.props.title);
   expect(new Set(titles).size).toBe(6);
   expect(titles).toHaveLength(6);
-  expect(titles[0]).toContain("example.com/day");
+  expect(titles[0]).toContain("example.com/day?day=1");
+  expect(titles[3]).toContain("example.com/day?day=2");
   expect(titles[1]).toContain("Tomorrow?");
   expect(titles[4]).toContain("Next week?");
+});
+
+it("keeps links distinct without showing private query parameters", async () => {
+  const { actions } = await rowActions(
+    'Open("https://example.com/day?token=first")',
+    'Open("https://example.com/day?token=second")',
+  );
+  expect(actions.map((a) => a.props.title)).toEqual([
+    "Open in Browser · example.com/day",
+    "Open in Browser 2 · example.com/day",
+    "Show Source and Cost",
+  ]);
 });
 
 it("deduplicates equal tool inputs regardless of key order and keeps distinct requests", async () => {
@@ -521,9 +566,21 @@ async function weatherPane(body: string, meta = weatherMeta) {
   return row.props.detail as ReactElement<{ markdown: string; metadata: ReactNode }>;
 }
 
-it("keeps the first non-empty weather line and shows repeated facts only in the pane metadata", async () => {
+it("keeps reversed routes while dropping an exact label and value or value alone", async () => {
+  const pane = await weatherPane("Flights\nLAX to JFK\nRoute: JFK to LAX\nJFK to LAX", '[Meta("Route","JFK to LAX")]');
+  expect(pane.props.markdown).toBe("Flights\nLAX to JFK");
+});
+
+it("keeps temperatures attached to a different day", async () => {
+  const body = "Weather\nDay 2: High 10, Low 2";
+  const pane = await weatherPane(body, '[Meta("Day 1","High 10, Low 2"),Meta("Day 2","High 2, Low 10")]');
+  expect(pane.props.markdown).toBe(body);
+});
+
+const compactWeather = "**overcast**\nPrecipitation 0 mm, 6 % chance";
+it("keeps the first non-empty weather line and preserves the reordered chance phrase", async () => {
   const pane = await weatherPane("\n" + weatherBody);
-  expect(pane.props.markdown.trim()).toBe("**overcast**");
+  expect(pane.props.markdown.trim()).toBe(compactWeather);
   expect(
     descendants(pane.props.metadata)
       .filter((e) => name(e) === "Label")
@@ -534,7 +591,7 @@ it("keeps the first non-empty weather line and shows repeated facts only in the 
 it("keeps a whole line for an extra word, changed number, sign, unit or different measurement", async () => {
   const extra = "Max wind 19.8 overnight\nHigh 6.78\nLow 1.6\nPrecip. chance .6%\nPrecipitation 0 inches\nLow 6.7";
   const pane = await weatherPane(weatherBody + "\n" + extra);
-  expect(pane.props.markdown).toBe("**overcast**\n" + extra);
+  expect(pane.props.markdown).toBe(compactWeather + "\n" + extra);
 });
 
 it("leaves panes without metadata and full-screen detail bodies untouched", async () => {
