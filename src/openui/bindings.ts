@@ -1,4 +1,4 @@
-import { isElementNode, type ASTNode, type ElementNode } from "@openuidev/lang-core";
+import { evaluate, type EvaluationContext, isElementNode, type ASTNode, type ElementNode } from "@openuidev/lang-core";
 import { OpenUIError } from "./types";
 
 const collections = new Set(["Each", "Sort", "Filter", "Count", "First", "Last", "Min", "Max", "Sum", "Avg"]);
@@ -48,15 +48,43 @@ function checkSource(node: ASTNode, values: ReadonlyMap<string, unknown>) {
     throw new OpenUIError("INVALID", path + " is not an array. Top-level keys: " + keys(data) + ".");
 }
 
+// lang-core joins a missing operand as "". Inspect the actual operands of
+// direct text expressions before that information is lost. Leave conditional
+// branches and scoped @Each expressions to the evaluator.
+function checkJoin(value: unknown, ctx: EvaluationContext, path: string) {
+  const join = value as ASTNode | undefined;
+  if (join?.k !== "BinOp" || join.op !== "+") return;
+  for (const part of [join.left, join.right]) {
+    if (part.k === "BinOp") {
+      checkJoin(part, ctx, path);
+      continue;
+    }
+    if (part.k !== "Null" && part.k !== "Member" && part.k !== "Index" && part.k !== "RuntimeRef") continue;
+    const operand = evaluate(part, ctx);
+    if (operand == null)
+      throw new OpenUIError("INVALID", path + " joins a missing field. Pick a scalar field or supply a fallback.");
+    checkTextSlot(operand, path);
+  }
+}
+
 // Run inside the same bounded evaluation as the screen. Visit parser nodes,
 // never interpreting a tool result as program syntax.
-export function checkCollections(root: ElementNode | null, values: ReadonlyMap<string, unknown>) {
+export function checkBindings(
+  root: ElementNode | null,
+  values: ReadonlyMap<string, unknown>,
+  ctx: EvaluationContext,
+) {
   const stack: unknown[] = [root];
   const seen = new Set<object>();
   while (stack.length) {
     const entry = stack.pop();
     if (!entry || typeof entry !== "object" || seen.has(entry)) continue;
     seen.add(entry);
+    if (isElementNode(entry)) {
+      const title = typeof entry.props.title === "string" ? " '" + entry.props.title.slice(0, 48) + "'" : "";
+      for (const key of textSlots[entry.typeName] ?? [])
+        checkJoin(entry.props[key], ctx, entry.typeName + title + "." + key);
+    }
     const node = entry as ASTNode;
     if (node.k === "Comp" && collections.has(node.name) && node.args?.[0]) checkSource(node.args[0], values);
     for (const child of Object.values(entry)) stack.push(child);
@@ -91,9 +119,8 @@ export function checkRows(root: ElementNode | null, values: ReadonlyMap<string, 
   }
 }
 
-// Values coerced by the expression evaluator can already be strings by the
-// time we see them. Reject the bad interpolation as well as a raw object.
-export const brokenText = /\[object Object\]|\b(?:undefined|null|NaN)\b/;
+// Sentinel words are valid prose. Only match them as a whole display value.
+export const brokenText = /\[object Object\]|^\s*(?:undefined|null|NaN)\s*$/;
 
 const textSlots: Record<string, string[]> = {
   List: ["title"],
@@ -129,7 +156,7 @@ function checkTextSlot(value: unknown, path: string) {
   }
   if (
     (typeof value === "number" && !Number.isFinite(value)) ||
-    (typeof value === "string" && brokenText.test(value) && !/^(?:undefined|null|NaN)$/.test(value.trim()))
+    (typeof value === "string" && value.includes("[object Object]"))
   ) {
     throw new OpenUIError(
       "INVALID",

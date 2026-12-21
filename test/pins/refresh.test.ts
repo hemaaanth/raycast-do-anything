@@ -309,3 +309,22 @@ it.each([
   await store.finishRefresh(1, pin.id, takeoverAt, completed, signal);
   expect((await store.getPin(1))?.last).toEqual(completed);
 });
+
+it.each(["Why undefined behavior matters", "Kotlin null safety and NaN handling for teams"])(
+  "refreshes a pin with the title %s despite a malformed screen field",
+  async (label) => {
+    const kv = new MemoryKV();
+    const pin = saved(await fromFixture(flight));
+    pin.programText = pin.programText.replace("Item(q.label)", "Item(q.label,q.extra)");
+    await new PinStore(kv).savePin(1, pin);
+    const runner = vi.fn<QueryRunner>(async () => ({
+      data: { label, extra: { nested: true } },
+      fetchedAt: now(),
+      fromCache: false,
+    }));
+    const result = await refreshPin(1, { ...config, kv, makeQueryRunner: () => runner });
+    expect(runner).toHaveBeenCalledOnce();
+    expect(result.error).toBeUndefined();
+    expect(result.pin?.last?.spec.items[0]?.title).toBe(label);
+  },
+);

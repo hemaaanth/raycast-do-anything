@@ -62,10 +62,9 @@ export function displayText(value: unknown) {
 
 export function cleanText(value: unknown) {
   const raw = text(value);
-  return brokenText.test(raw)
-    ? raw
-        .split("\n")
-        .filter((line) => !brokenText.test(line))
-        .join("\n")
-    : raw;
+  if (!brokenText.test(raw)) return raw;
+  return raw
+    .split("\n")
+    .filter((line) => !brokenText.test(line))
+    .join("\n");
 }

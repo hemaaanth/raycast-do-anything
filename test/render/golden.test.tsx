@@ -1035,7 +1035,7 @@ it("does not expose broken interpolation in a streaming preview or a legacy widg
     'root = Detail("Brief","First line\\n[object Object] Series F\\nundefined value\\nnull\\nNaN")',
     { ...options, streaming: true },
   );
-  expect(OpenUIScreen({ program, onIntent: vi.fn() }).props.markdown).toBe("First line");
+  expect(OpenUIScreen({ program, onIntent: vi.fn() }).props.markdown).toBe("First line\nundefined value");
   const tile = OpenUITile({
     spec: {
       kind: "List",
@@ -1048,8 +1048,9 @@ it("does not expose broken interpolation in a streaming preview or a legacy widg
     },
   });
   const visible = descendants(tile).filter((e) => name(e) === "Entry");
-  expect(visible).toHaveLength(1);
-  expect(visible[0].props.subtitle).toBeUndefined();
+  expect(visible).toHaveLength(2);
+  expect(visible[0].props.title).toBe("undefined · retained");
+  expect(visible[1].props.subtitle).toBeUndefined();
 });
 
 it("keeps reported USD for compact values through OpenUI and Raycast metadata", async () => {
@@ -1095,4 +1096,44 @@ it("keeps the flight times, fare and booking link inside a capped list pane", as
   ]);
   expect(pane.at(-2)?.props.title).toBe("Booking");
   expect(name(pane.at(-1)!)).toBe("Separator");
+});
+
+it.each(["Why undefined behavior matters", "Kotlin null safety and NaN handling for teams"])(
+  "preserves real prose in %s",
+  async (headline) => {
+    const context = {
+      ...options,
+      mode: "preview" as const,
+      queryRunner: async () => ({ data: { headline }, fetchedAt: 1, fromCache: true }),
+    };
+    const program = await evaluate(
+      `root = List("News",[Item(q.headline)])
+${query}`,
+      context,
+    );
+    const row = descendants(OpenUIScreen({ program, onIntent: vi.fn() })).find((e) => name(e) === "Item");
+    expect(row?.props.title).toBe(headline);
+    const article = await evaluate(
+      `root = Detail("News",q.headline,[Link(q.headline,q.headline,"https://example.org")])
+${query}`,
+      context,
+    );
+    const screen = OpenUIScreen({ program: article, onIntent: vi.fn() });
+    expect(screen.props.markdown).toBe(headline);
+    expect(descendants(screen.props.metadata).find((e) => name(e) === "Link")?.props).toMatchObject({
+      title: headline,
+      text: headline,
+    });
+  },
+);
+
+it("opens a pin with a fresh empty collection in the native empty view", async () => {
+  const program = await evaluate(
+    `root = List("News",@Each(q.rows,"r",Item(r.title)))
+${query}`,
+    { ...options, queryRunner: async () => ({ data: { rows: [] }, fetchedAt: 1, fromCache: true }) },
+  );
+  const screen = descendants(OpenUIScreen({ program, onIntent: vi.fn() }));
+  expect(screen.find((e) => name(e) === "EmptyView")?.props.title).toBe("No results");
+  expect(screen.find((e) => name(e) === "Item")).toBeUndefined();
 });

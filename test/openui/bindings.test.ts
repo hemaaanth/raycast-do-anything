@@ -82,3 +82,21 @@ it.each([
   await expect(validate("root = " + root, { record: { amount: 1 } })).rejects.toMatchObject({ code: "INVALID" });
   await expect(validate("root = " + root, { record: [{ amount: 1 }] })).rejects.toMatchObject({ code: "INVALID" });
 });
+
+it.each(["[object Object]", Number.NaN, Infinity, -Infinity])(
+  "rejects a broken text slot %s during repair",
+  async (record) => {
+    await expect(validate('root = Detail("Brief","Intro",[Meta("Value",q.record)])', { record })).rejects.toMatchObject(
+      { code: "INVALID" },
+    );
+  },
+);
+
+it("checks a missing operand at the join and accepts words from real data", async () => {
+  for (const data of [{}, { stage: null }]) {
+    await expect(validate('root = Detail("Brief","Series "+q.stage)', data)).rejects.toThrow(/joins a missing field/);
+  }
+  expect(
+    (await validate('root = Detail("Brief","Series "+q.stage)', { stage: "undefined" })).root?.props.markdown,
+  ).toBe("Series undefined");
+});

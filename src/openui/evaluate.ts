@@ -1,7 +1,7 @@
 import { isAction, assertSendPolicy } from "../core/ledger/policy";
 import { evaluate as expression, evaluateRoot, isElementNode } from "@openuidev/lang-core";
 import type { Query, QueryResult, ToolDescriptor } from "../core/contracts";
-import { checkCollections, checkRows, checkText } from "./bindings";
+import { checkBindings, checkRows, checkText } from "./bindings";
 import { library } from "./library";
 import { bounded, parseProgram } from "./parse";
 import { OpenUIError, type ParsedProgram, type EvaluateOptions, type EvaluatedProgram } from "./types";
@@ -87,10 +87,12 @@ export async function evaluate(program: string | ParsedProgram, options: Evaluat
   }
   signal?.throwIfAborted();
   const root = bounded(() => {
-    const validate = !streaming && mode !== "widget-refresh" && values.size > 0;
-    if (validate) checkCollections(parsed.root, values);
+    // Only the agent's preview has a repair turn. Reopening a saved answer
+    // may legitimately return an empty set, even after a successful refresh.
+    const validate = !streaming && mode === "preview" && values.size > 0;
+    if (validate) checkBindings(parsed.root, values, ctx);
     const screen = evaluateRoot(parsed, { ctx, library, store: null });
-    if (!streaming) checkText(screen);
+    if (!streaming && mode !== "widget-refresh") checkText(screen);
     if (validate) checkRows(screen, values);
     return screen;
   });
