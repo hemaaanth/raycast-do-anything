@@ -17,7 +17,7 @@ import {
   sessionReducer,
   type SessionState,
 } from "../../src/ui/session";
-import { callsText, scriptHeading, scriptRunTitle, workingRows } from "../../src/ui/tools";
+import { callsText, runLooks, scriptHeading, scriptRunTitle, toolLook, workingRows } from "../../src/ui/tools";
 
 vi.mock("@raycast/api", () => {
   const component = (name: string, children: Record<string, unknown> = {}) =>
@@ -369,5 +369,26 @@ describe("script receipts and toast", () => {
     await done;
     expect(heard.map((event) => (event.type === "step" ? event.id : event.type))).toEqual(["receipt", "c2:2", "r1"]);
     expect(cancel).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("script looks", () => {
+  it("the call limit in a script purpose never picks the phone look", () => {
+    const purpose = "List the repositories trending on GitHub today, up to 1 call";
+    expect(toolLook(trending, purpose).icon).toBe("Code");
+    expect(toolLook(trending, purpose)).toEqual(toolLook(trending, "List the repositories trending on GitHub today"));
+    const [first, second] = runLooks([
+      { tool: trending, purpose },
+      { tool: user, purpose: "Look up the owner profile of each repository, up to 3 calls" },
+    ]);
+    expect(first.icon).toBe("Code");
+    expect(second.icon).not.toBe("Phone");
+  });
+
+  it("a real phone or SMS tool still gets the phone look", () => {
+    expect(toolLook(tool("twilio", "/sms/send"), "Text me the summary, up to 1 call")).toEqual({
+      icon: "Phone",
+      tint: "Green",
+    });
   });
 });

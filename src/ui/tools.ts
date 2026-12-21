@@ -154,7 +154,8 @@ const sameLook = (a: ToolLook, b: ToolLook) => a.icon === b.icon && a.tint === b
 /** Every look that fits, best first: the purpose, then the tool id and categories, then Monid's text. */
 function lookCandidates(tool: ToolLike, purpose?: string): ToolLook[] {
   const texts = [
-    purpose ?? "",
+    // A script's ", up to 3 calls" is a limit, not what the tool does: it must not pick the phone look.
+    purpose?.replace(scriptLimit, "") ?? "",
     [...(tool.categories ?? []), tool.endpoint.replace(/[/_]/g, " ")].join(" "),
     [tool.provider, tool.title ?? ""].join(" "),
     tool.description ?? "",
