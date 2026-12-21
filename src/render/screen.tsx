@@ -4,16 +4,22 @@ import { displayText, element, link, nodes, text } from "./values";
 import { displayMarkdown, isBillingLine, sanitizeMarkdown } from "./markdown";
 import { panel, fieldPath, type ScreenProps } from "./actions";
 
-function metadata(value: unknown, inline = false) {
-  const Meta = inline ? List.Item.Detail.Metadata : Detail.Metadata;
-  const labels = nodes(value).filter(
-    (i) => i.typeName === "Meta" && !isBillingLine(text(i.props.title) + " " + text(i.props.value)),
-  );
+function metadata(value: unknown, overflow?: string[]) {
+  const Meta = overflow ? List.Item.Detail.Metadata : Detail.Metadata;
+  const labels = nodes(value)
+    .filter((i) => i.typeName === "Meta" && !isBillingLine(text(i.props.title) + " " + text(i.props.value)))
+    .map(({ props }) => ({ title: displayText(props.title), text: displayText(props.value) || "—" }));
+
+  // Row accessories are plain text. Preserve fares and totals here, separate
+  // from the model's Markdown and from the app's own receipt labels.
+  const shown = new Set(labels.map((label) => label.text));
+  const extra = overflow?.filter((fact) => !shown.has(fact)) ?? [];
+  extra.forEach((fact, i) => labels.push({ title: i === 0 ? "Details" : "", text: fact }));
   if (labels.length)
     return (
       <Meta>
-        {labels.map(({ props }, i) => (
-          <Meta.Label key={i} title={displayText(props.title)} text={displayText(props.value) || "—"} />
+        {labels.map((label, i) => (
+          <Meta.Label key={i} {...label} />
         ))}
       </Meta>
     );
@@ -119,13 +125,13 @@ export function OpenUIScreen(props: ScreenProps) {
     let pane;
     if (showDetail) {
       const body = text(detail?.markdown) || subtitle || title;
-      const shown = new Set([body, ...visible, ...nodes(detail?.metadata).map((m) => displayText(m.props.value))]);
-      const extra = [...new Set([subtitle, ...facts])].filter((fact) => fact && !shown.has(fact));
-      const markdown = [body, extra.join("  \n")].filter(Boolean).join("\n\n");
+      const summary = subtitle && subtitle !== body && !facts.includes(subtitle) ? subtitle : "";
+      const markdown = displayMarkdown(sanitizeMarkdown([body, summary].filter(Boolean).join("\n\n")));
+      const overflow = [...new Set(facts)].filter((fact) => !visible.includes(fact) && fact !== markdown);
       pane = (
         <List.Item.Detail
-          markdown={displayMarkdown(sanitizeMarkdown(markdown)) || "No details available"}
-          metadata={metadata(detail?.metadata, true)}
+          markdown={markdown || "No details available"}
+          metadata={metadata(detail?.metadata, overflow)}
         />
       );
     }

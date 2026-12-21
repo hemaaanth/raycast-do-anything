@@ -1,9 +1,12 @@
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
-import { expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { evaluate } from "../../src/openui";
 import { OpenUIScreen, OpenUITile, toWidgetSpec } from "../../src/render";
 import run from "../core/fixtures/r0-photon-platforms-list.json";
 import forecast from "../agent/fixtures/run-crawl4ai-open-meteo-forecast.json";
+
+beforeAll(() => vi.useFakeTimers({ now: new Date(2026, 11, 20), toFake: ["Date"] }));
+afterAll(() => vi.useRealTimers());
 
 vi.mock("@raycast/api", () => {
   const component = (name: string, children: Record<string, unknown> = {}) =>
@@ -307,6 +310,19 @@ it("keeps billing labels out of model metadata and sanitizes the source view", a
   expect(source?.props.markdown).not.toMatch(/raycast:|\$99|Exact price/);
 });
 
+it("keeps fares in native detail labels when the row only has room for Nonstop", async () => {
+  const program = await evaluate(
+    'root = List("Flights", [Item("UA 123","Nonstop","",["Nonstop","$412","Total $1,203"],Detail("UA 123","Departs 08:10",[]))])',
+    options,
+  );
+  const row = descendants(OpenUIScreen({ program, onIntent: vi.fn() })).find((e) => name(e) === "Item")!;
+  expect(row.props.accessories).toEqual([{ text: "Nonstop" }]);
+  const pane = row.props.detail as ReactElement<{ markdown: string; metadata: ReactNode }>;
+  expect(pane.props.markdown).toBe("Departs 08:10");
+  const labels = descendants(pane.props.metadata).filter((e) => name(e) === "Label");
+  expect(labels.map((e) => e.props.text)).toEqual(["$412", "Total $1,203"]);
+});
+
 it("keeps one short accessory beside a detail pane and moves other facts into the pane", async () => {
   const program = await evaluate(
     `root = List("Forecast", [Section("Week", [
@@ -317,13 +333,16 @@ it("keeps one short accessory beside a detail pane and moves other facts into th
     options,
   );
   const rows = descendants(OpenUIScreen({ program, onIntent: vi.fn() })).filter((e) => name(e) === "Item");
-  const body = (i: number) => (rows[i].props.detail as ReactElement<{ markdown: string }>).props.markdown;
+  const facts = (i: number) =>
+    descendants(rows[i].props.detail as ReactNode)
+      .map((e) => e.props.markdown ?? e.props.text)
+      .filter(Boolean);
   expect(rows[0].props.accessories).toEqual([{ text: "Rain 6%" }]);
-  for (const fact of ["Overcast", "High 7°", "0 mm", "Wind 19.8 km/h"]) expect(body(0)).toContain(fact);
+  expect(facts(0)).toEqual(["High 7°\n\nOvercast", "0 mm", "Wind 19.8 km/h"]);
   expect(rows[1].props.accessories).toEqual([{ text: "Rain 9%" }]);
-  expect(body(1)).toContain("Wind 27.7 km/h");
+  expect(facts(1)).toContain("Wind 27.7 km/h");
   expect(rows[2].props.accessories).toEqual([]);
-  expect(body(2)).toContain("Wind 33.4 km/h");
+  expect(facts(2)).toContain("Wind 33.4 km/h");
 });
 
 it("keeps up to three accessories in full-width lists", async () => {
@@ -392,7 +411,7 @@ it("formats standalone ISO values in Detail without shifting midnight or changin
   const screen = OpenUIScreen({ program, onIntent });
   expect(screen.props.markdown).toContain("| Sun, Dec 20 | Dec 20, 12:05 AM +14:00 |");
   expect(screen.props.markdown).toContain("| Late | Dec 20, 11:55 PM -08:00 |");
-  expect(screen.props.markdown).toContain("| UTC | Dec 20, 12:00 AM Z |");
+  expect(screen.props.markdown).toContain("| UTC | Dec 20, 12:00 AM UTC |");
   expect(screen.props.markdown).toContain("| Notes | Dated Sun, Dec 20 |");
   (descendants(screen).find((e) => name(e) === "Action")!.props.onAction as () => void)();
   expect(onIntent).toHaveBeenCalledWith({ type: "copy", text: value });
@@ -425,4 +444,17 @@ tile = Tile("List",[Entry(q.date + " · " + q.place, summary, "run-2026-12-20-ab
   expect(spec.items[0].value).toBe(raw);
   (descendants(screen).find((e) => name(e) === "Action")!.props.onAction as () => void)();
   expect(onIntent).toHaveBeenCalledWith({ type: "copy", text: raw });
+});
+
+it("deduplicates overflow only against facts that the pane actually displays", async () => {
+  const program = await evaluate(
+    'root = List("Flights",[Item("Flight",null,null,["Nonstop","$412","2 h"],Detail("Flight","Departs 08:10",[Meta("Price","$412"),Meta("Duration","2 h")]))])',
+    options,
+  );
+  const row = descendants(OpenUIScreen({ program, onIntent: vi.fn() })).find((e) => name(e) === "Item")!;
+  const labels = descendants(row.props.detail as ReactNode).filter((e) => name(e) === "Label");
+  expect(labels.map((e) => [e.props.title, e.props.text])).toEqual([
+    ["Duration", "2 h"],
+    ["Details", "$412"],
+  ]);
 });
