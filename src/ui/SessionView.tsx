@@ -22,6 +22,7 @@ import { BatchConfirmView, ConfirmView, confirmMarkdown } from "./ConfirmView";
 import { OwnerSetupView } from "./OwnerSetupView";
 import { DailyLimitView } from "./DailyLimitView";
 import { errorAction, errorMessage, errorTitle, overDailyLimit } from "./errors";
+import { aim, selected, startFollow, type Follow } from "./follow";
 import { OwnerEmailSetupView } from "./OwnerEmailSetupView";
 import { isAgentMailSend } from "./plan";
 import { receiptLines, uniqueReceipts } from "./receipts";
@@ -269,6 +270,10 @@ export function WorkingActions(
 export function WorkingList(props: { request: string; rows: WorkRow[]; approvedPaid: boolean; actions: ReactElement }) {
   const spin = useSpinner(props.rows.some((row) => row.active));
   const actions = props.actions;
+  // Follow mode: select the row that shows what is happening now, so Raycast keeps it in view.
+  // The ref changes only when the target moves, so a re-render with the same rows changes nothing.
+  const follow = useRef<Follow>(startFollow());
+  follow.current = aim(follow.current, props.rows, Date.now());
   return (
     <List
       isLoading
@@ -276,11 +281,16 @@ export function WorkingList(props: { request: string; rows: WorkRow[]; approvedP
       searchBarPlaceholder={truncate(props.request, 80)}
       filtering={false}
       actions={actions}
+      selectedItemId={follow.current.following ? follow.current.target : undefined}
+      onSelectionChange={(id) => {
+        follow.current = selected(follow.current, id, Date.now());
+      }}
     >
       <List.Section title={truncate(props.request, 80)} subtitle={props.approvedPaid ? approvedSubtitle : undefined}>
         {props.rows.map((row) => (
           <List.Item
             key={row.id}
+            id={row.id}
             icon={{ source: Icon[row.icon], tintColor: row.tint ? Color[row.tint] : undefined }}
             title={row.title}
             subtitle={row.subtitle}
