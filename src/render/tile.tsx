@@ -1,7 +1,7 @@
 import { Action, ActionPanel, Widget } from "@raycast/api";
 import type { ReactElement } from "react";
 import { displayText } from "./values";
-import type { WidgetSpec } from "./spec";
+import { withChartValues, type WidgetSpec } from "./spec";
 
 interface Props {
   spec: WidgetSpec;
@@ -12,6 +12,7 @@ interface Props {
 }
 
 export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoading = spec.isLoading }: Props) {
+  spec = withChartValues(spec);
   const label = (title: string) => (spec.replay ? "Replay · " : "") + displayText(title);
   const shared = { actions, isLoading };
   const entries = error ? [] : spec.items;
@@ -51,7 +52,7 @@ export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoad
       return (
         <Widget.Charts {...shared}>
           {entries.map((i, n) => (
-            <Widget.Charts.Item key={i.id} {...props[n]} points={i.points ?? []} />
+            <Widget.Charts.Item key={i.id} {...props[n]} points={i.points ?? []} accessories={[{ text: i.value }]} />
           ))}
           {empty}
         </Widget.Charts>

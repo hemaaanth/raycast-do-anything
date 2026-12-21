@@ -64,7 +64,7 @@ const fixture = {
     data: {
       images: [{ title: "Sunrise", credit: "Studio", url: "https://example.com/sun.jpg" }],
       summary: "Requests per minute",
-      samples: [8, 13, 21],
+      samples: [8, 13, 21, null, 0, 2, 3, 5, 4],
       count: 42,
       ratio: 0.4,
       end: 1800000000000,
@@ -160,7 +160,7 @@ it("collects fields into a single confirmation intent", async () => {
 });
 it.each([
   ["Stats", "q.count", { value: "42" }],
-  ["Charts", "q.samples", { points: [8, 13, 21] }],
+  ["Charts", "q.samples", { points: [8, 13, 21, null, 0, 2, 3, 5, 4] }],
   ["Gauges", "q.ratio", { fraction: 0.4 }],
   ["Timer", "q.end", { endsAt: 1800000000000 }],
   ["Media", "q.track", { media: { artist: "Studio" } }],
@@ -187,6 +187,76 @@ it.each(["List", "Stats", "Status", "Timer", "Media", "Gauges", "Charts"] as con
     expect(OpenUITile({ spec, isLoading: false, error: "Offline" }).props.isLoading).toBe(false);
   },
 );
+async function forecastChart(series: (number | null)[][]) {
+  const program = await evaluate(
+    `root = Detail("Forecast", q.summary, [], [], tile)
+q = Query("fixture/traffic",{})
+tile = Tile("Charts", @Each(q.rows,"r",Entry(r.title,r.points,r.id)))`,
+    {
+      ...fixture,
+      queryRunner: async () => ({
+        data: {
+          summary: "Weather",
+          rows: series.map((points, i) => ({ title: ["High", "Low", "Max wind"][i], id: String(i), points })),
+        },
+        fetchedAt: 1,
+        fromCache: true,
+      }),
+    },
+  );
+  return toWidgetSpec(program);
+}
+
+it("shows the three forecast readings in order for each short series", async () => {
+  const spec = await forecastChart([
+    [6.7, 9.5, 6.3],
+    [-1.6, 0.4, -0.4],
+    [19.8, 27.7, 11.9],
+  ]);
+  expect(spec.kind).toBe("Stats");
+  expect(spec.items.map(({ title, value, points }) => [title, value, points])).toEqual([
+    ["High", "6.7 · 9.5 · 6.3", undefined],
+    ["Low", "-1.6 · 0.4 · -0.4", undefined],
+    ["Max wind", "19.8 · 27.7 · 11.9", undefined],
+  ]);
+  const tile = OpenUITile({ spec });
+  expect(name(tile)).toBe("Widget.Stats");
+  expect(
+    descendants(tile)
+      .filter((e) => name(e) === "Entry")
+      .map((e) => e.props.value),
+  ).toEqual(spec.items.map((item) => item.value));
+});
+
+it("counts only real readings, keeps zero, and skips an entirely missing series", async () => {
+  const spec = await forecastChart([
+    [null, 0, null],
+    [null, null],
+    [1, 2, 3, null, 4, 5, 6, 7],
+  ]);
+  expect(spec.kind).toBe("Stats");
+  expect(spec.items.map(({ id, value }) => [id, value])).toEqual([
+    ["0", "0"],
+    ["2", "1 · 2 · 3 · 4 · 5 · 6 · 7"],
+  ]);
+  expect((await forecastChart([[null]])).items).toHaveLength(0);
+});
+
+it("draws eight readings with gaps and a range from only the drawn readings", async () => {
+  const points = [6.7, 9.5, null, 6.3, 8, 8.3, 7, 6.9, 7.2];
+  const spec = await forecastChart([points]);
+  expect(spec.kind).toBe("Charts");
+  const entry = descendants(OpenUITile({ spec })).find((e) => name(e) === "Entry")!;
+  expect(entry.props).toMatchObject({ points, accessories: [{ text: "6.3 – 9.5" }] });
+});
+
+it("uses short readings and long ranges on a mixed Numbers tile", async () => {
+  const spec = await forecastChart([[6.7], [0, 1, 0, 2, null, -3, 4, 1, 0]]);
+  expect(spec.kind).toBe("Stats");
+  expect(spec.items.map((item) => item.value)).toEqual(["6.7", "-3 – 4"]);
+  expect(spec.items.every((item) => !item.points)).toBe(true);
+});
+
 it("caps chart history and visible entries and deduplicates stable ids", async () => {
   const program = await evaluate(history("Charts", "q.samples"), fixture);
   const entry = (program.root?.props.tile as { props: { items: { props: Record<string, unknown> }[] } }).props.items[0];
@@ -200,6 +270,8 @@ it("caps chart history and visible entries and deduplicates stable ids", async (
   expect(spec.items).toHaveLength(12);
   expect(spec.items[0].points).toHaveLength(120);
   expect(spec.items[0].points?.[0]).toBe(10);
+  const first = descendants(OpenUITile({ spec })).find((e) => name(e) === "Entry")!;
+  expect(first.props.accessories).toEqual([{ text: "10 – 129" }]);
   expect(new Set(spec.items.map((i) => i.id)).size).toBe(12);
 });
 

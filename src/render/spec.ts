@@ -33,6 +33,33 @@ function positive(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
+function chartPoints(value: unknown): (number | null)[] {
+  return Array.isArray(value) ? value.filter((n) => n === null || Number.isFinite(n)).slice(-120) : [];
+}
+
+const minimumReadings = 8;
+
+// Apply this both when saving and when drawing pins cached before the first refresh.
+export function withChartValues(spec: WidgetSpec): WidgetSpec {
+  if (spec.kind !== "Charts") return spec;
+  const series = spec.items
+    .map(({ points, ...item }) => {
+      const drawn = chartPoints(points);
+      return { item, drawn, readings: drawn.filter((n) => n !== null) };
+    })
+    .filter(({ readings }) => readings.length);
+  // A widget has one template. Mixed tiles show the long series as ranges.
+  const stats = series.some(({ readings }) => readings.length < minimumReadings);
+  const items = series.map(({ item, drawn, readings }) => {
+    const value =
+      readings.length < minimumReadings
+        ? readings.map(text).join(" · ")
+        : text(Math.min(...readings)) + " – " + text(Math.max(...readings));
+    return stats ? { ...item, value } : { ...item, value, points: drawn };
+  });
+  return { ...spec, kind: stats ? "Stats" : "Charts", items };
+}
+
 function item(kind: Kind, props: Record<string, unknown>): TileItem | undefined {
   const title = text(props.title);
   if (!title) return;
@@ -41,8 +68,7 @@ function item(kind: Kind, props: Record<string, unknown>): TileItem | undefined 
   const value = props.value;
   switch (kind) {
     case "Charts": {
-      if (!Array.isArray(value)) return;
-      const points = value.filter((n) => n === null || Number.isFinite(n)).slice(-120);
+      const points = chartPoints(value);
       if (points.some((n) => n !== null)) return { ...base, points };
       return;
     }
@@ -95,5 +121,5 @@ export function toWidgetSpec(program: EvaluatedProgram, data: unknown = program.
     items.push(next);
     if (items.length === 12 || ["Media", "Status", "Timer"].includes(kind)) break;
   }
-  return { kind, items, isLoading: program.isLoading, replay: program.replay };
+  return withChartValues({ kind, items, isLoading: program.isLoading, replay: program.replay });
 }
