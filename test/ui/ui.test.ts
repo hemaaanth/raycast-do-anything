@@ -346,7 +346,7 @@ describe("ask", () => {
   it("offers the three demo requests, each with an icon and a tint", () => {
     expect(examples.map((e) => [e.title, e.tool])).toEqual([
       ["Company dossier for vercel.com", "Funding · Profile · News"],
-      ["Nonstop flights JFK to SFO on Jan 15", "Google Flights"],
+      ["Nonstop flights JFK to SFO on Jan 15", "Live fares · Pin as widget"],
       ["What is trending on GitHub today", "GitHub Trending"],
     ]);
     for (const example of examples) expect(example.icon && example.tint).toBeTruthy();
