@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { Fragment } from "react";
 import { Action, ActionPanel, Detail, Icon, type Form, type Keyboard } from "@raycast/api";
 import type { ElementNode } from "@openuidev/lang-core";
@@ -5,7 +6,7 @@ import type { ActionIntent, ToolInput } from "../core/contracts";
 import { formatMicros } from "../core/ledger/money";
 import type { EvaluatedProgram } from "../openui";
 import { sanitizeMarkdown } from "./markdown";
-import { link, record, text } from "./values";
+import { displayText, link, record, text } from "./values";
 
 export interface ScreenProps {
   program: EvaluatedProgram;
@@ -92,13 +93,41 @@ function provenance({ dataSources, replay }: EvaluatedProgram) {
   );
 }
 
+function preview(item: ActionIntent) {
+  let value: string;
+  switch (item.type) {
+    case "copy":
+    case "follow_up":
+      value = displayText(item.text);
+      break;
+    case "open_url": {
+      const url = new URL(item.url);
+      value = url.host + (url.pathname === "/" ? "" : url.pathname);
+      break;
+    }
+    case "run_tool":
+      value = item.provider + item.endpoint;
+      break;
+    case "pin":
+      return "";
+  }
+  const chars = Array.from(value.replace(/\s+/g, " ").trim());
+  return chars.length > 36 ? chars.slice(0, 23).join("") + "…" + chars.slice(-12).join("") : chars.join("");
+}
+
 export function panel(
   { program, onIntent, isLoading, error, appActions }: ScreenProps,
   nodes: ElementNode[],
   fallback?: ActionIntent,
 ) {
-  const items = error || isLoading || program.isLoading ? [] : nodes.map(intent).filter((i) => i !== undefined);
-  if (!items.length && fallback && !(error || isLoading || program.isLoading)) items.push(fallback);
+  const items: ActionIntent[] = [];
+  if (!error && !isLoading && !program.isLoading) {
+    for (const node of nodes) {
+      const item = intent(node);
+      if (item && !items.some((earlier) => isDeepStrictEqual(earlier, item))) items.push(item);
+    }
+    if (!items.length && fallback) items.push(fallback);
+  }
   const labels = {
     open_url: ["Open in Browser", Icon.Globe],
     copy: ["Copy", Icon.Clipboard],
@@ -106,13 +135,20 @@ export function panel(
     follow_up: ["Follow Up", Icon.QuestionMarkCircle],
     pin: ["Pin to Root Search", Icon.Pin],
   } as const;
+  const titles = new Map<string, number>();
   const shortcut = (n: number): Keyboard.Shortcut | undefined =>
     n === 1 ? { modifiers: ["cmd"], key: "return" } : undefined;
   return (
     <ActionPanel>
       <ActionPanel.Section>
         {items.map((i, n) => {
-          const [title, icon] = labels[i.type];
+          const [label, icon] = labels[i.type];
+          const hint = items.some((other) => other !== i && other.type === i.type) ? preview(i) : "";
+          // Different URLs can share a path, and different texts can share a preview.
+          const key = label + "\n" + hint;
+          const number = (titles.get(key) ?? 0) + 1;
+          titles.set(key, number);
+          const title = label + (number > 1 ? " " + number : "") + (hint ? " · " + hint : "");
           const shared = { title, icon, shortcut: shortcut(n) };
           if (i.type === "run_tool" && program.root?.typeName === "Form")
             return (

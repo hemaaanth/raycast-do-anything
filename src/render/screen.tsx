@@ -1,15 +1,17 @@
 import { Detail, Form, Grid, Icon, List } from "@raycast/api";
 import type { ElementNode } from "@openuidev/lang-core";
 import { displayText, element, link, nodes, text } from "./values";
-import { displayMarkdown, isBillingLine, sanitizeMarkdown } from "./markdown";
+import { displayMarkdown, isBillingLine, paneMarkdown, sanitizeMarkdown } from "./markdown";
 import { panel, fieldPath, type ScreenProps } from "./actions";
 
-function metadata(value: unknown, overflow?: string[]) {
-  const Meta = overflow ? List.Item.Detail.Metadata : Detail.Metadata;
-  const labels = nodes(value)
+function metadataLabels(value: unknown) {
+  return nodes(value)
     .filter((i) => i.typeName === "Meta" && !isBillingLine(text(i.props.title) + " " + text(i.props.value)))
     .map(({ props }) => ({ title: displayText(props.title), text: displayText(props.value) || "—" }));
+}
 
+function metadata(labels: ReturnType<typeof metadataLabels>, overflow?: string[]) {
+  const Meta = overflow ? List.Item.Detail.Metadata : Detail.Metadata;
   // Row accessories are plain text. Preserve fares and totals here, separate
   // from the model's Markdown and from the app's own receipt labels.
   const shown = new Set(labels.map((label) => label.text));
@@ -73,7 +75,7 @@ export function OpenUIScreen(props: ScreenProps) {
       <Detail
         {...shared}
         markdown={displayMarkdown(markdown) || (isLoading ? "" : "No details available")}
-        metadata={metadata(p.metadata)}
+        metadata={metadata(metadataLabels(p.metadata))}
         actions={panel(props, actions, markdown ? { type: "copy", text: markdown } : undefined)}
       />
     );
@@ -126,14 +128,10 @@ export function OpenUIScreen(props: ScreenProps) {
     if (showDetail) {
       const body = text(detail?.markdown) || subtitle || title;
       const summary = subtitle && subtitle !== body && !facts.includes(subtitle) ? subtitle : "";
-      const markdown = displayMarkdown(sanitizeMarkdown([body, summary].filter(Boolean).join("\n\n")));
+      const labels = metadataLabels(detail?.metadata);
+      const markdown = paneMarkdown([body, summary].filter(Boolean).join("\n\n"), labels);
       const overflow = [...new Set(facts)].filter((fact) => !visible.includes(fact) && fact !== markdown);
-      pane = (
-        <List.Item.Detail
-          markdown={markdown || "No details available"}
-          metadata={metadata(detail?.metadata, overflow)}
-        />
-      );
+      pane = <List.Item.Detail markdown={markdown || "No details available"} metadata={metadata(labels, overflow)} />;
     }
     return (
       <List.Item

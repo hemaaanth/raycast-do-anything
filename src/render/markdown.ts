@@ -81,3 +81,31 @@ export function displayMarkdown(markdown: string) {
   if (start < lines.length) result.push(displayText(lines.slice(start).join("\n")));
   return result.join("\n");
 }
+
+// Match whole words and signed numbers. Keep units and other symbols significant.
+function tokens(value: string) {
+  return value.toLowerCase().match(/[+−-]?(?:\p{N}+(?:[.,:]\p{N}+)*|[.,]\p{N}+)|[\p{L}\p{M}]+|[^\s*.,:]/gu) ?? [];
+}
+
+export function paneMarkdown(body: string, labels: { title: string; text: string }[]) {
+  const markdown = displayMarkdown(sanitizeMarkdown(body));
+  // Leave code, tables and blocks with a monetary notice intact.
+  if (!labels.length || /[`|\p{Sc}]|~~~|\bUSD\b|^(?: {4}|\t)/imu.test(markdown)) return markdown;
+  const lines = markdown.split("\n");
+  const headline = lines.findIndex((line) => line.trim());
+  const facts = labels.map(({ title, text }) => new Set(tokens(title + " " + text)));
+  return lines
+    .filter((line, index) => {
+      if (index <= headline || !line.trim()) return true;
+      // Match each phrase against one field so a high cannot stand in for a low.
+      return line
+        .replace(/^\s*[-*•] +/, "")
+        .split(/,\s+| · /)
+        .some((phrase) => {
+          const words = tokens(phrase);
+          return !words.length || !facts.some((fact) => words.every((word) => fact.has(word)));
+        });
+    })
+    .join("\n")
+    .trimEnd();
+}

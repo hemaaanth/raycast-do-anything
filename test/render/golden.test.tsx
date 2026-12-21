@@ -458,3 +458,87 @@ it("deduplicates overflow only against facts that the pane actually displays", a
     ["Details", "$412"],
   ]);
 });
+
+async function rowActions(local: string, screen: string) {
+  const program = await evaluate(
+    `root = List("Forecast",[Item("Sunday",null,null,[],null,[${local}])],[${screen}])`,
+    options,
+  );
+  const onIntent = vi.fn();
+  const row = descendants(OpenUIScreen({ program, onIntent })).find((e) => name(e) === "Item")!;
+  const actions = descendants(row).filter((e) => name(e) === "Action" || name(e) === "Push");
+  return { actions, onIntent };
+}
+
+it("drops identical row and screen copies before assigning shortcuts", async () => {
+  const { actions } = await rowActions('Copy("Sunday")', 'Copy("Sunday")');
+  expect(actions.map((a) => a.props.title)).toEqual(["Copy", "Show Source and Cost"]);
+  expect(actions[1].props.shortcut).toEqual({ modifiers: ["cmd"], key: "return" });
+});
+
+it("names distinct copies with their contents and dispatches the original text in order", async () => {
+  const { actions, onIntent } = await rowActions('Copy("Sunday")', 'Copy("Sunday\\nMonday")');
+  expect(actions.map((a) => a.props.title)).toEqual(["Copy · Sunday", "Copy · Sunday Monday", "Show Source and Cost"]);
+  expect(actions[1].props.shortcut).toEqual({ modifiers: ["cmd"], key: "return" });
+  for (const action of actions.slice(0, 2)) (action.props.onAction as () => void)();
+  expect(onIntent.mock.calls).toEqual([[{ type: "copy", text: "Sunday" }], [{ type: "copy", text: "Sunday\nMonday" }]]);
+});
+
+it("distinguishes links and follow-ups even when the previews match", async () => {
+  const { actions } = await rowActions(
+    'Open("https://example.com/day?day=1"),FollowUp("Tomorrow?"),Pin()',
+    'Open("https://example.com/day?day=2"),FollowUp("Next week?"),Pin()',
+  );
+  const titles = actions.map((a) => a.props.title);
+  expect(new Set(titles).size).toBe(6);
+  expect(titles).toHaveLength(6);
+  expect(titles[0]).toContain("example.com/day");
+  expect(titles[1]).toContain("Tomorrow?");
+  expect(titles[4]).toContain("Next week?");
+});
+
+it("deduplicates equal tool inputs regardless of key order and keeps distinct requests", async () => {
+  const { actions, onIntent } = await rowActions(
+    'RunTool("demo/search",{body:{q:"rain",limit:2}})',
+    'RunTool("demo/search",{body:{limit:2,q:"rain"}}), RunTool("demo/search",{body:{q:"snow",limit:2}})',
+  );
+  expect(actions).toHaveLength(3);
+  expect(actions[0].props.title).not.toBe(actions[1].props.title);
+  for (const action of actions.slice(0, 2)) (action.props.onAction as () => void)();
+  expect(onIntent.mock.calls.map(([intent]) => intent.input.body.q)).toEqual(["rain", "snow"]);
+});
+
+const weatherMeta = `[Meta("Weather","overcast"),Meta("High","6.7 °C"),Meta("Low","-1.6 °C"),
+  Meta("Precipitation","0 mm"),Meta("Precip. chance","6%"),Meta("Max wind","19.8 km/h")]`;
+const weatherBody = "**overcast**\nHigh 6.7, Low -1.6\nPrecipitation 0 mm, 6 % chance\nMax wind 19.8";
+
+async function weatherPane(body: string, meta = weatherMeta) {
+  const program = await evaluate(
+    `root = List("Forecast",[Item("Sunday",null,null,[],Detail("Weather",${JSON.stringify(body)},${meta}))])`,
+    options,
+  );
+  const row = descendants(OpenUIScreen({ program, onIntent: vi.fn() })).find((e) => name(e) === "Item")!;
+  return row.props.detail as ReactElement<{ markdown: string; metadata: ReactNode }>;
+}
+
+it("keeps the first non-empty weather line and shows repeated facts only in the pane metadata", async () => {
+  const pane = await weatherPane("\n" + weatherBody);
+  expect(pane.props.markdown.trim()).toBe("**overcast**");
+  expect(
+    descendants(pane.props.metadata)
+      .filter((e) => name(e) === "Label")
+      .map((e) => e.props.text),
+  ).toEqual(["overcast", "6.7 °C", "-1.6 °C", "0 mm", "6%", "19.8 km/h"]);
+});
+
+it("keeps a whole line for an extra word, changed number, sign, unit or different measurement", async () => {
+  const extra = "Max wind 19.8 overnight\nHigh 6.78\nLow 1.6\nPrecip. chance .6%\nPrecipitation 0 inches\nLow 6.7";
+  const pane = await weatherPane(weatherBody + "\n" + extra);
+  expect(pane.props.markdown).toBe("**overcast**\n" + extra);
+});
+
+it("leaves panes without metadata and full-screen detail bodies untouched", async () => {
+  expect((await weatherPane(weatherBody, "[]")).props.markdown).toBe(weatherBody);
+  const program = await evaluate(`root = Detail("Weather",${JSON.stringify(weatherBody)},${weatherMeta})`, options);
+  expect(OpenUIScreen({ program, onIntent: vi.fn() }).props.markdown).toBe(weatherBody);
+});
