@@ -108,7 +108,7 @@ export function sanitizeMarkdown(markdown: string) {
 }
 
 // Format contiguous prose together so inline code may span multiple lines.
-export function displayMarkdown(markdown: string) {
+function mapProse(markdown: string, transform: (prose: string) => string) {
   const lines = markdown.split("\n");
   const result: string[] = [];
   let fence = "";
@@ -116,14 +116,18 @@ export function displayMarkdown(markdown: string) {
   for (const [index, line] of lines.entries()) {
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
     if (!fence && !marker && !/^(?: {4}|\t)/.test(line)) continue;
-    if (start < index) result.push(displayText(lines.slice(start, index).join("\n"), true));
+    if (start < index) result.push(transform(lines.slice(start, index).join("\n")));
     if (!fence) fence = marker ?? "";
     else if (marker?.startsWith(fence) && line.trim() === marker) fence = "";
     result.push(line);
     start = index + 1;
   }
-  if (start < lines.length) result.push(displayText(lines.slice(start).join("\n"), true));
+  if (start < lines.length) result.push(transform(lines.slice(start).join("\n")));
   return result.join("\n");
+}
+
+export function displayMarkdown(markdown: string) {
+  return mapProse(markdown, (text) => displayText(text, true));
 }
 
 // Match whole words and signed numbers. Keep units and other symbols significant.
@@ -208,6 +212,37 @@ function newsAge(value: unknown) {
   return days === 0 ? "today" : days + "d";
 }
 
+export interface DetailLink {
+  title: string;
+  url: string;
+}
+
+// Match a link at the start of a list item with an optional plain source.
+// Keep the original destination for the browser, before Markdown escapes it.
+const listLink =
+  /^ {0,3}(?:[-*+•]|\d{1,9}[.)])[ \t]+(\*\*|__|\*|_)?\[([^[\]<>]+)\]\((https?:\/\/(?:[^\s\\()[\]<>]|\([^\s\\()[\]<>]*\))+)\)\1([^[\]<>]*)$/i;
+
+function numberLinks(body: string, links: DetailLink[]) {
+  return mapProse(body, (text) =>
+    text
+      .split("\n")
+      .map((line) => {
+        const match = listLink.exec(line);
+        if (!match) return line;
+        const [, , label, target, tail] = match;
+        const url = link(target, { allowHttp: true });
+        const title = displayText(label).trim();
+        if (!url || !title) return line;
+        const suffix = tail.replace(/^\s*[·|]\s*(.+)$/, " ($1)");
+        const row = links.length + 1 + ". " + title + suffix;
+        if (isBillingLine(title) || isBillingLine(inline(row))) return "";
+        links.push({ title: short(title, 64), url });
+        return row;
+      })
+      .join("\n"),
+  );
+}
+
 // Navigation has no image slot. Move a leading Markdown logo into a native
 // metadata label, where Raycast can tint it for the current appearance.
 export function detailContent(props: Record<string, unknown>) {
@@ -224,7 +259,7 @@ export function detailContent(props: Record<string, unknown>) {
   sections.push(scheduleText(lines.join("\n").trim(), title));
   const news: string[] = [];
   for (const { typeName, props: article } of nodes(props.news)) {
-    const url = link(article.url);
+    const url = link(article.url, { allowHttp: true });
     const label = inlineText(article.text);
     if (typeName !== "Link" || !url || !label || isBillingLine(label)) continue;
     const source = inlineText(article.title);
@@ -238,11 +273,13 @@ export function detailContent(props: Record<string, unknown>) {
         ")" +
         (suffix ? " (" + suffix + ")" : ""),
     );
-    if (news.length === 5) break;
   }
   if (news.length) sections.push("## News\n\n" + news.join("\n"));
-  const content = sanitizeMarkdown(sections.filter(Boolean).join("\n\n"));
-  return { markdown: content, logo, news: news.length > 0 };
+  const source = sections.filter(Boolean).join("\n\n");
+  const links: DetailLink[] = [];
+  const markdown = sanitizeMarkdown(numberLinks(source, links));
+  const copy = links.length ? sanitizeMarkdown(source) : markdown;
+  return { markdown, copy, links, logo, news: news.length > 0 };
 }
 
 // CommonMark collapses blank lines. Use empty paragraphs only for display.

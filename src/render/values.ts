@@ -15,10 +15,11 @@ export function text(value: unknown) {
   if (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return String(value);
   return "";
 }
-export function link(value: unknown) {
+export function link(value: unknown, { allowHttp = false } = {}) {
   if (typeof value !== "string" || !URL.canParse(value)) return;
   const url = new URL(value);
-  if (url.protocol === "https:" && !url.username && !url.password) return value;
+  if ((url.protocol === "https:" || (allowHttp && url.protocol === "http:")) && !url.username && !url.password)
+    return value;
 }
 
 const calendarDay = new Intl.DateTimeFormat("en-US", {

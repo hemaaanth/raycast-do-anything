@@ -5,7 +5,7 @@ import type { ElementNode } from "@openuidev/lang-core";
 import type { ActionIntent, ToolInput } from "../core/contracts";
 import { formatMicros } from "../core/ledger/money";
 import type { EvaluatedProgram } from "../openui";
-import { isBillingLine, sanitizeMarkdown } from "./markdown";
+import { type DetailLink, isBillingLine, sanitizeMarkdown } from "./markdown";
 import { displayText, link, record, text } from "./values";
 
 export interface ScreenProps {
@@ -125,13 +125,17 @@ function preview(item: ActionIntent) {
   return chars.length > 36 ? chars.slice(0, 23).join("") + "…" + chars.slice(-12).join("") : chars.join("");
 }
 
+const linkKeys = ["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const;
+
 export function panel(
   { program, onIntent, isLoading, error, appActions }: ScreenProps,
   nodes: ElementNode[],
   fallback?: ActionIntent,
+  links: DetailLink[] = [],
 ) {
   const items: ActionIntent[] = [];
-  if (!error && !isLoading && !program.isLoading) {
+  const ready = !error && !isLoading && !program.isLoading;
+  if (ready) {
     for (const node of nodes) {
       const item = intent(node);
       if (item && !items.some((earlier) => isDeepStrictEqual(earlier, item))) items.push(item);
@@ -191,6 +195,18 @@ export function panel(
         />
       </ActionPanel.Section>
       {appActions && <ActionPanel.Section>{appActions}</ActionPanel.Section>}
+      {ready && links.length > 0 && (
+        <ActionPanel.Section title="Links">
+          {links.map(({ title, url }, index) => (
+            <Action.OpenInBrowser
+              key={index}
+              title={title}
+              url={url}
+              shortcut={linkKeys[index] ? { modifiers: ["cmd"], key: linkKeys[index] } : undefined}
+            />
+          ))}
+        </ActionPanel.Section>
+      )}
     </ActionPanel>
   );
 }

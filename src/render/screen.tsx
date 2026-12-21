@@ -50,7 +50,7 @@ export function OpenUIScreen(props: ScreenProps) {
       </List>
     );
   if (root.typeName === "Detail") {
-    const { markdown, logo, news } = detailContent(p);
+    const { markdown, copy, links, logo, news } = detailContent(p);
     return (
       <Detail
         {...shared}
@@ -61,7 +61,7 @@ export function OpenUIScreen(props: ScreenProps) {
           undefined,
           logo ? { title: displayValue(p.title), logo } : undefined,
         )}
-        actions={panel(props, actions, markdown ? { type: "copy", text: markdown } : undefined)}
+        actions={panel(props, actions, copy ? { type: "copy", text: copy } : undefined, links)}
       />
     );
   }

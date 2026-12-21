@@ -805,7 +805,10 @@ tile = Tile("Stats",[Entry("Valuation",Format(f.data.company.latest_valuation_us
   expect(screen.props.markdown).toContain("# Vercel");
   expect(screen.props.markdown).not.toContain(profile.data.logo);
   expect(screen.props.markdown).toContain(profile.data.description);
-  expect(screen.props.markdown).toContain("[businesswire.com](https://www.businesswire.com/news/");
+  expect(screen.props.markdown).toContain("1. businesswire.com (Sep 30, 2025)");
+  expect(descendants(screen.props.actions).find((e) => name(e) === "Open")?.props.url).toBe(
+    funding.data.company.latest_deal.articles[0].link,
+  );
   const meta = descendants(screen.props.metadata);
   const label = (title: string) => meta.find((e) => e.props.title === title)?.props;
   expect(label("Valuation")).toMatchObject({ text: "$9.3B", icon: { source: "chart", tintColor: "purple" } });
@@ -1014,11 +1017,78 @@ it("preserves both days for an overnight route", async () => {
   ).toBe("Jan 15, 2027, 11:30 PM → Jan 16, 2027, 2:08 AM");
 });
 
+it("numbers Detail link lists in one Links section and keeps the primary action on Enter", async () => {
+  const body = [
+    "Read the [overview](https://example.org/intro) first.",
+    "",
+    "- [Guide](https://example.org/guide?a=1&b=2) (Library)",
+    "* [Release](http://example.org/release)",
+    "",
+    "## References",
+    "",
+    "1. [Appendix](https://example.org/appendix) · Journal",
+  ].join("\n");
+  const program = await evaluate(
+    `root = Detail("Resources",${JSON.stringify(body)},[],[Open("https://example.org"),Copy("Resources")])`,
+    options,
+  );
+  const onIntent = vi.fn();
+  const screen = OpenUIScreen({ program, onIntent });
+  expect(screen.props.markdown).toBe(
+    "Read the [overview](https://example.org/intro) first.\n\n1. Guide (Library)\n2. Release\n\n## References\n\n3. Appendix (Journal)",
+  );
+  const actions = descendants(screen.props.actions);
+  const primary = actions.find((e) => name(e) === "Action")!;
+  expect(primary.props.title).toBe("Open in Browser");
+  expect(primary.props.shortcut).toBeUndefined();
+  (primary.props.onAction as () => void)();
+  expect(onIntent).toHaveBeenCalledWith({ type: "open_url", url: "https://example.org" });
+  const groups = actions.filter((e) => name(e) === "Group" && e.props.title === "Links");
+  expect(groups).toHaveLength(1);
+  const opens = descendants(groups[0]).filter((e) => name(e) === "Open");
+  expect(opens.map(({ props: { title, url, shortcut } }) => [title, url, shortcut])).toEqual([
+    ["Guide", "https://example.org/guide?a=1&b=2", { modifiers: ["cmd"], key: "1" }],
+    ["Release", "http://example.org/release", { modifiers: ["cmd"], key: "2" }],
+    ["Appendix", "https://example.org/appendix", { modifiers: ["cmd"], key: "3" }],
+  ]);
+  const loading = OpenUIScreen({ program, onIntent, isLoading: true });
+  expect(descendants(loading.props.actions).some((e) => name(e) === "Open")).toBe(false);
+});
+
+it("keeps unsafe URLs, code samples and hidden billing claims out of link shortcuts", async () => {
+  const body = [
+    "- [Local](file:///private)",
+    "- [Command](raycast://extensions/example)",
+    "- [Script](javascript:alert(1))",
+    "- [Reported cost $0.99](https://example.org/billing)",
+    "~~~",
+    "- [Sample](https://example.org/sample)",
+    "~~~",
+    "- [Safe](https://example.org/safe)",
+  ].join("\n");
+  const program = await evaluate(`root = Detail("Links",${JSON.stringify(body)})`, options);
+  const screen = OpenUIScreen({ program, onIntent: vi.fn() });
+  expect(screen.props.markdown).toContain("1. Safe");
+  expect(screen.props.markdown).not.toMatch(/file:|javascript:|raycast:|Reported cost/);
+  const opens = descendants(screen.props.actions).filter((e) => name(e) === "Open");
+  expect(opens).toHaveLength(1);
+  expect(opens[0].props).toMatchObject({ url: "https://example.org/safe", shortcut: { modifiers: ["cmd"], key: "1" } });
+});
+
+it("leaves links in List detail panes as Markdown", async () => {
+  const body = "- [Guide](https://example.org/guide)";
+  const program = await evaluate(`root = List("Guides",[Item("Docs",null,null,[],Detail("Docs","${body}"))])`, options);
+  const screen = OpenUIScreen({ program, onIntent: vi.fn() });
+  const elements = descendants(screen);
+  expect(elements.find((e) => e.props.markdown === body)).toBeDefined();
+  expect(elements.some((e) => e.props.title === "Links")).toBe(false);
+});
+
 it("keeps the dossier sidebar compact and places short linked news above the bottom margin", async () => {
   const labels = Array.from({ length: 10 }, (_, i) => 'Meta("Metric ' + i + '",' + i + ")");
   const links = Array.from({ length: 6 }, (_, i) => 'Link("Site ' + i + '","Read","https://example.com/' + i + '")');
   const articles = Array.from(
-    { length: 7 },
+    { length: 10 },
     (_, i) =>
       'Link("Journal","Headline ' +
       i +
@@ -1035,8 +1105,16 @@ it("keeps the dossier sidebar compact and places short linked news above the bot
   expect(rows.filter((e) => name(e) === "Label")).toHaveLength(6);
   expect(rows.filter((e) => name(e) === "TagList")).toHaveLength(1);
   expect(rows.filter((e) => name(e) === "Link")).toHaveLength(3);
-  expect(screen.props.markdown.match(/Headline/g)).toHaveLength(5);
-  expect(screen.props.markdown).toContain("…](https://example.com/story/0) (Journal, 2d)");
+  expect(screen.props.markdown.match(/Headline/g)).toHaveLength(10);
+  expect(screen.props.markdown).toContain("… (Journal, 2d)");
+  expect(screen.props.markdown).toContain("10. Headline 9");
+  expect(screen.props.markdown).not.toContain("https://");
+  const opens = descendants(screen.props.actions).filter((e) => name(e) === "Open");
+  expect(opens).toHaveLength(10);
+  opens.forEach(({ props }, index) => {
+    expect(props.url).toBe("https://example.com/story/" + index);
+    expect(props.shortcut).toEqual(index < 9 ? { modifiers: ["cmd"], key: String(index + 1) } : undefined);
+  });
   expect(screen.props.markdown).toMatch(/\n\n\u200b$/);
 });
 
@@ -1065,7 +1143,7 @@ it("does not expose broken interpolation in a streaming preview or a legacy widg
 
 it("shows supplied currency for compact dossier fields without labeling news prices as charges", async () => {
   const program = await evaluate(
-    `root = Detail("Profile","Summary",[Meta("Total raised",Format(p.data.metrics.raised,"money","USD")),Meta("Valuation",Format(p.data.metrics.valuation,"money","USD"))],[],null,null,[Link("News","Token Pass now starts at $5","https://example.org/story"),Link("News","New $10 plan","https://example.org/plan")])
+    `root = Detail("Profile","Summary",[Meta("Total raised",Format(p.data.metrics.raised,"money","USD")),Meta("Valuation",Format(p.data.metrics.valuation,"money","USD"))],[],null,null,[Link("Vercel","Token Pass now starts at $5 for up to two seats","https://example.org/story"),Link("Vercel","Audited ZDR is now live on AI Gateway","https://example.org/plan")])
 p = Query("${tool}", {})`,
     {
       ...options,
@@ -1082,8 +1160,10 @@ p = Query("${tool}", {})`,
       .filter((e) => name(e) === "Label")
       .map((e) => e.props.text),
   ).toEqual(["$863M", "$9.3B"]);
-  expect(screen.props.markdown).toContain("Token Pass now starts at $5");
-  expect(screen.props.markdown).toContain("New $10 plan");
+  expect(screen.props.markdown).toBe(
+    "Summary\n\n## News\n\n1. Token Pass now starts at $5 for up to… (Vercel)\n2. Audited ZDR is now live on AI Gateway (Vercel)" +
+      "\n\n\u200b".repeat(3),
+  );
   expect(screen.props.markdown).not.toContain("Monid charged");
 });
 
