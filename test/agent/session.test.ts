@@ -919,6 +919,23 @@ it.each([true, false])("checks the full cap after a failed final inspection (fit
   expect(events.find((e) => e.type === "program")?.text).toBe(program);
 });
 
+it.each(["Free lookup, no charge", "Costs 0.50 USD max", "Already paid, free", "Only 2 cents", "1.50EUR", "£2 lookup"])(
+  "drops the billing claim %s from live and replay approval without a repair turn",
+  async (purpose) => {
+    const runs = [{ ...reads[0], purpose }, reads[1]];
+    const { session, calls, runner } = setup([...batchActions(runs), brief(runs)]);
+    const events = await collect(session, true);
+    const confirmation = events.find((e) => e.type === "confirm_needed")!;
+    expect(confirmation.runs.map((r) => r.purpose)).toEqual([undefined, reads[1].purpose]);
+    expect(runner).toHaveBeenCalledTimes(2);
+    expect(calls).toHaveLength(4);
+    expect(events.some((e) => e.type === "program")).toBe(true);
+    confirmation.runs[0].purpose = purpose;
+    const played = replay([confirmation]).replay?.find((e) => e.type === "confirm_needed");
+    expect(played?.runs.map((r) => r.purpose)).toEqual([undefined, reads[1].purpose]);
+  },
+);
+
 it("runs an all-free batch without Confirm", async () => {
   const runs = [free, assignments].map((t) => ({ tool: id(t), input: {} }));
   const { session, runner } = setup([...batchActions(runs), brief(runs)]);

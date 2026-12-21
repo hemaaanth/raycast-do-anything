@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { purpose } from "../purpose";
 import type { AgentEvent, LLM } from "../types";
 
 const text = z.string();
@@ -59,7 +60,7 @@ const event = z.discriminatedUnion("type", [
     runs: z
       .array(
         z.object({
-          purpose: text.max(60).optional(),
+          purpose,
           tool,
           input: fields,
           classification: z.discriminatedUnion("kind", [

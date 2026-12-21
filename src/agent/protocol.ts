@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { purpose } from "./purpose";
 import type { QueryResult, ToolDescriptor } from "../core/contracts";
 import { buildSystemPrompt } from "../openui";
 import type { AgentEvent, LLM, Message, StreamRequest } from "./types";
@@ -16,10 +17,7 @@ const run = z.strictObject({
   tool: text,
   input: z.record(z.string(), z.unknown()),
   maxResults: z.number().int().min(1).max(1000).optional(),
-  purpose: text
-    .max(60)
-    .regex(/^[^\p{Cc}\p{Cf}\p{Sc}<>]+$/u)
-    .optional(),
+  purpose,
 });
 export type RunRequest = z.infer<typeof run>;
 
