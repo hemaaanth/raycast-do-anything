@@ -92,7 +92,7 @@ describe("Working list after approval: ↵ is harmless", () => {
   it("SessionView: after approval Close only pops; Cancel exists only before approval", () => {
     const source = read("src/ui/SessionView.tsx");
     expect(source).toMatch(/<WorkingActions approved inspect=\{<RunDetails[^>]*\/>\} onClose=\{pop\} \/>/);
-    expect(approvedSubtitle).toBe("Approved · closing does not stop the charge");
+    expect(approvedSubtitle).toBe("Closing does not stop the charge");
     const runTool = read("src/ui/RunToolScreen.tsx");
     expect(runTool).toMatch(/<WorkingActions\s+approved/);
     expect(runTool).not.toMatch(/onCancel=\{pop\}\s*\/>\s*\)\s*;\s*\n\s*return \(\s*<ConfirmView/);
@@ -225,10 +225,10 @@ describe("the run toast ends honestly", () => {
     expect(receiptToast(receipt())).toMatchObject({ style: "success", title: "Charged $0.001" });
     expect(receiptToast(receipt({ status: "FAILED" }))).toMatchObject({
       style: "failure",
-      title: "Run failed · Charged $0.001",
+      title: "Run failed. Charged $0.001",
     });
     expect(receiptToast(receipt({ status: "RUNNING", reportedCostMicros: null }))).toMatchObject({
-      title: "Submitted · Check Receipts for the charge",
+      title: "Submitted. Check Receipts for the charge",
     });
     expect(new RunToast("r1").next({ type: "error", code: "TIMEOUT", message: "x" })).toMatchObject({
       style: "failure",
@@ -250,7 +250,7 @@ describe("the run toast ends honestly", () => {
     );
     expect(
       withReceipt.next({ type: "receipt", receipt: receipt({ status: "FAILED", reportedCostMicros: null }) }),
-    ).toMatchObject({ style: "failure", title: "Run failed · Monid did not report a charge" });
+    ).toMatchObject({ style: "failure", title: "Run failed. Monid did not report a charge" });
     const without = new RunToast("r1");
     without.next({ type: "step", kind: "run", id: "r1", status: "failed", label: "Run stopped" });
     expect(without.next({ type: "step", kind: "inspect", id: "s2", status: "active", label: "x" })).toEqual({
@@ -263,15 +263,15 @@ describe("the run toast ends honestly", () => {
 describe("toast wording", () => {
   it("a failed or stopped receipt never says Done", () => {
     expect(chargeToast(receipt({ status: "FAILED", reportedCostMicros: null }))).toBe(
-      "Run failed · Monid did not report a charge",
+      "Run failed. Monid did not report a charge",
     );
-    expect(chargeToast(receipt({ status: "FAILED" }))).toBe("Run failed · Charged $0.001");
+    expect(chargeToast(receipt({ status: "FAILED" }))).toBe("Run failed. Charged $0.001");
     expect(chargeToast(receipt({ status: "TIMED_OUT", reportedCostMicros: null }))).toBe(
-      "Run timed out · Monid did not report a charge",
+      "Run timed out. Monid did not report a charge",
     );
-    expect(chargeToast(receipt({ reportedCostMicros: null }))).toBe("Done · Monid did not report a charge");
+    expect(chargeToast(receipt({ reportedCostMicros: null }))).toBe("Done. Monid did not report a charge");
     expect(chargeToast(receipt({ status: "RUNNING", reportedCostMicros: null }))).toBe(
-      "Submitted · Check Receipts for the charge",
+      "Submitted. Check Receipts for the charge",
     );
   });
 

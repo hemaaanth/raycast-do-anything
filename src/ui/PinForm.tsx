@@ -178,7 +178,7 @@ export function PinForm({ services, title, programText, tools, program }: Props)
           <Form.Dropdown.Item
             key={n}
             value={String(n)}
-            title={`Pinned Answer ${n} — ${slots?.[n] ? "replaces " + truncate(slots[n], 40) : "empty"}`}
+            title={`Pinned Answer ${n} (${slots?.[n] ? "replaces " + truncate(slots[n], 40) : "empty"})`}
           />
         ))}
       </Form.Dropdown>

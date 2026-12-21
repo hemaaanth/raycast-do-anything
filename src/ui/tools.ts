@@ -99,7 +99,8 @@ export interface RunLabel {
 
 /**
  * A send's title always comes from our code (sendVerb), never from the model's purpose text.
- * A read's title is the run's purpose when there is one, with "Provider · Task" below it.
+ * A read's title is the run's purpose when there is one, else what the tool does.
+ * The subtitle is only the provider. One fact per slot.
  */
 export function runLabel(run: { tool: ToolLike; purpose?: string; isSend?: boolean }): RunLabel {
   const provider = providerName(run.tool.provider);
@@ -107,9 +108,7 @@ export function runLabel(run: { tool: ToolLike; purpose?: string; isSend?: boole
   if (run.isSend) return { title: sendVerb(run.tool), provider, subtitle: provider, id };
   const purpose = run.purpose?.trim();
   const task = toolTask(run.tool);
-  if (!purpose) return { title: task, provider, subtitle: provider, id };
-  const subtitle = task.toLowerCase() === provider.toLowerCase() ? provider : `${provider} · ${task}`;
-  return { title: truncate(purpose, 48), provider, subtitle, id };
+  return { title: purpose ? truncate(purpose, 48) : task, provider, subtitle: provider, id };
 }
 
 /**
@@ -185,24 +184,23 @@ export function runLooks(runs: readonly { tool: ToolLike; purpose?: string }[]):
 /** Keys that name who a message goes to, or that the recipient row already shows. */
 const hiddenKeys = /^(to|cc|bcc|recipients?|phone|phones|phone_?number|subject|inbox_?id)$/i;
 
-/** A compact summary of the input, such as "New York · 3 days". Message text is left out. */
-export function inputSummary(input: ToolInput, max = 60): string {
+/** The input's first facts, such as ["New York", "3 days"]. Message text is left out. */
+export function inputFacts(input: ToolInput, max = 32): string[] {
   const parts: string[] = [];
   for (const row of inputRows(input)) {
     const key = row.label.replace(/\s+/g, "_");
     if (hiddenKeys.test(key) || !row.value.trim() || row.value === "false" || row.value === "null") continue;
     if (row.value === "true") parts.push(row.label);
     else if (/^-?\d+(\.\d+)?$/.test(row.value)) parts.push(`${row.value} ${row.label.toLowerCase()}`);
-    else parts.push(truncate(row.value, 32));
+    else parts.push(truncate(row.value, max));
     if (parts.length === 3) break;
   }
-  return truncate(parts.join(" · "), max);
+  return parts;
 }
 
-/** The one price tag on Confirm: "Exact · $0.00095", "Est. · $0.001" or "$0.00 (free)". */
+/** The one price tag on Confirm: "$0.00095", "up to $0.001" or "Free". The tooltip says exact or estimate. */
 export function priceTag(price: RunnablePrice): string {
-  if (price.kind === "exact") return price.maxCostMicros === 0 ? "$0.00 (free)" : `Exact · ${price.short}`;
-  return `Est. · ${formatMicros(price.maxCostMicros)}`;
+  return batchTag(price).value;
 }
 
 /** The running toast's message: "$0.00095", or "Est. $0.005 for 5 results" so an estimate never reads as a charge. */
@@ -237,14 +235,14 @@ function totalText(totalMicros: number, estimate: boolean) {
   return estimate ? `up to ${formatMicros(totalMicros)}` : formatMicros(totalMicros);
 }
 
-/** "3 tools · Total $0.0709". The total is the event's, never summed in the UI. */
+/** The batch section: title "3 Tools", subtitle "Total $0.0709". The total is the event's, never summed in the UI. */
 export function batchHeading(count: number, totalMicros: number, estimate: boolean) {
-  return `${count} tools · Total ${totalText(totalMicros, estimate)}`;
+  return { title: `${count} Tools`, subtitle: `Total ${totalText(totalMicros, estimate)}` };
 }
 
-/** "Run 3 Tools · $0.0709". */
+/** "Run 3 Tools ($0.0709)". */
 export function batchRunTitle(count: number, totalMicros: number, estimate: boolean) {
-  return `Run ${count} Tools · ${totalText(totalMicros, estimate)}`;
+  return `Run ${count} Tools (${totalText(totalMicros, estimate)})`;
 }
 
 /** The toast title the moment ↵ is pressed. */
@@ -308,11 +306,37 @@ function prettyLabel(label: string) {
   return tool ? `${match[1]} ${toolTask(tool)}` : label;
 }
 
-/** A detail that is only a tool id reads as what the tool does and who does it. */
-function prettyDetail(detail?: string) {
-  const tool = detail && !/\s/.test(detail) ? splitToolId(detail) : undefined;
-  return tool ? `${toolTask(tool)} · ${providerName(tool.provider)}` : detail;
+/** A bare tool id, or a comma list of them, as the agent puts in step details. */
+function isToolIds(text: string) {
+  return text.split(/,\s*/).every((part) => !/\s/.test(part) && !!splitToolId(part));
 }
+
+/**
+ * A step detail as one plain fact. The agent joins a tool id and a reason with a dot;
+ * the UI keeps the reason. A detail that is only a tool id becomes the provider name.
+ */
+export function plainDetail(detail?: string): string | undefined {
+  if (!detail) return undefined;
+  const parts = detail
+    .split(/\s*[\u00b7|]\s*|\s+[\u2014\u2013]\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const facts = parts.filter((part) => !isToolIds(part));
+  if (facts.length) return facts.join(". ");
+  const tool = splitToolId(parts[0]?.split(/,\s*/)[0] ?? "");
+  return tool ? providerName(tool.provider) : undefined;
+}
+
+/** The inspect step's price label as a quiet accessory: "$0.02 per call", "about $0.001 per result". */
+function priceNote(label: string) {
+  const exact = /^Price: (.+)$/.exec(label);
+  if (exact) return exact[1];
+  const estimate = /^Estimated price.*?[\u00b7:]\s*(\S+)\s*$/.exec(label);
+  if (estimate) return `about ${estimate[1]} per result`;
+  return label;
+}
+
+const priceLabel = /^(Price: |Estimated price|Unsupported pricing)/;
 
 /** "820 ms", "14.2 s". */
 export function formatMs(ms: number) {
@@ -344,10 +368,10 @@ export function runRow(
   if (status === "done")
     return { ...base, active: false, tag: costTag(step?.costMicros ?? receipt?.reportedCostMicros), note };
   if (status === "failed") {
-    const detail = step?.detail ? truncate(prettyDetail(step.detail) ?? step.detail, 60) : undefined;
+    const detail = step?.detail ? truncate(plainDetail(step.detail) ?? step.detail, 60) : undefined;
     return {
       ...base,
-      subtitle: detail ? `${label.subtitle} · ${detail}` : label.subtitle,
+      subtitle: detail ?? label.subtitle,
       active: false,
       tag: { value: "Failed", tint: "Red" },
       note,
@@ -361,6 +385,16 @@ export function runRow(
  * so they show in the same frame as the key press, in Confirm order, before the agent's next step arrives.
  * Discover, inspect and render steps stay as quiet rows above and below.
  */
+/**
+ * A screen draft that failed validation is not an error when the agent went on: a later step
+ * exists, or the run ended without an error. Only a final failure stays red.
+ */
+function repairedLater(state: SessionState, step: StepEvent) {
+  const index = state.steps.indexOf(step);
+  if (state.steps.slice(index + 1).some((later) => later.id !== step.id)) return true;
+  return !!state.done && !state.error && !state.cancelled;
+}
+
 export function workingRows(state: SessionState): WorkRow[] {
   const approved = state.confirm?.decision === "approved" ? state.confirm : undefined;
   const ids = approved ? runStepIds(approved) : [];
@@ -388,8 +422,25 @@ export function workingRows(state: SessionState): WorkRow[] {
       rows.push(runRow({ id: step.id, tool, input: {}, isSend: false }, step.status, { step }));
       continue;
     }
-    const base = { id: step.id, title: prettyLabel(step.label), subtitle: prettyDetail(step.detail) };
-    if (step.status === "done") rows.push({ ...base, icon: "CheckCircle", tint: "Green", active: false });
+    const checked = step.kind === "inspect" && step.tool ? splitToolId(step.tool) : undefined;
+    if (checked && step.status === "done" && priceLabel.test(step.label)) {
+      // One fact per slot: what the tool does, who runs it, and its price as quiet text.
+      rows.push({
+        id: step.id,
+        icon: "Coins",
+        tint: "SecondaryText",
+        title: toolTask(checked),
+        subtitle: providerName(checked.provider),
+        note: priceNote(step.label),
+        active: false,
+      });
+      continue;
+    }
+    const subtitle = plainDetail(step.detail) ?? (checked ? providerName(checked.provider) : undefined);
+    const base = { id: step.id, title: prettyLabel(step.label), subtitle };
+    const repaired = step.status === "failed" && step.kind === "render" && repairedLater(state, step);
+    if (repaired) rows.push({ ...base, title: "Adjusted screen", icon: "CheckCircle", tint: "Green", active: false });
+    else if (step.status === "done") rows.push({ ...base, icon: "CheckCircle", tint: "Green", active: false });
     else if (step.status === "failed") rows.push({ ...base, icon: "XMarkCircle", tint: "Red", active: false });
     else rows.push({ ...base, icon: kindIcon[step.kind], tint: "Blue", active: true });
   }

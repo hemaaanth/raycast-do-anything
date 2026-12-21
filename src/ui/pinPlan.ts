@@ -84,7 +84,11 @@ export function snapshotRows(spec: Pick<WidgetSpec, "kind" | "items">): Snapshot
     } else if (item.fraction !== undefined) row.value = `${Math.round(item.fraction * 100)}%`;
     else if (item.endsAt !== undefined) row.endsAt = item.endsAt;
     else if (item.media)
-      row.value = [item.media.artist, item.media.isPlaying ? "Playing" : "Paused"].filter(Boolean).join(" · ");
+      row.value = item.media.artist
+        ? item.media.artist + (item.media.isPlaying ? "" : " (paused)")
+        : item.media.isPlaying
+          ? "Playing"
+          : "Paused";
     else if (item.value) row.value = item.value;
     return row;
   });

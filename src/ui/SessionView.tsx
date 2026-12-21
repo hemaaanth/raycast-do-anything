@@ -295,7 +295,7 @@ export function workAccessories(row: WorkRow, spin: Icon): List.Item.Accessory[]
 }
 
 /** Closing never stops an approved run or loses its receipt, so this line is the whole truth. */
-export const approvedSubtitle = "Approved · closing does not stop the charge";
+export const approvedSubtitle = "Closing does not stop the charge";
 
 /** True once every approved run has its receipt (one run) or its done or failed step (a batch). */
 export function runsFinished(state: SessionState, approved: ConfirmEvent & { at: number }) {
@@ -310,7 +310,7 @@ export function RunDetails(props: { services: Services; event: ConfirmEvent }) {
     const price = runPrice(run);
     const label = runLabel(run);
     // The full tool id is here, one keypress from the Working list.
-    const head = `**${escapeMarkdown(label.title)}** · \`${label.id}\``;
+    const head = `**${escapeMarkdown(label.title)}**\n\n\`${label.id}\``;
     if (price.kind === "unsupported") return `${head}\n\nMonid did not report a price.`;
     return (
       `${head}\n\n` +

@@ -90,7 +90,7 @@ describe("review 3", () => {
 
   it("6. labels a Replay toast and says nothing was charged now", () => {
     expect(chargeToast({ source: "replay", status: "succeeded", reportedCostMicros: 50_000 } as never)).toBe(
-      "Replay · Recorded charge $0.05. Nothing was charged now.",
+      "Replay. Recorded charge $0.05. Nothing was charged now.",
     );
   });
 

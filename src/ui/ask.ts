@@ -12,14 +12,19 @@ export const shownRecents = 3;
  * Prices are shown on Confirm, never here. Icon names are Raycast Icon keys; tints are Raycast Color keys.
  */
 export const examples = [
-  { title: "Company dossier for vercel.com", tool: "Funding · Profile · News", icon: "Building", tint: "Purple" },
+  {
+    title: "Company dossier for vercel.com",
+    tags: ["Funding", "Profile", "News"],
+    icon: "Building",
+    tint: "Purple",
+  },
   {
     title: "Cheapest nonstop flights JFK to SFO on Jan 15",
-    tool: "Live fares · Pin as widget",
+    tags: ["Live Fares", "Widget"],
     icon: "Airplane",
     tint: "Blue",
   },
-  { title: "What is trending on GitHub today", tool: "GitHub Trending", icon: "Code", tint: "Orange" },
+  { title: "What is trending on GitHub today", tags: ["Trending"], icon: "Code", tint: "Orange" },
 ] as const;
 
 /** Recent requests, newest first. Only the typed text is kept. */

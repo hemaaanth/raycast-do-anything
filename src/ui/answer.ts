@@ -63,14 +63,14 @@ export function answerMarkdown(root: ElementNode | null): string {
       if (node.typeName === "Section") {
         if (plain(p.title)) lines.push("", "## " + plain(p.title));
       } else if (node.typeName === "Meta") {
-        lines.push(`- **${plain(p.title)}:** ${plain(p.value) || "—"}`);
+        lines.push(`- **${plain(p.title)}:** ${plain(p.value) || "Not reported"}`);
       } else if (node.typeName === "Picture") {
         const url = plain(p.url);
         lines.push(`- ${url ? `[${plain(p.title)}](${url})` : plain(p.title)}`);
       } else if (plain(p.title)) {
         const accessories = Array.isArray(p.accessories) ? p.accessories.map(plain).filter(Boolean) : [];
-        const rest = [plain(p.subtitle), ...accessories].filter(Boolean).join(" · ");
-        lines.push(`${"  ".repeat(Math.max(0, depth - 1))}- ${plain(p.title)}${rest ? " — " + rest : ""}`);
+        const rest = [plain(p.subtitle), ...accessories].filter(Boolean).join(", ");
+        lines.push(`${"  ".repeat(Math.max(0, depth - 1))}- ${plain(p.title)}${rest ? ": " + rest : ""}`);
       }
     }
     if (plain(p.markdown)) lines.push(plain(p.markdown), "");

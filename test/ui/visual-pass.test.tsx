@@ -55,7 +55,7 @@ describe("run titles", () => {
     expect(label).toEqual({
       title: "Funding rounds",
       provider: "Akta",
-      subtitle: "Akta · Funding",
+      subtitle: "Akta",
       id: "akta/company-enrichment/funding-detail",
     });
     expect(runLabel({ tool: tool("a", "/b"), purpose: "x".repeat(80) }).title.length).toBeLessThanOrEqual(48);
@@ -83,9 +83,7 @@ describe("run titles", () => {
       title: "Find Companies",
       subtitle: "Hunter",
     });
-    expect(runLabel({ tool: tool("hunterio", "/companies/find"), purpose: "Company profile" }).subtitle).toBe(
-      "Hunter · Find Companies",
-    );
+    expect(runLabel({ tool: tool("hunterio", "/companies/find"), purpose: "Company profile" }).subtitle).toBe("Hunter");
   });
 
   it("a send keeps its send verb", () => {
@@ -146,7 +144,7 @@ describe("run icons", () => {
     const lines = receiptLines([receipt("r2", 4900, "hunterio", "/companies/find"), receipt("r1", 150000)], runs);
     const looks = runLooks(runs);
     expect(lines.map((line) => line.title)).toEqual(["Company profile", "Funding rounds"]);
-    expect(lines.map((line) => line.subtitle)).toEqual(["Hunter · Find Companies", "Akta · Funding"]);
+    expect(lines.map((line) => line.subtitle)).toEqual(["Hunter", "Akta"]);
     expect(lines[0].look).toEqual(looks[1]);
     expect(lines[1].look).toEqual(looks[0]);
   });
@@ -209,7 +207,7 @@ describe("receipts of one request", () => {
 
   it("labels replay and pending runs, never as charged now", () => {
     const replay = batch.map((r) => ({ ...r, source: "replay" as const }));
-    expect(receiptTotal(replay).value).toBe("$0.1699 · Replay, nothing charged now");
+    expect(receiptTotal(replay).value).toBe("$0.1699");
     expect(receiptCostTag(replay[0]).value).toContain("(replay)");
     const pending = receipt("r6", null, "agentmail", "/send", { status: "RUNNING" } as Partial<Receipt>);
     expect(receiptCostTag(pending)).toEqual({ value: "Pending", tint: "Orange" });

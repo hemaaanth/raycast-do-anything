@@ -5,7 +5,7 @@ import {
   batchRunTitle,
   batchTag,
   confirmHeading,
-  inputSummary,
+  inputFacts,
   messagePreview,
   priceTag,
   runLabel,
@@ -72,7 +72,7 @@ export function confirmMarkdown(p: Pick<ConfirmProps, "tool" | "input" | "isSend
   if (rows.length) {
     lines.push("### What will be sent", "", "| Field | Value |", "| --- | --- |");
     for (const row of rows)
-      lines.push(`| ${escapeMarkdown(row.label)} | ${escapeMarkdown(truncate(row.value, 280)) || "—"} |`);
+      lines.push(`| ${escapeMarkdown(row.label)} | ${escapeMarkdown(truncate(row.value, 280)) || "(empty)"} |`);
   } else if (!messages.length) lines.push("No input is sent.");
   // The whole message, line breaks kept, so the user reads exactly what will be sent.
   for (const message of messages) lines.push("", `### ${escapeMarkdown(message.label)}`, "", quoteBlock(message.value));
@@ -85,7 +85,7 @@ export function ConfirmView(props: ConfirmProps) {
   const look = toolLook(tool, props.purpose);
   const label = runLabel({ tool, purpose: props.purpose, isSend });
   const run = runTitle(price, tool, isSend);
-  const summary = inputSummary(input);
+  const facts = inputFacts(input);
   const preview = messagePreview(input);
   const actions = (
     <ActionPanel>
@@ -126,8 +126,9 @@ export function ConfirmView(props: ConfirmProps) {
           id="tool"
           icon={{ source: Icon[look.icon], tintColor: Color[look.tint] }}
           title={label.title}
-          subtitle={[label.subtitle, summary].filter(Boolean).join(" · ")}
+          subtitle={label.subtitle}
           accessories={[
+            ...(facts.length && !isSend ? [{ text: facts[0], tooltip: facts.join(", ") }] : []),
             {
               tag: { value: priceTag(price), color: price.kind === "exact" ? Color.Green : Color.Orange },
               tooltip: priceTooltip(price, tool),
@@ -180,6 +181,7 @@ export function BatchConfirmView(props: BatchConfirmProps) {
   const { items, totalMicros, budget } = props;
   const estimate = items.some((item) => item.price.kind === "estimate");
   const run = batchRunTitle(items.length, totalMicros, estimate);
+  const heading = batchHeading(items.length, totalMicros, estimate);
   const looks = runLooks(items);
   return (
     <List
@@ -187,7 +189,7 @@ export function BatchConfirmView(props: BatchConfirmProps) {
       filtering={false}
       searchBarPlaceholder={`Press ↵ to run ${items.length} tools, Esc to cancel`}
     >
-      <List.Section title={batchHeading(items.length, totalMicros, estimate)} subtitle={budgetLine(budget)}>
+      <List.Section title={heading.title} subtitle={heading.subtitle}>
         {items.map((item, index) => {
           const look = looks[index];
           const label = runLabel(item);
@@ -228,6 +230,24 @@ export function BatchConfirmView(props: BatchConfirmProps) {
             />
           );
         })}
+      </List.Section>
+      <List.Section title="Daily Limit">
+        <List.Item
+          id="budget"
+          icon={{ source: Icon.Gauge, tintColor: Color.SecondaryText }}
+          title={budget.dailyCap.startsWith("$") ? "Spent Today" : "Wallet"}
+          accessories={[
+            {
+              text: budget.dailyCap.startsWith("$") ? `${budget.spentToday} of ${budget.dailyCap}` : budget.wallet,
+            },
+          ]}
+          actions={
+            <ActionPanel>
+              <Action title={run} icon={Icon.CheckCircle} onAction={props.onConfirm} />
+              <Action title="Cancel" icon={Icon.XMarkCircle} onAction={props.onCancel} />
+            </ActionPanel>
+          }
+        />
       </List.Section>
     </List>
   );

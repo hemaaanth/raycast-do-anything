@@ -8,7 +8,7 @@ import { ConfirmController, type Approval } from "../../src/ui/confirm";
 import { ConfirmView, confirmMarkdown, type RunnablePrice } from "../../src/ui/ConfirmView";
 import { initialSession, sessionReducer, sessionView, type SessionState } from "../../src/ui/session";
 import {
-  inputSummary,
+  inputFacts,
   priceTag,
   receiptFailed,
   runTitle,
@@ -102,22 +102,22 @@ describe("tool name, icon and input summary", () => {
   });
 
   it("summarizes the input in a few words and leaves out recipients and message text", () => {
-    expect(inputSummary({ queryParams: { place: "New York", days: 3 } })).toBe("New York · 3 days");
-    expect(inputSummary({ body: { to: "owner@example.com", subject: "Weekly", text: "Hello" } })).toBe("");
-    expect(inputSummary({ body: { query: "x".repeat(200), num_results: 5, live: true } })).toMatch(
-      /^x+… · 5 num results · Live$/,
-    );
-    expect(inputSummary({})).toBe("");
+    expect(inputFacts({ queryParams: { place: "New York", days: 3 } })).toEqual(["New York", "3 days"]);
+    expect(inputFacts({ body: { to: "owner@example.com", subject: "Weekly", text: "Hello" } })).toEqual([]);
+    const facts = inputFacts({ body: { query: "x".repeat(200), num_results: 5, live: true } });
+    expect(facts[0]).toMatch(/^x+…$/);
+    expect(facts.slice(1)).toEqual(["5 num results", "Live"]);
+    expect(inputFacts({})).toEqual([]);
   });
 });
 
 describe("price tag and action titles", () => {
   it("exact, free, estimate and send", () => {
-    expect(priceTag(exact(950))).toBe("Exact · $0.00095");
+    expect(priceTag(exact(950))).toBe("$0.00095");
     expect(runTitle(exact(950), weather, false)).toBe("Run ($0.00095)");
-    expect(priceTag(exact(0))).toBe("$0.00 (free)");
+    expect(priceTag(exact(0))).toBe("Free");
     expect(runTitle(exact(0), weather, false)).toBe("Run (Free)");
-    expect(priceTag(estimate(1000, 1))).toBe("Est. · $0.001");
+    expect(priceTag(estimate(1000, 1))).toBe("up to $0.001");
     expect(runTitle(estimate(1000, 1), weather, false)).toBe("Run (about $0.001)");
     expect(runTitle(estimate(1000, 1), email, true)).toBe("Send Email (about $0.001)");
     expect(runTitle(exact(1000, email), email, true)).toBe("Send Email ($0.001)");
@@ -127,7 +127,7 @@ describe("price tag and action titles", () => {
   it("the estimate total is the same number the spend guard holds", () => {
     const price = estimate(1000, 25);
     expect(price.maxCostMicros).toBe(25_000);
-    expect(priceTag(price)).toBe("Est. · $0.025");
+    expect(priceTag(price)).toBe("up to $0.025");
     expect(runTitle(price, weather, false)).toBe("Run (about $0.025)");
   });
 
@@ -171,10 +171,11 @@ describe("Confirm screen", () => {
     expect(items).toHaveLength(1);
     const row = props(items[0]);
     expect(row.title).toBe("Forecast");
-    expect(row.subtitle).toBe("Crawl4AI · New York · 3 days");
+    expect(row.subtitle).toBe("Crawl4AI");
     expect(row.icon).toEqual({ source: "Cloud", tintColor: "blue" });
-    const [tag] = row.accessories as { tag: { value: string }; tooltip: string }[];
-    expect(tag.tag.value).toBe("Exact · $0.00095");
+    const [facts, tag] = row.accessories as { text?: string; tag: { value: string }; tooltip: string }[];
+    expect(facts).toEqual({ text: "New York", tooltip: "New York, 3 days" });
+    expect(tag.tag.value).toBe("$0.00095");
     expect(tag.tooltip).toContain("A failed call is free.");
     expect(props(named(tree, "Section")[0]).subtitle).toBe("Today $0.01 of $1.00");
   });
@@ -326,7 +327,7 @@ describe("session after ↵", () => {
       initialSession,
       step("i1", "inspect", "$0.00095 per call", "done", "crawl4ai/open-meteo/forecast"),
     );
-    expect(workingRows(state)[0].subtitle).toBe("Forecast · Crawl4AI");
+    expect(workingRows(state)[0].subtitle).toBe("Crawl4AI");
   });
 });
 

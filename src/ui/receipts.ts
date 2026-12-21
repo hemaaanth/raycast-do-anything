@@ -25,23 +25,21 @@ function dayTitle(key: string, now: number) {
   });
 }
 
-/** Sum only charges Monid reported on live runs. Say so when some runs had no reported charge. */
+/** One fact: the charges Monid reported on live runs, plus any runs without a reported charge. */
 export function daySubtitle(receipts: readonly Receipt[]) {
   const live = receipts.filter((receipt) => receipt.source === "live");
   const pending = live.filter(isPending).length;
   const finished = live.filter((receipt) => !isPending(receipt));
   const total = finished.reduce((sum, receipt) => sum + (receipt.reportedCostMicros ?? 0), 0);
   const unreported = finished.filter((receipt) => receipt.reportedCostMicros === null).length;
-  const runs = `${receipts.length} ${receipts.length === 1 ? "run" : "runs"}`;
-  if (!live.length) return `${runs} · Replay only`;
+  if (!live.length) return "Replay only";
   return [
-    runs,
     `${formatMicros(total)} charged`,
     unreported ? `${unreported} not reported` : "",
     pending ? `${pending} pending` : "",
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(" + ");
 }
 
 /**
@@ -77,7 +75,7 @@ export function groupByDay(receipts: readonly Receipt[], now = Date.now()): Rece
 export function spendSubtitle(spentMicros: number, capMicros: number) {
   return capMicros > 0
     ? `${formatMicros(spentMicros)} of ${formatMicros(capMicros)} today`
-    : `${formatMicros(spentMicros)} today · Paid runs off until you set a daily limit`;
+    : "Paid runs off until you set a daily limit";
 }
 
 /** One receipt per run. The same run can reach the answer twice: from the agent and from the answer's data. */
@@ -86,11 +84,11 @@ export function uniqueReceipts<T extends Pick<Receipt, "runId">>(receipts: reado
   return receipts.filter((receipt) => !seen.has(receipt.runId) && !!seen.add(receipt.runId));
 }
 
-/** "1.4 s", or "—" while Monid has not finished the run. */
+/** "1.4 s", or "Not finished" while Monid has not finished the run. */
 export function receiptDuration(receipt: Receipt) {
-  if (isPending(receipt)) return "—";
+  if (isPending(receipt)) return "Not finished";
   const ms = receipt.finishedAt - receipt.startedAt;
-  return ms >= 0 ? `${(ms / 1000).toFixed(1)} s` : "—";
+  return ms >= 0 ? `${(ms / 1000).toFixed(1)} s` : "Not reported";
 }
 
 /** One run's charge as a tag. Only Monid's reported amount; a missing one says so. */
@@ -116,8 +114,7 @@ export function receiptTotal(receipts: readonly Receipt[]): { value: string; tin
   if (missing)
     parts.push(parts.length ? `Cost not reported (${missing} ${missing === 1 ? "run" : "runs"})` : "Cost not reported");
   if (pending) parts.push(`${pending} pending`);
-  let value = parts.join(" + ");
-  if (receipts.some((receipt) => receipt.source === "replay")) value += " · Replay, nothing charged now";
+  const value = parts.join(" + ");
   return { value, tint: missing || pending ? "SecondaryText" : "Green" };
 }
 

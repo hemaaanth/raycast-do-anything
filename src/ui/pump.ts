@@ -158,15 +158,15 @@ export function batchToast(count: number, failed: number, receipts: readonly Rec
   const failedCount = Math.max(failed, receipts.filter(receiptFailed).length);
   if (failedCount) return { style: "failure", title: `${failedCount} of ${count} runs failed`, receipts: true };
   if (receipts.length && receipts.every((receipt) => receipt.source === "replay"))
-    return { style: "success", title: `Replay · ${count} runs · Nothing was charged now`, receipts: true };
+    return { style: "success", title: `Replay of ${count} runs, nothing charged now`, receipts: true };
   const reported = receipts.map((receipt) => receipt.reportedCostMicros);
   if (receipts.length === count && reported.every((micros): micros is number => micros !== null))
     return {
       style: "success",
-      title: `Charged ${formatMicros(reported.reduce((sum, micros) => sum + micros, 0))} · ${count} runs`,
+      title: `Charged ${formatMicros(reported.reduce((sum, micros) => sum + micros, 0))} for ${count} runs`,
       receipts: true,
     };
-  return { style: "success", title: `Done · ${count} runs · Check Receipts for charges`, receipts: true };
+  return { style: "success", title: `${count} runs done. Check Receipts for charges`, receipts: true };
 }
 
 /** The receipt's toast. The charge text comes only from the receipt. */

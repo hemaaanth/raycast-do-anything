@@ -152,7 +152,7 @@ function Ask({ pinId }: { pinId?: string }) {
               key={example.title}
               icon={{ source: Icon[example.icon], tintColor: Color[example.tint] }}
               title={example.title}
-              accessories={[{ text: example.tool }]}
+              accessories={example.tags.map((tag) => ({ tag: { value: tag, color: Color[example.tint] } }))}
               actions={
                 <ActionPanel>
                   <Action title="Run Example" icon={Icon.ArrowRight} onAction={() => run(example.title)} />

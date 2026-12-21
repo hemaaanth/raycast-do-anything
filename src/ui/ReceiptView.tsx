@@ -25,7 +25,7 @@ function resourceText(resource: Record<string, unknown>) {
     .filter((part) => typeof part === "string" && part)
     .map(String);
   const action = typeof resource.action === "string" ? resource.action.toLowerCase() : "";
-  return (parts.join(" · ") || "Resource") + (action ? ` (${action})` : "");
+  return (parts.join(" ") || "Resource") + (action ? ` (${action})` : "");
 }
 
 /**
@@ -106,7 +106,7 @@ export function ReceiptActions({ receipt, children }: { receipt: Receipt; childr
 export function ReceiptView({ receipt, actions, look }: { receipt: Receipt; actions?: ReactNode; look?: ToolLook }) {
   return (
     <Detail
-      navigationTitle={(receipt.source === "replay" ? "Replay · " : "") + "Receipt"}
+      navigationTitle={(receipt.source === "replay" ? "Replay " : "") + "Receipt"}
       markdown={receiptMarkdown(receipt)}
       metadata={<ReceiptMetadata receipt={receipt} look={look} />}
       actions={
@@ -128,7 +128,7 @@ export function ReceiptListView({ lines }: { lines: ReceiptLine[] }) {
   const replay = receipts.some((receipt) => receipt.source === "replay");
   const runs = `${receipts.length} ${receipts.length === 1 ? "run" : "runs"}`;
   return (
-    <List navigationTitle={(replay ? "Replay · " : "") + "Receipts"} searchBarPlaceholder="Filter runs">
+    <List navigationTitle={(replay ? "Replay " : "") + "Receipts"} searchBarPlaceholder="Filter runs">
       <List.Section title={runs}>
         {lines.map(({ receipt, title, subtitle, look }) => {
           const cost = receiptCostTag(receipt);
@@ -163,8 +163,11 @@ export function ReceiptListView({ lines }: { lines: ReceiptLine[] }) {
         <List.Item
           icon={{ source: Icon.Coins, tintColor: Color.SecondaryText }}
           title="Total Charged"
-          subtitle={replay ? `${runs} · Replay` : `${runs} · reported by Monid`}
-          accessories={[{ tag: { value: total.value, color: Color[total.tint] } }]}
+          subtitle={runs}
+          accessories={[
+            ...(replay ? [{ tag: { value: "Replay", color: Color.Purple }, tooltip: "Nothing was charged now" }] : []),
+            { tag: { value: total.value, color: Color[total.tint] }, tooltip: "As reported by Monid" },
+          ]}
         />
       </List.Section>
     </List>

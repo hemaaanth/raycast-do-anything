@@ -251,14 +251,14 @@ export function actionSentence(
 export function chargeToast(receipt: Pick<Receipt, "reportedCostMicros" | "status" | "source">) {
   if (receipt.source === "replay")
     return receipt.reportedCostMicros === null
-      ? "Replay · No recorded charge. Nothing was charged now."
-      : `Replay · Recorded charge ${formatMicros(receipt.reportedCostMicros)}. Nothing was charged now.`;
-  if (isPending(receipt)) return "Submitted · Check Receipts for the charge";
+      ? "Replay. No recorded charge. Nothing was charged now."
+      : `Replay. Recorded charge ${formatMicros(receipt.reportedCostMicros)}. Nothing was charged now.`;
+  if (isPending(receipt)) return "Submitted. Check Receipts for the charge";
   const charge =
     receipt.reportedCostMicros === null
       ? "Monid did not report a charge"
       : "Charged " + formatMicros(receipt.reportedCostMicros);
-  if (receipt.status === "COMPLETED") return receipt.reportedCostMicros === null ? "Done · " + charge : charge;
+  if (receipt.status === "COMPLETED") return receipt.reportedCostMicros === null ? "Done. " + charge : charge;
   // A run that did not complete says so first. The amount, if any, is still only the receipt's.
-  return `Run ${statusText[receipt.status].toLowerCase()} · ${charge}`;
+  return `Run ${statusText[receipt.status].toLowerCase()}. ${charge}`;
 }

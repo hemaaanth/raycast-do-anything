@@ -45,7 +45,7 @@ export default function Command() {
     <List
       isLoading={!receipts && !error}
       isShowingDetail={!!receipts?.length}
-      navigationTitle={subtitle ? `Receipts · ${subtitle}` : "Receipts"}
+      navigationTitle={subtitle ?? "Receipts"}
       searchBarPlaceholder="Filter by tool, status or run ID"
     >
       {error ? (

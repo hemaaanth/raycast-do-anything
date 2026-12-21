@@ -92,11 +92,14 @@ describe("batch Confirm", () => {
     const onConfirm = vi.fn();
     const tree = BatchConfirmView({ items, totalMicros: 70900, budget, onConfirm, onCancel: vi.fn() });
     const section = elements(tree).find((e) => kind(e) === "Section")!;
-    expect(props(section).title).toBe("3 tools · Total $0.0709");
-    expect(props(section).subtitle).toBe("Today $0.10 of $2.00");
-    const rows = elements(tree).filter((e) => kind(e) === "Item");
+    expect(props(section).title).toBe("3 Tools");
+    expect(props(section).subtitle).toBe("Total $0.0709");
+    const spend = elements(tree).find((e) => kind(e) === "Item" && props(e).id === "budget")!;
+    expect(props(spend).title).toBe("Spent Today");
+    expect(props(spend).accessories).toEqual([{ text: "$0.10 of $2.00" }]);
+    const rows = elements(tree).filter((e) => kind(e) === "Item" && props(e).id !== "budget");
     expect(rows.map((r) => props(r).title)).toEqual(["Funding and investors", "Company profile", "Recent news"]);
-    expect(rows.map((r) => props(r).subtitle)).toEqual(["Surf · Web", "Jinko · Schedule", "Exa · Search"]);
+    expect(rows.map((r) => props(r).subtitle)).toEqual(["Surf", "Jinko", "Exa"]);
     const looks = runLooks(items);
     expect(rows.map((r) => props(r).icon)).toEqual(looks.map((l) => ({ source: l.icon, tintColor: l.tint })));
     expect(looks.map((l) => l.icon)).toEqual(["Coins", "Building", "Megaphone"]);
@@ -111,10 +114,10 @@ describe("batch Confirm", () => {
     const tree = BatchConfirmView({ items, totalMicros: 70900, budget, onConfirm, onCancel });
     const row = elements(tree).filter((e) => kind(e) === "Item")[1];
     const actions = actionsOf(props(row).actions as ReactElement);
-    expect(actions.map((a) => props(a).title)).toEqual(["Run 3 Tools · $0.0709", "Inspect Details", "Cancel"]);
+    expect(actions.map((a) => props(a).title)).toEqual(["Run 3 Tools ($0.0709)", "Inspect Details", "Cancel"]);
     const details = props(actions[1]).target as ReactElement;
     expect((details.props as { tool: ToolDescriptor; runLabel: string }).tool).toBe(flights);
-    expect((details.props as { runLabel: string }).runLabel).toBe("Run 3 Tools · $0.0709");
+    expect((details.props as { runLabel: string }).runLabel).toBe("Run 3 Tools ($0.0709)");
     (props(actions[0]).onAction as () => void)();
     expect(onConfirm).toHaveBeenCalledTimes(1);
     (props(actions[2]).onAction as () => void)();
@@ -125,8 +128,8 @@ describe("batch Confirm", () => {
     expect(batchTag(exact(0))).toEqual({ value: "Free", tint: "Green" });
     expect(batchTag(exact(1000))).toEqual({ value: "$0.001", tint: "Blue" });
     expect(batchTag(estimate(1000, 5))).toEqual({ value: "up to $0.005", tint: "Orange" });
-    expect(batchHeading(2, 6000, true)).toBe("2 tools · Total up to $0.006");
-    expect(batchRunTitle(2, 0, false)).toBe("Run 2 Tools · Free");
+    expect(batchHeading(2, 6000, true)).toEqual({ title: "2 Tools", subtitle: "Total up to $0.006" });
+    expect(batchRunTitle(2, 0, false)).toBe("Run 2 Tools (Free)");
   });
 
   it("one decision: ↵ approves once, a second ↵ or a late cancel is ignored, and Confirm is gone", () => {
@@ -190,7 +193,7 @@ describe("batch Working rows", () => {
     const rows = workingRows(approved());
     expect(rows.map((r) => r.title)).toEqual(["Finding tools", "Funding", "Profile", "News"]);
     expect(rows.slice(1).every((r) => r.active)).toBe(true);
-    expect(rows[1].subtitle).toBe("Surf · Web");
+    expect(rows[1].subtitle).toBe("Surf");
   });
 
   it("keep Confirm order when runs finish out of order; done shows real cost and time, failed its reason", () => {
@@ -209,7 +212,7 @@ describe("batch Working rows", () => {
     expect(second).toMatchObject({
       active: false,
       icon: "Building",
-      subtitle: "Jinko · Schedule · Monid returned 502",
+      subtitle: "Monid returned 502",
       tag: { value: "Failed", tint: "Red" },
     });
     expect(third).toMatchObject({
@@ -239,7 +242,7 @@ describe("batch Working rows", () => {
     );
     const rows = workingRows(state);
     expect(rows[0]).toMatchObject({ id: "f1:1", tag: { value: "Free", tint: "Green" }, note: "640 ms" });
-    expect(rows[1]).toMatchObject({ id: "f1:2", subtitle: "Surf · Timed out", tag: { value: "Failed", tint: "Red" } });
+    expect(rows[1]).toMatchObject({ id: "f1:2", subtitle: "Timed out", tag: { value: "Failed", tint: "Red" } });
   });
 
   it("say 'Cost not reported' when the step has no cost, never a guess", () => {
@@ -323,7 +326,7 @@ describe("batch pump and toast", () => {
     expect(toast.next({ type: "receipt", receipt: receipt(60000) })).toBeUndefined();
     expect(toast.next(step("c1:1", "run", "Ran", "done"))).toEqual({
       style: "success",
-      title: "Charged $0.066 · 2 runs",
+      title: "Charged $0.066 for 2 runs",
       receipts: true,
     });
     expect(toast.done).toBe(true);
@@ -336,7 +339,7 @@ describe("batch pump and toast", () => {
     });
     expect(batchToast(2, 0, [receipt(6000), receipt(null)])).toMatchObject({
       style: "success",
-      title: "Done · 2 runs · Check Receipts for charges",
+      title: "2 runs done. Check Receipts for charges",
     });
   });
 });

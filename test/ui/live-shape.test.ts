@@ -25,9 +25,9 @@ it("the live weather program shape gives clean Markdown, a Numbers tile and an e
     [
       "# Weather in New York",
       "",
-      "- 2026-12-20 — overcast · 6.7 · -1.6",
-      "- 2026-12-21 — overcast · 9.5 · 0.4",
-      "- 2026-12-22 — overcast · 6.4 · -0.4",
+      "- 2026-12-20: overcast, 6.7, -1.6",
+      "- 2026-12-21: overcast, 9.5, 0.4",
+      "- 2026-12-22: overcast, 6.4, -0.4",
     ].join("\n"),
   );
   expect(toWidgetSpec(program)).toMatchObject({

@@ -307,7 +307,7 @@ describe("answer intents", () => {
         node("Open", { title: "Open", url: "https://example.com" }),
       ],
     });
-    expect(answerMarkdown(root)).toBe("# New York\n\n## Forecast\n- Dec 21 — Sunny · 8° / 2° · 10%");
+    expect(answerMarkdown(root)).toBe("# New York\n\n## Forecast\n- Dec 21: Sunny, 8° / 2°, 10%");
   });
 });
 
@@ -335,10 +335,10 @@ describe("pin price", () => {
 
 describe("ask", () => {
   it("offers the three demo requests, each with an icon and a tint", () => {
-    expect(examples.map((e) => [e.title, e.tool])).toEqual([
-      ["Company dossier for vercel.com", "Funding · Profile · News"],
-      ["Cheapest nonstop flights JFK to SFO on Jan 15", "Live fares · Pin as widget"],
-      ["What is trending on GitHub today", "GitHub Trending"],
+    expect(examples.map((e) => [e.title, e.tags])).toEqual([
+      ["Company dossier for vercel.com", ["Funding", "Profile", "News"]],
+      ["Cheapest nonstop flights JFK to SFO on Jan 15", ["Live Fares", "Widget"]],
+      ["What is trending on GitHub today", ["Trending"]],
     ]);
     for (const example of examples) expect(example.icon && example.tint).toBeTruthy();
   });
@@ -406,9 +406,9 @@ describe("receipts list", () => {
 
   it("sums reported live charges and counts unreported ones", () => {
     expect(daySubtitle([receipt(), receipt({ runId: "2", reportedCostMicros: null })])).toBe(
-      "2 runs · $0.00095 charged · 1 not reported",
+      "$0.00095 charged + 1 not reported",
     );
-    expect(daySubtitle([receipt({ source: "replay" })])).toBe("1 run · Replay only");
+    expect(daySubtitle([receipt({ source: "replay" })])).toBe("Replay only");
   });
 
   it("shows today's spend against the limit", () => {
@@ -470,11 +470,11 @@ describe("pending runs", () => {
     expect(receiptCost(pending)).toBe("Pending");
     expect(chargeToast(pending)).not.toMatch(/\$/);
     expect(chargeToast(receipt())).toBe("Charged $0.00095");
-    expect(chargeToast(receipt({ reportedCostMicros: null }))).toBe("Done · Monid did not report a charge");
+    expect(chargeToast(receipt({ reportedCostMicros: null }))).toBe("Done. Monid did not report a charge");
   });
 
   it("counts pending runs apart from charges", () => {
-    expect(daySubtitle([receipt(), pending])).toBe("2 runs · $0.00095 charged · 1 pending");
+    expect(daySubtitle([receipt(), pending])).toBe("$0.00095 charged + 1 pending");
   });
 });
 
