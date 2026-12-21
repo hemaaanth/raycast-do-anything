@@ -1,9 +1,12 @@
 import { Action, ActionPanel, Color, Detail, Icon, Keyboard, List, useNavigation } from "@raycast/api";
 import type { ToolDescriptor, ToolInput } from "../core/contracts";
+import { formatMicros } from "../core/ledger";
+import { scriptFence } from "./script";
 import {
   batchHeading,
   batchRunTitle,
   batchTag,
+  callsText,
   confirmHeading,
   inputFacts,
   messagePreview,
@@ -11,6 +14,8 @@ import {
   runLabel,
   runLooks,
   runTitle,
+  scriptHeading,
+  scriptRunTitle,
   toolLook,
 } from "./tools";
 import type { Budget } from "./useBudget";
@@ -26,7 +31,8 @@ import {
   type PriceBlock,
 } from "./wording";
 
-export type RunnablePrice = Exclude<PriceBlock, { kind: "unsupported" }>;
+/** A price the UI may run. `maxCalls` is set for a script tool that may run more than once; then `maxCostMicros` is its cap for all calls. */
+export type RunnablePrice = Exclude<PriceBlock, { kind: "unsupported" }> & { maxCalls?: number };
 
 export interface ConfirmProps {
   tool: ToolDescriptor;
@@ -51,7 +57,8 @@ export function priceNotes(tool: ConfirmProps["tool"]) {
 
 /** The price tag tooltip: Monid's notes, and for an estimate the sentence that it is not a hard limit. */
 export function priceTooltip(price: RunnablePrice, tool: ConfirmProps["tool"]) {
-  return [price.title, ...(price.kind === "estimate" ? [price.detail] : []), ...priceNotes(tool)].join("\n");
+  const calls = (price.maxCalls ?? 1) > 1 ? [`Up to ${price.maxCalls} calls`] : [];
+  return [price.title, ...calls, ...(price.kind === "estimate" ? [price.detail] : []), ...priceNotes(tool)].join("\n");
 }
 
 /** One quiet line under the title: what today already cost and the limit. */
@@ -169,6 +176,8 @@ export interface BatchConfirmProps {
   /** The batch's total cap, from the event. Never summed here. */
   totalMicros: number;
   budget: Budget;
+  /** Set for a script: the rows are its tools, each with its cap for all calls. `body` is the script text, if reported. */
+  script?: { body?: string };
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -180,20 +189,32 @@ export interface BatchConfirmProps {
 export function BatchConfirmView(props: BatchConfirmProps) {
   const { items, totalMicros, budget } = props;
   const estimate = items.some((item) => item.price.kind === "estimate");
-  const run = batchRunTitle(items.length, totalMicros, estimate);
-  const heading = batchHeading(items.length, totalMicros, estimate);
+  const script = props.script;
+  const run = script ? scriptRunTitle(totalMicros) : batchRunTitle(items.length, totalMicros, estimate);
+  const heading = script ? scriptHeading(items.length, totalMicros) : batchHeading(items.length, totalMicros, estimate);
   const looks = runLooks(items);
+  const showScript = script ? (
+    <Action.Push
+      title="Show Script"
+      icon={Icon.Code}
+      shortcut={{ modifiers: ["cmd", "shift"], key: "t" }}
+      target={<ScriptDetail items={items} body={script.body} total={heading.subtitle} />}
+    />
+  ) : null;
   return (
     <List
       navigationTitle="Confirm"
       filtering={false}
-      searchBarPlaceholder={`Press ↵ to run ${items.length} tools, Esc to cancel`}
+      searchBarPlaceholder={
+        script ? "Press ↵ to run the script, Esc to cancel" : `Press ↵ to run ${items.length} tools, Esc to cancel`
+      }
     >
       <List.Section title={heading.title} subtitle={heading.subtitle}>
         {items.map((item, index) => {
           const look = looks[index];
           const label = runLabel(item);
           const tag = batchTag(item.price);
+          const calls = callsText(item.price);
           const details: ConfirmProps = {
             tool: item.tool,
             input: item.input,
@@ -214,6 +235,7 @@ export function BatchConfirmView(props: BatchConfirmProps) {
               subtitle={label.subtitle}
               accessories={[
                 { tag: { value: tag.value, color: Color[tag.tint] }, tooltip: priceTooltip(item.price, item.tool) },
+                ...(calls ? [{ text: { value: calls, color: Color.SecondaryText } }] : []),
               ]}
               actions={
                 <ActionPanel>
@@ -224,6 +246,7 @@ export function BatchConfirmView(props: BatchConfirmProps) {
                     shortcut={{ modifiers: ["cmd"], key: "i" }}
                     target={<ConfirmDetails {...details} />}
                   />
+                  {showScript}
                   <Action title="Cancel" icon={Icon.XMarkCircle} onAction={props.onCancel} />
                 </ActionPanel>
               }
@@ -244,12 +267,43 @@ export function BatchConfirmView(props: BatchConfirmProps) {
           actions={
             <ActionPanel>
               <Action title={run} icon={Icon.CheckCircle} onAction={props.onConfirm} />
+              {showScript}
               <Action title="Cancel" icon={Icon.XMarkCircle} onAction={props.onCancel} />
             </ActionPanel>
           }
         />
       </List.Section>
     </List>
+  );
+}
+
+/** ⌘⇧T on a script's Confirm: the script text, and each tool's call limit and cap. Read-only. */
+export function ScriptDetail(props: { items: BatchItem[]; body?: string; total: string }) {
+  const markdown = props.body ? scriptFence(props.body) : "The script text was not reported.";
+  return (
+    <Detail
+      navigationTitle="Script"
+      markdown={markdown}
+      metadata={
+        <Detail.Metadata>
+          {props.items.map((item) => {
+            const calls = item.price.maxCalls ?? 1;
+            const label = runLabel(item);
+            return (
+              <Detail.Metadata.TagList key={item.id} title={label.title}>
+                <Detail.Metadata.TagList.Item text={calls === 1 ? "1 call" : `Up to ${calls} calls`} />
+                <Detail.Metadata.TagList.Item text={`${item.price.short} per call`} />
+                {calls > 1 ? (
+                  <Detail.Metadata.TagList.Item text={`Cap ${formatMicros(item.price.maxCostMicros)}`} />
+                ) : null}
+              </Detail.Metadata.TagList>
+            );
+          })}
+          <Detail.Metadata.Separator />
+          <Detail.Metadata.Label title="Total" text={props.total} />
+        </Detail.Metadata>
+      }
+    />
   );
 }
 
@@ -269,7 +323,12 @@ function ConfirmDetails(props: ConfirmProps) {
             text={price.short}
           />
           {/* An estimate is not a hard limit, so only an exact price shows a run cap. */}
-          {price.kind === "exact" ? <Detail.Metadata.Label title="Run Cap" text={price.short} /> : null}
+          {price.kind === "exact" ? (
+            <Detail.Metadata.Label
+              title="Run Cap"
+              text={(price.maxCalls ?? 1) > 1 ? formatMicros(price.maxCostMicros) : price.short}
+            />
+          ) : null}
           <Detail.Metadata.Separator />
           <Detail.Metadata.Label title="Tool" text={toolId(tool)} />
           <Detail.Metadata.Label title="Provider" text={tool.provider} />

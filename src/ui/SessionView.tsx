@@ -30,7 +30,9 @@ import type { Services } from "./services";
 import {
   askFields,
   isBatch,
+  isScript,
   runStepIds,
+  scriptStepIds,
   sessionView,
   type AskEvent,
   type ConfirmEvent,
@@ -41,7 +43,9 @@ import {
 import { WalletEmptyView } from "./SetupView";
 import { useAgentSession } from "./useAgentSession";
 import { RunToast, type ToastUpdate } from "./pump";
-import { runLabel, runningTitle, toastPrice, workingRows, type WorkRow } from "./tools";
+import { scriptBody } from "./script";
+import { runLabel, runningTitle, scriptOver, toastPrice, workingRows, type WorkRow } from "./tools";
+import type { RunnablePrice } from "./ConfirmView";
 import { useBudget } from "./useBudget";
 import { escapeMarkdown, isEmailSend, priceBlock, resultNoun, truncate } from "./wording";
 
@@ -84,12 +88,16 @@ export function SessionView({ services, request }: Props) {
     if (run.current && !run.current.tracker.done) void run.current.toast.then((toast) => toast.hide());
     decide(event.id, true);
     const first = event.runs[0];
+    const script = isScript(event);
     run.current = {
-      tracker: new RunToast(event.id, runStepIds(event)),
+      tracker: script
+        ? new RunToast(event.id, scriptStepIds(event), { script: true })
+        : new RunToast(event.id, runStepIds(event)),
       toast: showToast({
         style: Toast.Style.Animated,
-        title:
-          event.runs.length > 1
+        title: script
+          ? "Running script…"
+          : event.runs.length > 1
             ? `Running ${event.runs.length} tools…`
             : runningTitle(first.tool, first.isSend, first.purpose),
         message,
@@ -285,10 +293,15 @@ export function WorkingList(props: { request: string; rows: WorkRow[]; approvedP
   );
 }
 
-/** A running row spins. A finished run shows its real cost (or failure) as a tag, then its time as quiet text. */
+/**
+ * A running row spins. A finished run shows its real cost (or failure) as a tag, then its time as quiet text.
+ * A script tool that may run more than once tags each call first: "call 2".
+ */
 export function workAccessories(row: WorkRow, spin: Icon): List.Item.Accessory[] {
-  if (row.active) return [{ icon: { source: spin, tintColor: Color.SecondaryText } }];
+  const call = row.call ? [{ tag: { value: `call ${row.call}`, color: Color.SecondaryText } }] : [];
+  if (row.active) return [...call, { icon: { source: spin, tintColor: Color.SecondaryText } }];
   return [
+    ...call,
     ...(row.tag ? [{ tag: { value: row.tag.value, color: Color[row.tag.tint] } }] : []),
     ...(row.note ? [{ text: { value: row.note, color: Color.SecondaryText } }] : []),
   ];
@@ -297,8 +310,12 @@ export function workAccessories(row: WorkRow, spin: Icon): List.Item.Accessory[]
 /** Closing never stops an approved run or loses its receipt, so this line is the whole truth. */
 export const approvedSubtitle = "Closing does not stop the charge";
 
-/** True once every approved run has its receipt (one run) or its done or failed step (a batch). */
+/**
+ * True once every approved run has its receipt (one run) or its done or failed step (a batch).
+ * A script may call a tool fewer times than allowed, so it is finished once it can make no more calls.
+ */
 export function runsFinished(state: SessionState, approved: ConfirmEvent & { at: number }) {
+  if (isScript(approved)) return scriptOver(state, approved);
   const ids = runStepIds(approved);
   if (ids.length === 1 && state.receipts.some((receipt) => receipt.at > approved.at)) return true;
   return ids.every((id) => state.steps.some((step) => step.id === id && step.status !== "active"));
@@ -340,14 +357,24 @@ function runRecipient(services: Services, run: ConfirmRun) {
   return run.recipient ?? (isAgentMailSend(run.tool) ? services.owner.ownerEmail : undefined);
 }
 
-/** Each run's price, or undefined when any price is missing or differs from the cap the agent will send. */
-export function batchPrices(event: ConfirmEvent) {
-  const prices = event.runs.map(runPrice);
-  const runnable = prices.filter(
-    (price): price is Exclude<typeof price, { kind: "unsupported" }> => price.kind !== "unsupported",
-  );
-  if (!event.runs.length || runnable.length !== prices.length) return undefined;
-  if (runnable.some((price, index) => price.maxCostMicros !== event.runs[index].maxCostMicros)) return undefined;
+/**
+ * Each run's price, or undefined when any price is missing or differs from the cap the agent will send.
+ * A script tool may run up to `maxCalls` times at one exact price per call, so its cap is that price × maxCalls.
+ * Everything else must match exactly.
+ */
+export function batchPrices(event: ConfirmEvent): RunnablePrice[] | undefined {
+  if (!event.runs.length) return undefined;
+  const runnable: RunnablePrice[] = [];
+  for (const run of event.runs) {
+    const price = runPrice(run);
+    const calls = run.maxCalls ?? 1;
+    if (price.kind === "unsupported" || !Number.isInteger(calls) || calls < 1) return undefined;
+    // Only an exact price can be multiplied into a hard cap.
+    if (calls > 1 && price.kind !== "exact") return undefined;
+    const capped = calls > 1 ? { ...price, maxCostMicros: price.maxCostMicros * calls, maxCalls: calls } : price;
+    if (capped.maxCostMicros !== run.maxCostMicros) return undefined;
+    runnable.push(capped);
+  }
   const sum = event.runs.reduce((total, run) => total + run.maxCostMicros, 0);
   return sum === event.totalMaxCostMicros ? runnable : undefined;
 }
@@ -365,7 +392,7 @@ export function capCopy(priceMicros: number, capMicros: number) {
 export function confirmGate(event: ConfirmEvent, capMicros: number, committedMicros: number | null | undefined) {
   const prices = batchPrices(event);
   // Never show a price that differs from the cap the agent will send. A send is always confirmed on its own.
-  if (!prices || (event.runs.length > 1 && !isBatch(event))) return { kind: "mismatch" } as const;
+  if (!prices || (event.runs.length > 1 && !isBatch(event) && !isScript(event))) return { kind: "mismatch" } as const;
   const total = event.totalMaxCostMicros;
   if (total > capMicros) return { kind: "over-cap" } as const;
   if (committedMicros === undefined) return { kind: "loading" } as const;
@@ -425,6 +452,24 @@ function AgentConfirm(props: {
       <DailyLimitView services={props.services} committedMicros={gate.committedMicros} onCancel={props.onCancel} />
     );
   const { prices } = gate;
+  // A script is one decision even with one tool: its rows show each tool's cap for all its calls.
+  if (isScript(event))
+    return (
+      <BatchConfirmView
+        items={event.runs.map((run, index) => ({
+          id: runStepIds(event)[index],
+          tool: run.tool,
+          input: run.input,
+          purpose: run.purpose,
+          price: prices[index],
+        }))}
+        totalMicros={total}
+        budget={budget}
+        script={{ body: scriptBody(event.runs) }}
+        onConfirm={() => props.onConfirm(total === 0 ? "Free" : `up to ${formatMicros(total)}`)}
+        onCancel={props.onCancel}
+      />
+    );
   if (isBatch(event))
     return (
       <BatchConfirmView

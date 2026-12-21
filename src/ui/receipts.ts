@@ -126,19 +126,20 @@ export interface ReceiptLine {
   look: ToolLook;
 }
 
-type RunInfo = Parameters<typeof runLabel>[0];
+type RunInfo = Parameters<typeof runLabel>[0] & { maxCalls?: number };
 
 /**
  * Each receipt with the title and icon its run had on Confirm and Working.
- * A receipt is matched to the approved run of the same tool, in order. Others read from the tool id alone.
+ * A receipt is matched to the approved run of the same tool, in order. A script tool that may run more than once
+ * matches each of its calls. Others read from the tool id alone.
  */
 export function receiptLines(receipts: readonly Receipt[], runs: readonly RunInfo[] = []): ReceiptLine[] {
   const looks = runLooks(runs);
   const used = new Set<number>();
   return receipts.map((receipt) => {
-    const index = runs.findIndex(
-      (run, i) => !used.has(i) && run.tool.provider === receipt.provider && run.tool.endpoint === receipt.endpoint,
-    );
+    const same = (run: RunInfo) => run.tool.provider === receipt.provider && run.tool.endpoint === receipt.endpoint;
+    let index = runs.findIndex((run, i) => !used.has(i) && same(run));
+    if (index < 0) index = runs.findIndex((run) => (run.maxCalls ?? 1) > 1 && same(run));
     if (index >= 0) used.add(index);
     const run = index >= 0 ? runs[index] : { tool: { provider: receipt.provider, endpoint: receipt.endpoint } };
     const label = runLabel(run);

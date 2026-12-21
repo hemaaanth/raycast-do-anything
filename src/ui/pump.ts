@@ -4,7 +4,7 @@ import type { Receipt } from "../core/contracts";
 import { formatMicros } from "../core/ledger";
 import { errorTitle } from "./errors";
 import { receiptFailed } from "./tools";
-import { runStepIds } from "./session";
+import { isScript, runStepIds, scriptStepIds } from "./session";
 import { chargeToast } from "./wording";
 
 /** `open` is false after the screen closed. The listener still hears how an approved run ends. */
@@ -14,6 +14,7 @@ export type PumpListener = (event: AgentEvent, open: boolean) => void;
  * Closing the screen stops the agent, except for runs the user already approved.
  * Those runs are at Monid: each one finishes and records its receipt, and only then does the agent stop.
  * A batch stays in flight until every run step (`<id>:1`, `<id>:2`, …) has its done or failed step.
+ * A script may make fewer calls than allowed, so it stays in flight until the agent moves on to anything else.
  */
 export class AgentPump {
   private open = true;
@@ -22,6 +23,9 @@ export class AgentPump {
   /** The last approved run failed: its receipt or error may still follow. Keep the agent alive for that one event. */
   private trailing = false;
   private readonly batches = new Map<string, string[]>();
+  private readonly scripts = new Map<string, Set<string>>();
+  /** The call step ids of an approved script that may still be running. */
+  private script?: Set<string>;
 
   constructor(
     private readonly session: AgentSession,
@@ -31,13 +35,16 @@ export class AgentPump {
 
   /** An approved run has not reached its end yet. */
   get running() {
-    return this.pending.size > 0 || this.trailing;
+    return this.pending.size > 0 || this.trailing || !!this.script;
   }
 
   async start() {
     try {
       for await (const event of this.session.events) {
-        if (event.type === "confirm_needed") this.batches.set(event.id, runStepIds(event));
+        if (event.type === "confirm_needed") {
+          if (isScript(event)) this.scripts.set(event.id, new Set(scriptStepIds(event)));
+          else this.batches.set(event.id, runStepIds(event));
+        }
         this.track(event);
         this.listener(event, this.open);
         if (!this.open && !this.running) break;
@@ -51,6 +58,11 @@ export class AgentPump {
   }
 
   private track(event: AgentEvent) {
+    if (this.script) {
+      if (event.type === "receipt" || event.type === "program_delta") return;
+      if (event.type === "step" && this.script.has(event.id)) return;
+      this.script = undefined;
+    }
     if (event.type === "step" && this.pending.has(event.id)) {
       if (event.status === "active") return;
       this.pending.delete(event.id);
@@ -65,12 +77,15 @@ export class AgentPump {
   private clear() {
     this.pending.clear();
     this.trailing = false;
+    this.script = undefined;
   }
 
   decide(id: string, approved: boolean) {
     if (approved) {
       this.trailing = false;
-      for (const step of this.batches.get(id) ?? [id]) this.pending.add(step);
+      const script = this.scripts.get(id);
+      if (script) this.script = script;
+      else for (const step of this.batches.get(id) ?? [id]) this.pending.add(step);
     }
     this.session.confirm(id, approved);
   }
@@ -108,10 +123,17 @@ export class RunToast {
   private failed = 0;
   private readonly pending: Set<string>;
   private readonly receipts: Receipt[] = [];
+  /** Script calls that ended, by step id. */
+  private readonly calls = new Set<string>();
 
+  /**
+   * `options.script`: `stepIds` are every call the script may make. It may make fewer, so the toast ends
+   * when the agent moves on, with the calls and charges that really happened.
+   */
   constructor(
     readonly runId: string,
     private readonly stepIds: readonly string[] = [runId],
+    private readonly options: { script?: boolean } = {},
   ) {
     this.pending = new Set(stepIds);
   }
@@ -127,6 +149,7 @@ export class RunToast {
   next(event: AgentEvent): ToastUpdate | undefined {
     if (this.settled) return undefined;
     if (event.type === "error") return this.end({ style: "failure", title: errorTitle(event.code) });
+    if (this.options.script) return this.scriptNext(event);
     if (event.type === "receipt") {
       if (!this.batch) return this.end(receiptToast(event.receipt));
       this.receipts.push(event.receipt);
@@ -145,6 +168,23 @@ export class RunToast {
     if (this.batch && this.receipts.length)
       return this.end(batchToast(this.stepIds.length, this.failed, this.receipts));
     return this.end(this.failed ? { style: "failure", title: "Run stopped" } : "hide");
+  }
+
+  private scriptNext(event: AgentEvent): ToastUpdate | undefined {
+    if (event.type === "program_delta") return undefined;
+    if (event.type === "receipt") {
+      this.receipts.push(event.receipt);
+      return undefined;
+    }
+    if (event.type === "step" && this.pending.has(event.id)) {
+      if (event.status !== "active" && !this.calls.has(event.id)) {
+        this.calls.add(event.id);
+        if (event.status === "failed") this.failed += 1;
+      }
+      return undefined;
+    }
+    const count = Math.max(this.calls.size, this.receipts.length);
+    return this.end(count ? batchToast(count, this.failed, this.receipts) : "hide");
   }
 
   private end(update: ToastUpdate) {

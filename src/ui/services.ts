@@ -9,6 +9,7 @@ import { getMonidApiKey, raycastKV } from "../core/storage/raycast";
 import { PinStore } from "../pins/store";
 import type { Approval } from "./confirm";
 import { normalizePreferences, setupState, type Preferences, type SetupState } from "./setup";
+import { rememberScript } from "./script";
 
 export function preferences() {
   return normalizePreferences(getPreferenceValues<Preferences>());
@@ -59,6 +60,8 @@ export function services() {
         kv,
         preferences: prefs,
         now: Date.now,
+        // The script text is not in the Confirm event. Keep it so Confirm can show it one key away.
+        onScript: (body, runs) => rememberScript(body, runs),
       };
     },
   };

@@ -22,6 +22,34 @@ export function runStepIds(event: Pick<ConfirmEvent, "id" | "runs">) {
 export function isBatch(event: Pick<ConfirmEvent, "runs">) {
   return event.runs.length > 1 && !event.runs.some((run) => run.isSend);
 }
+/**
+ * A script: one plan with several tools, each called up to `maxCalls` times. Its runs always carry `maxCalls`.
+ * Each run's classification is the price of one call; its maxCostMicros covers every allowed call.
+ */
+export function isScript(event: Pick<ConfirmEvent, "runs">) {
+  return event.runs.some((run) => run.maxCalls !== undefined) && !event.runs.some((run) => run.isSend);
+}
+
+/**
+ * The step ids a script may use. The first call of run `index` uses its run step id;
+ * later calls of the same tool append `:2`, `:3`, … up to its `maxCalls`.
+ */
+export function scriptStepIds(event: Pick<ConfirmEvent, "id" | "runs">) {
+  return event.runs.flatMap((run, index) => {
+    const base = runStepId(event, index);
+    return Array.from({ length: Math.max(1, run.maxCalls ?? 1) }, (_, call) => (call ? `${base}:${call + 1}` : base));
+  });
+}
+
+/** Which call of run `index` a step id is: 1 for the run step id, 2 for `<id>:2`, … Undefined for other ids. */
+export function scriptCall(event: Pick<ConfirmEvent, "id" | "runs">, index: number, stepId: string) {
+  const base = runStepId(event, index);
+  if (stepId === base) return 1;
+  const match = stepId.startsWith(base + ":") ? /^\d+$/.exec(stepId.slice(base.length + 1)) : null;
+  const call = match ? Number(match[0]) : 0;
+  return call >= 2 && call <= (event.runs[index].maxCalls ?? 1) ? call : undefined;
+}
+
 export type AskEvent = Of<"ask_user">;
 export type ProgramEvent = Of<"program">;
 

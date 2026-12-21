@@ -4,7 +4,15 @@ import type { Color, Icon } from "@raycast/api";
 import type { Receipt, ToolDescriptor, ToolInput } from "../core/contracts";
 import { formatMicros } from "../core/ledger";
 import type { RunnablePrice } from "./ConfirmView";
-import { runStepIds, type ConfirmRun, type SessionState, type StepEvent } from "./session";
+import {
+  isScript,
+  runStepIds,
+  scriptCall,
+  scriptStepIds,
+  type ConfirmRun,
+  type SessionState,
+  type StepEvent,
+} from "./session";
 import { inputRows, isPending, messageRows, subjectOf, truncate } from "./wording";
 
 type ToolLike = Pick<ToolDescriptor, "provider" | "endpoint"> &
@@ -97,6 +105,9 @@ export interface RunLabel {
   id: string;
 }
 
+/** The ", up to 3 calls" the agent appends to a script run's purpose. */
+const scriptLimit = /,\s*up to \d+ calls?\s*$/i;
+
 /**
  * A send's title always comes from our code (sendVerb), never from the model's purpose text.
  * A read's title is the run's purpose when there is one, else what the tool does.
@@ -106,7 +117,8 @@ export function runLabel(run: { tool: ToolLike; purpose?: string; isSend?: boole
   const provider = providerName(run.tool.provider);
   const id = run.tool.provider + run.tool.endpoint;
   if (run.isSend) return { title: sendVerb(run.tool), provider, subtitle: provider, id };
-  const purpose = run.purpose?.trim();
+  // A script's purpose ends with its call limit, which has its own slot on screen.
+  const purpose = run.purpose?.replace(scriptLimit, "").trim();
   const task = toolTask(run.tool);
   return { title: purpose ? truncate(purpose, 48) : task, provider, subtitle: provider, id };
 }
@@ -224,10 +236,38 @@ export function runTitle(price: RunnablePrice, tool: ToolLike, isSend: boolean):
   return `${verb} (about ${formatMicros(price.maxCostMicros)})`;
 }
 
-/** A batch row's price tag: the exact price, "Free" for $0, or "up to $X" for an estimate. */
+/**
+ * A batch row's price tag: the exact price, "Free" for $0, or "up to $X" for an estimate.
+ * A script tool that may run more than once shows its cap for all calls: "up to $0.00045".
+ */
 export function batchTag(price: RunnablePrice): { value: string; tint: "Green" | "Blue" | "Orange" } {
   if (price.kind === "estimate") return { value: `up to ${formatMicros(price.maxCostMicros)}`, tint: "Orange" };
-  return price.maxCostMicros === 0 ? { value: "Free", tint: "Green" } : { value: price.short, tint: "Blue" };
+  if (price.maxCostMicros === 0) return { value: "Free", tint: "Green" };
+  return (price.maxCalls ?? 1) > 1
+    ? { value: `up to ${formatMicros(price.maxCostMicros)}`, tint: "Blue" }
+    : { value: price.short, tint: "Blue" };
+}
+
+/** A script tool's parts of its cap: "3 calls × $0.00015". None for one call, so that row reads as a batch row. */
+export function callsText(price: RunnablePrice): string | undefined {
+  const calls = price.maxCalls ?? 1;
+  return calls > 1 && price.kind === "exact" ? `${calls} calls × ${price.short}` : undefined;
+}
+
+/** A script's total is a limit, never a charge: "Up to $0.00059", or "Free". */
+function scriptTotal(totalMicros: number) {
+  return totalMicros === 0 ? "Free" : `up to ${formatMicros(totalMicros)}`;
+}
+
+/** The script section: title "2 Tools", subtitle "Up to $0.00059". The total is the event's, never summed here. */
+export function scriptHeading(count: number, totalMicros: number) {
+  const total = scriptTotal(totalMicros);
+  return { title: `${count} ${count === 1 ? "Tool" : "Tools"}`, subtitle: total[0].toUpperCase() + total.slice(1) };
+}
+
+/** "Run Script (up to $0.00059)". */
+export function scriptRunTitle(totalMicros: number) {
+  return `Run Script (${scriptTotal(totalMicros)})`;
 }
 
 function totalText(totalMicros: number, estimate: boolean) {
@@ -288,6 +328,8 @@ export interface WorkRow {
   active: boolean;
   /** A finished run's real cost, or why it failed. */
   tag?: { value: string; tint: keyof typeof Color };
+  /** Which call of a script tool this row is, when the tool may run more than once. */
+  call?: number;
   /** Quiet text after the tag, such as how long the run took. */
   note?: string;
 }
@@ -395,8 +437,52 @@ function repairedLater(state: SessionState, step: StepEvent) {
   return !!state.done && !!state.program && !state.error && !state.cancelled;
 }
 
+/**
+ * True once an approved script can make no more calls: the turn ended, a newer answer exists,
+ * or the agent moved on to a step that is not one of the script's calls.
+ */
+export function scriptOver(state: SessionState, approved: NonNullable<SessionState["confirm"]>) {
+  if (state.done || state.cancelled || state.error) return true;
+  if (state.program && state.program.at > approved.at) return true;
+  const ids = new Set(scriptStepIds(approved));
+  const last = state.steps.findLastIndex((step) => ids.has(step.id));
+  return last >= 0 && state.steps.slice(last + 1).some((step) => !ids.has(step.id));
+}
+
+/**
+ * A script's rows: one row per real call, with that call's own charge and time.
+ * A tool that may run more than once tags each call ("call 2"). A tool that was never called says so
+ * once the script is over. Charges come only from the steps; the cap is never shown as a charge.
+ */
+function scriptRows(state: SessionState, approved: NonNullable<SessionState["confirm"]>): WorkRow[] {
+  const ids = runStepIds(approved);
+  const looks = runLooks(approved.runs);
+  const over = scriptOver(state, approved);
+  return approved.runs.flatMap((run, index) => {
+    const look = looks[index];
+    const many = (run.maxCalls ?? 1) > 1;
+    const calls = state.steps
+      .map((step) => ({ step, call: scriptCall(approved, index, step.id) }))
+      .filter((item): item is { step: StepEvent; call: number } => item.call !== undefined)
+      .sort((a, b) => a.call - b.call);
+    if (!calls.length) {
+      const row = runRow({ ...run, id: ids[index], look }, "active");
+      return [over ? { ...row, active: false, tag: { value: "Not called", tint: "SecondaryText" } } : row];
+    }
+    return calls.map(({ step, call }) => ({
+      ...runRow({ ...run, id: step.id, look }, step.status, { step }),
+      ...(many ? { call } : {}),
+    }));
+  });
+}
+
 export function workingRows(state: SessionState): WorkRow[] {
   const approved = state.confirm?.decision === "approved" ? state.confirm : undefined;
+  if (approved && isScript(approved))
+    return withPlanning(
+      state,
+      placeRows(state, scriptStepIds(approved), () => scriptRows(state, approved)),
+    );
   const ids = approved ? runStepIds(approved) : [];
   const batch = ids.length > 1;
   const receipt = approved && !batch ? state.receipts.find((r) => r.at > approved.at) : undefined;
@@ -408,11 +494,19 @@ export function workingRows(state: SessionState): WorkRow[] {
       const status = receipt ? (receiptFailed(receipt) ? "failed" : "done") : (step?.status ?? "active");
       return runRow({ ...run, id: ids[index], look: looks[index] }, status, { step, receipt });
     });
+  return withPlanning(state, placeRows(state, ids, approved ? runRows : undefined));
+}
+
+/**
+ * Every step as a row. The approved runs' rows replace their steps, in one block, where the first of them was;
+ * they come last when none of their steps has arrived yet.
+ */
+function placeRows(state: SessionState, ids: readonly string[], runRows?: () => WorkRow[]): WorkRow[] {
   const rows: WorkRow[] = [];
   let placed = false;
   for (const step of state.steps) {
     if (ids.includes(step.id)) {
-      if (!placed) rows.push(...runRows());
+      if (!placed && runRows) rows.push(...runRows());
       placed = true;
       continue;
     }
@@ -445,7 +539,12 @@ export function workingRows(state: SessionState): WorkRow[] {
     else if (step.status === "failed") rows.push({ ...base, icon: "XMarkCircle", tint: "Red", active: false });
     else rows.push({ ...base, icon: kindIcon[step.kind], tint: "Blue", active: true });
   }
-  if (approved && !placed) rows.push(...runRows());
+  if (runRows && !placed) rows.push(...runRows());
+  return rows;
+}
+
+/** While the turn runs and nothing spins, a planning row shows the agent is still working. */
+function withPlanning(state: SessionState, rows: WorkRow[]): WorkRow[] {
   const ended = state.done || state.cancelled || !!state.error;
   if (!ended && !rows.some((row) => row.active))
     rows.push({
