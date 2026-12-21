@@ -138,8 +138,12 @@ export function panel(
     }
     if (!items.length && fallback) items.push(fallback);
     if (program.root?.typeName === "List" || program.root?.typeName === "Grid") {
-      const rank = (item: ActionIntent) => (item.type === "open_url" ? 0 : item.type === "copy" ? 1 : 2);
-      if (items.some((item) => item.type === "open_url")) items.sort((a, b) => rank(a) - rank(b));
+      const open = items.findIndex((item) => item.type === "open_url");
+      if (open >= 0) {
+        items.unshift(...items.splice(open, 1));
+        const copy = items.findIndex((item) => item.type === "copy");
+        if (copy >= 0) items.splice(1, 0, ...items.splice(copy, 1));
+      }
     }
   }
   const labels = {

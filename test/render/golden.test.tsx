@@ -623,8 +623,8 @@ it("distinguishes links and follow-ups by day and prompt", async () => {
   expect(new Set(titles).size).toBe(6);
   expect(titles).toHaveLength(6);
   expect(titles[0]).toContain("example.com/day?day=1");
-  expect(titles[1]).toContain("example.com/day?day=2");
-  expect(titles[2]).toContain("Tomorrow?");
+  expect(titles[3]).toContain("example.com/day?day=2");
+  expect(titles[1]).toContain("Tomorrow?");
   expect(titles[4]).toContain("Next week?");
 });
 
@@ -960,4 +960,80 @@ ${query}`,
   expect(
     descendants(OpenUIScreen({ program, onIntent: vi.fn() })).find((e) => name(e) === "Item")?.props.subtitle,
   ).toBe("6:30 AM → 10:08 AM");
+});
+
+it("moves shared facts above the list and removes the route and same-day timestamps from rows", async () => {
+  const program = await evaluate(
+    `root = List("JFK → SFO · Jan 15, 2027",[
+    Item("Alaska · JFK → SFO","2027-01-15T06:30 → 2027-01-15T10:08",null,["JFK → SFO",Tag("Nonstop","Green"),Tag("$139","Green"),"6h 38m"]),
+    Item("American · JFK → SFO","2027-01-15T10:15 → 2027-01-15T13:45",null,["JFK → SFO",Tag("Nonstop","Green"),Tag("$156","Blue"),"6h 30m"])
+  ])`,
+    options,
+  );
+  const all = descendants(OpenUIScreen({ program, onIntent: vi.fn() }));
+  expect(all.find((e) => name(e) === "Section")?.props.title).toBe("Nonstop");
+  const rows = all.filter((e) => name(e) === "Item");
+  expect(rows.map((e) => [e.props.title, e.props.subtitle])).toEqual([
+    ["Alaska", "6:30 AM → 10:08 AM"],
+    ["American", "10:15 AM → 1:45 PM"],
+  ]);
+  expect(rows[0].props.accessories).toEqual([{ tag: { value: "$139", color: "green" } }, { text: "6h 38m" }]);
+});
+
+it("preserves both days for an overnight route", async () => {
+  const program = await evaluate(
+    'root = List("Jan 15, 2027",[Item("Overnight","2027-01-15T23:30 → 2027-01-16T02:08")])',
+    options,
+  );
+  expect(
+    descendants(OpenUIScreen({ program, onIntent: vi.fn() })).find((e) => name(e) === "Item")?.props.subtitle,
+  ).toBe("Jan 15, 2027, 11:30 PM → Jan 16, 2027, 2:08 AM");
+});
+
+it("keeps the dossier sidebar compact and places short linked news above the bottom margin", async () => {
+  const labels = Array.from({ length: 10 }, (_, i) => 'Meta("Metric ' + i + '",' + i + ")");
+  const links = Array.from({ length: 6 }, (_, i) => 'Link("Site ' + i + '","Read","https://example.com/' + i + '")');
+  const articles = Array.from(
+    { length: 7 },
+    (_, i) =>
+      'Link("Journal","Headline ' +
+      i +
+      ' about a very long article with more detail than fits on screen","https://example.com/story/' +
+      i +
+      '","2026-12-18")',
+  );
+  const program = await evaluate(
+    `root = Detail("Company","Business news.",[${labels},Divider(),Tags("Sector",[Tag("Software","Blue")]),Tags("Tools",[Tag("Code","Purple")]),Divider(),${links}],[],null,null,[${articles}])`,
+    options,
+  );
+  const screen = OpenUIScreen({ program, onIntent: vi.fn() });
+  const rows = descendants(screen.props.metadata);
+  expect(rows.filter((e) => name(e) === "Label")).toHaveLength(8);
+  expect(rows.filter((e) => name(e) === "TagList")).toHaveLength(1);
+  expect(rows.filter((e) => name(e) === "Link")).toHaveLength(3);
+  expect(screen.props.markdown.match(/Headline/g)).toHaveLength(5);
+  expect(screen.props.markdown).toContain("…](https://example.com/story/0) · Journal · 2d");
+  expect(screen.props.markdown).toMatch(/\n\n\u200b$/);
+});
+
+it("does not expose broken interpolation in a streaming preview or a legacy widget", async () => {
+  const program = await evaluate(
+    'root = Detail("Brief","First line\\n[object Object] Series F\\nundefined value\\nnull\\nNaN")',
+    { ...options, streaming: true },
+  );
+  expect(OpenUIScreen({ program, onIntent: vi.fn() }).props.markdown).toBe("First line");
+  const tile = OpenUITile({
+    spec: {
+      kind: "List",
+      items: [
+        { id: "a", title: "undefined · retained" },
+        { id: "b", title: "Details", value: "[object Object] Stage" },
+      ],
+      isLoading: false,
+      replay: false,
+    },
+  });
+  const visible = descendants(tile).filter((e) => name(e) === "Entry");
+  expect(visible).toHaveLength(1);
+  expect(visible[0].props.subtitle).toBeUndefined();
 });

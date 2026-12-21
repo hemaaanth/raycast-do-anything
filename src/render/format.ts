@@ -131,3 +131,22 @@ export function iconSpec(value: unknown): IconSpec | undefined {
   if (!name || (!link(name) && !/^[A-Za-z][A-Za-z0-9]*$/.test(name))) return;
   return { name, color: scalar(props?.color) || undefined, mask: scalar(props?.mask) || undefined };
 }
+
+// Compact a same-day interval only when its date is already in the heading.
+// Keep both dates for an overnight journey and preserve wall-clock offsets.
+export function rowText(value: unknown, heading: string) {
+  const raw = valueText(value);
+  const localRange =
+    /\b(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)\s*(?:→|->|–|—| to )\s*\1T(\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)\b/g;
+  const converted = raw.replace(localRange, (range, day, start, end) => {
+    const dateLabel = formatValue(day, "date").split(",")[0];
+    const calendarDay = heading.match(/\b[A-Z][a-z]{2} \d{1,2}\b/g);
+    if (!heading.includes(day) && !calendarDay?.includes(dateLabel)) return range;
+    return wallTime(start) + " → " + wallTime(end);
+  });
+  const displayed = displayText(converted);
+  if (!displayed.includes("→")) return displayed;
+  const parts = displayed.split(/ (?:·|\||—) /);
+  const visible = parts.filter((part) => !part.includes("→") || !heading.includes(part));
+  return visible.length === parts.length ? displayed : visible.join(" · ");
+}

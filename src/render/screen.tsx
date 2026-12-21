@@ -3,9 +3,8 @@ import type { ElementNode } from "@openuidev/lang-core";
 import { displayText, element, link, nodes, text } from "./values";
 import { displayMarkdown, paneMarkdown, detailMarkdown } from "./markdown";
 import { panel, fieldPath, type ScreenProps } from "./actions";
-
 import { metadata, metadataRows } from "./metadata";
-import { displayValue, valueText } from "./format";
+import { displayValue, valueText, rowText } from "./format";
 import { accessory, rowIcon } from "./visual";
 
 function field({ props: p }: ElementNode) {
@@ -80,19 +79,43 @@ export function OpenUIScreen(props: ScreenProps) {
       </Form>
     );
   }
+  const heading = title;
   const items = nodes(p.items);
   const isGrid = root.typeName === "Grid";
-  const showDetail = items.some((i) =>
-    (i.typeName === "Section" ? nodes(i.props.items) : [i]).some((row) => element(row.props.detail)),
+  // Move facts shared by all rows to the group heading so the row can
+  // highlight the differences. A single result keeps all its accessories.
+  const groups = items.flatMap((node) => (node.typeName === "Section" ? nodes(node.props.items) : [node]));
+  const rows = groups.filter((node) => node.typeName === "Item" && valueText(node.props.title));
+  const showDetail = rows.some((row) => element(row.props.detail));
+  const rowAccessories = new Map(
+    rows.map(({ props }) => [
+      props,
+      Array.isArray(props.accessories) ? props.accessories.map(accessory).filter((a) => a !== undefined) : [],
+    ]),
   );
+  const common = new Set<string>();
+  if (rows.length > 1) {
+    const counts = new Map<string, number>();
+    for (const facts of rowAccessories.values()) {
+      for (const label of new Set(facts.map((f) => f.label))) counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    for (const [label, count] of counts) if (count === rows.length) common.add(label);
+  }
+  const headingParts = heading.split(/ (?:·|\||—) /);
+  const commonTitle = [...common]
+    .filter((label) => !headingParts.includes(label) && !(label.includes("→") && heading.includes(label)))
+    .join(" · ");
   function row({ typeName, props: p }: ElementNode, index: number) {
     const rawTitle = valueText(p.title);
     if (!rawTitle && (typeName === "Item" || typeName === "Picture")) return null;
-    const title = displayText(rawTitle);
-    const subtitle = displayValue(p.subtitle) || undefined;
+    const primary = isGrid ? displayText(rawTitle) : rowText(rawTitle, heading);
+    const secondary = isGrid ? displayValue(p.subtitle) : rowText(p.subtitle, heading);
+    const title = primary || secondary || displayText(rawTitle);
+    const subtitle = primary && secondary && secondary !== primary ? secondary : undefined;
     const detail = element(p.detail) ? p.detail.props : undefined;
     const local = [...nodes(p.actions), ...nodes(detail?.actions)];
-    const primaryUrl = isGrid ? link(p.url) : metadataRows(detail?.metadata).find((row) => row.kind === "link")?.target;
+    const meta = metadataRows(detail?.metadata);
+    const primaryUrl = isGrid ? link(p.url) : meta.find((row) => row.kind === "link")?.target;
     if (primaryUrl && !local.some((action) => action.typeName === "Open" && link(action.props.url))) {
       local.unshift({ type: "element", typeName: "Open", props: { url: primaryUrl }, partial: false });
     }
@@ -109,22 +132,21 @@ export function OpenUIScreen(props: ScreenProps) {
         />
       );
     }
-    const accessories = Array.isArray(p.accessories) ? p.accessories.map(accessory).filter((a) => a !== undefined) : [];
+    const accessories = (rowAccessories.get(p) ?? []).filter((a) => !common.has(a.label));
     const facts = accessories.map((a) => a.label);
     const visible = showDetail
       ? accessories.filter((a) => /^.{1,12}$/.test(a.label)).slice(0, 1)
       : accessories.slice(0, 3);
     let pane;
     if (showDetail) {
-      const body = text(detail?.markdown) || subtitle || title;
+      const body = valueText(detail?.markdown) || subtitle || title;
       const summary = subtitle && subtitle !== body && !facts.includes(subtitle) ? subtitle : "";
-      const rows = metadataRows(detail?.metadata);
-      const labels = rows.filter((row) => row.kind === "label");
+      const labels = meta.filter((row) => row.kind === "label");
       const markdown = paneMarkdown([body, summary].filter(Boolean).join("\n\n"), labels);
       const overflow = [...new Set(facts)].filter(
         (fact) => !visible.some((a) => a.label === fact) && fact !== markdown,
       );
-      pane = <List.Item.Detail markdown={markdown || "No details available"} metadata={metadata(rows, overflow)} />;
+      pane = <List.Item.Detail markdown={markdown || "No details available"} metadata={metadata(meta, overflow)} />;
     }
     return (
       <List.Item
@@ -138,13 +160,18 @@ export function OpenUIScreen(props: ScreenProps) {
       />
     );
   }
+  const sections = items.some((node) => node.typeName === "Section");
   const children = items.map((node, i) => {
     if (node.typeName !== "Section") return row(node, i);
     const Section = isGrid ? Grid.Section : List.Section;
     const children = nodes(node.props.items).map(row).filter(Boolean);
     if (!children.length) return null;
     return (
-      <Section key={i} title={displayValue(node.props.title)} subtitle={displayValue(node.props.subtitle) || undefined}>
+      <Section
+        key={i}
+        title={displayValue(node.props.title)}
+        subtitle={[displayValue(node.props.subtitle), commonTitle].filter(Boolean).join(" · ") || undefined}
+      >
         {children}
       </Section>
     );
@@ -169,7 +196,7 @@ export function OpenUIScreen(props: ScreenProps) {
   return (
     <List {...shared} isShowingDetail={showDetail}>
       <List.EmptyView {...empty} />
-      {children}
+      {commonTitle && !sections ? <List.Section title={commonTitle}>{children}</List.Section> : children}
       {!isLoading &&
         warnings.map((warning, i) => (
           <List.Item key={"warning" + i} title={warning} icon={Icon.ExclamationMark} actions={empty.actions} />
