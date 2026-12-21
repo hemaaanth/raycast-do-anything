@@ -65,13 +65,15 @@ export function displayText(value: unknown, markdown = false) {
     .split("\n")
     .map((line) => tidyLine(line, markdown))
     .join("\n");
-  if (!/\d{4}-\d{2}-\d{2}/.test(raw)) return raw;
+  if (!/\d{4}-\d{2}-\d{2}| [·|] /.test(raw)) return raw;
   let ticks = "";
   return raw
     .split(protectedParts)
     .map((part, index) => {
       if (part.startsWith("`")) ticks = ticks === part ? "" : ticks || part;
-      return index % 2 || ticks ? part : part.replace(iso, formatDate);
+      if (index % 2 || ticks) return part;
+      // Older programs and cached tiles can still contain joined labels.
+      return part.replace(markdown ? / · /g : / [·|] /g, ", ").replace(iso, formatDate);
     })
     .join("");
 }

@@ -76,6 +76,6 @@ it("formats minutes, seconds and same-day local time pairs", () => {
 
 it.each([" · ", " | ", " - ", " — ", ", ", ": "])("cleans orphaned %s separators", (separator) => {
   expect(displayText(separator + "First" + separator + " " + separator + "Second" + separator)).toBe(
-    "First" + separator + "Second",
+    "First" + ([" · ", " | "].includes(separator) ? ", " : separator) + "Second",
   );
 });

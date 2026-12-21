@@ -155,7 +155,7 @@ it("renders a single entity with the unreported cost and Replay label", async ()
     `"Detail / Metadata / Label Type / Actions / Group / Action Copy / Push Show Source and Cost / Detail / Metadata / Label Tool / Label Reported cost"`,
   );
   expect(descendants(screen).find((e) => e.props.title === "Reported cost")?.props.text).toBe("not reported");
-  expect(tree(OpenUITile({ spec: toWidgetSpec(program) }))).toContain("Replay · Email");
+  expect(tree(OpenUITile({ spec: toWidgetSpec(program) }))).toContain("[Replay] Email");
 });
 it("renders pictures and dispatches an open intent", async () => {
   const program = await evaluate(grid, fixture);
@@ -248,9 +248,9 @@ it("shows the three readings in order for each short series", async () => {
   ]);
   expect(spec.kind).toBe("Stats");
   expect(spec.items.map(({ title, value, points }) => [title, value, points])).toEqual([
-    ["High", "6.7 · 9.5 · 6.3", undefined],
-    ["Low", "-1.6 · 0.4 · -0.4", undefined],
-    ["Max wind", "19.8 · 27.7 · 11.9", undefined],
+    ["High", "6.7, 9.5, 6.3", undefined],
+    ["Low", "-1.6, 0.4, -0.4", undefined],
+    ["Max wind", "19.8, 27.7, 11.9", undefined],
   ]);
   const tile = OpenUITile({ spec });
   expect(name(tile)).toBe("Widget.Stats");
@@ -270,7 +270,7 @@ it("counts only real readings, keeps zero, and skips an entirely missing series"
   expect(spec.kind).toBe("Stats");
   expect(spec.items.map(({ id, value }) => [id, value])).toEqual([
     ["0", "0"],
-    ["2", "1 · 2 · 3 · 4 · 5 · 6 · 7"],
+    ["2", "1, 2, 3, 4, 5, 6, 7"],
   ]);
   expect((await forecastChart([[null]])).items).toHaveLength(0);
 });
@@ -349,7 +349,7 @@ it("distinguishes a recorded zero charge from a missing charge", async () => {
   });
   const screen = OpenUIScreen({ program, onIntent: vi.fn() });
   const elements = descendants(screen);
-  const source = elements.find((e) => e.props.navigationTitle === "Replay · Source and Cost");
+  const source = elements.find((e) => e.props.navigationTitle === "[Replay] Source and Cost");
   expect(source?.props.markdown).toContain("Replay");
   expect(source?.props.markdown).not.toContain("$0.00");
   expect(source?.props.markdown).not.toContain(run.runId);
@@ -443,7 +443,8 @@ it("keeps one short accessory beside a detail pane and moves other facts into th
       .map((e) => e.props.markdown ?? e.props.text)
       .filter(Boolean);
   expect(rows[0].props.accessories).toEqual([{ text: "Rain 6%" }]);
-  expect(facts(0)).toEqual(["High 7°\n\nOvercast", "0 mm", "Wind 19.8 km/h"]);
+  expect(rows[0].props.subtitle).toBe("Overcast");
+  expect(facts(0)).toEqual(["High 7°", "0 mm", "Wind 19.8 km/h"]);
   expect(rows[1].props.accessories).toEqual([{ text: "Rain 9%" }]);
   expect(facts(1)).toContain("Wind 27.7 km/h");
   expect(rows[2].props.accessories).toEqual([]);
@@ -536,7 +537,7 @@ tile = Tile("List",[Entry(q.date + " · " + q.place, summary, "run-2026-12-20-ab
   });
   const onIntent = vi.fn();
   const screen = OpenUIScreen({ program, onIntent });
-  const title = "Sun, Dec 20 · New York, United States";
+  const title = "Sun, Dec 20, New York, United States";
   const body = "Sunrise Dec 20, 7:15 AM, sunset Dec 20, 4:31 PM";
   expect(screen.props.navigationTitle).toBe(title);
   expect(screen.props.markdown).toBe(body);
@@ -583,7 +584,7 @@ it("drops identical row and screen copies before assigning shortcuts", async () 
 
 it("names distinct copies with their contents and dispatches the original text in order", async () => {
   const { actions, onIntent } = await rowActions('Copy("Sunday")', 'Copy("Sunday\\nMonday")');
-  expect(actions.map((a) => a.props.title)).toEqual(["Copy · Sunday", "Copy · Sunday Monday", "Show Source and Cost"]);
+  expect(actions.map((a) => a.props.title)).toEqual(["Copy (Sunday)", "Copy (Sunday Monday)", "Show Source and Cost"]);
   expect(actions[1].props.shortcut).toEqual({ modifiers: ["cmd"], key: "return" });
   for (const action of actions.slice(0, 2)) (action.props.onAction as () => void)();
   expect(onIntent.mock.calls).toEqual([[{ type: "copy", text: "Sunday" }], [{ type: "copy", text: "Sunday\nMonday" }]]);
@@ -597,7 +598,7 @@ it("numbers billing-like copies without changing the original payload", async ()
   );
   expect(actions.map((a) => a.props.title)).toEqual([
     "Copy 1",
-    "Copy · Sunday",
+    "Copy (Sunday)",
     "Copy 3",
     "Copy 4",
     "Show Source and Cost",
@@ -612,7 +613,7 @@ it("suppresses receipt and currency previews in follow-ups before shortening the
     'FollowUp("Was the ticket €20?"),FollowUp("Compare 30 USD fares"),FollowUp("Budget GBP 50")',
   );
   expect(actions.map((a) => a.props.title)).toEqual([
-    "Follow Up · Tomorrow?",
+    "Follow Up (Tomorrow?)",
     "Follow Up 2",
     "Follow Up 3",
     "Follow Up 4",
@@ -641,8 +642,8 @@ it("keeps links distinct without showing private query parameters", async () => 
     'Open("https://example.com/day?token=second")',
   );
   expect(actions.map((a) => a.props.title)).toEqual([
-    "Open in Browser · example.com/day",
-    "Open in Browser 2 · example.com/day",
+    "Open in Browser (example.com/day)",
+    "Open in Browser 2 (example.com/day)",
     "Show Source and Cost",
   ]);
 });
@@ -721,7 +722,8 @@ it("keeps the flight watch logo, fare, times and action through a saved spec and
   const row = descendants(tile).find((e) => name(e) === "Entry")!;
   const first = flights.flights.flights[0];
   expect(row.props).toMatchObject({
-    title: first.airline + " · " + first.departure_time + " – " + first.arrival_time,
+    title: first.airline,
+    subtitle: first.departure_time + " – " + first.arrival_time,
     icon: { source: first.airline_logo, mask: "rounded" },
     accessories: [{ text: { value: "$139", color: "green" } }],
   });
@@ -945,7 +947,7 @@ it("shows one heading with a tinted logo before any amount notice", async () => 
     });
     expect(screen.props.markdown.match(/Example/g)).toHaveLength(1);
     expect(screen.props.markdown).toMatch(
-      /^# Example\n\nRevenue grew by \$500\n\n---\n\n_Tool text.*_(?:\n\n\u200b){3}$/,
+      /^# Example\n\nRevenue grew by \$500\n\n---\n\n_These amounts.*_(?:\n\n\u200b){3}$/,
     );
   }
   const program = await evaluate('root = Detail("Example","## Example\\n\\nSummary")', options);
@@ -1034,7 +1036,7 @@ it("keeps the dossier sidebar compact and places short linked news above the bot
   expect(rows.filter((e) => name(e) === "TagList")).toHaveLength(1);
   expect(rows.filter((e) => name(e) === "Link")).toHaveLength(3);
   expect(screen.props.markdown.match(/Headline/g)).toHaveLength(5);
-  expect(screen.props.markdown).toContain("…](https://example.com/story/0) · Journal · 2d");
+  expect(screen.props.markdown).toContain("…](https://example.com/story/0) (Journal, 2d)");
   expect(screen.props.markdown).toMatch(/\n\n\u200b$/);
 });
 
@@ -1057,7 +1059,7 @@ it("does not expose broken interpolation in a streaming preview or a legacy widg
   });
   const visible = descendants(tile).filter((e) => name(e) === "Entry");
   expect(visible).toHaveLength(2);
-  expect(visible[0].props.title).toBe("undefined · retained");
+  expect(visible[0].props.title).toBe("undefined, retained");
   expect(visible[1].props.subtitle).toBeUndefined();
 });
 
@@ -1091,7 +1093,7 @@ it("keeps the flight times, fare and booking link inside a capped list pane", as
   );
   const screen = OpenUIScreen({ program, onIntent: vi.fn() });
   const first = descendants(screen).find((e) => name(e) === "Item")!;
-  expect(first.props.title).toBe("Alaska 27 · 11:30 AM");
+  expect(first.props).toMatchObject({ title: "Alaska 27", subtitle: "11:30 AM" });
   expect(first.props.accessories).toEqual([{ tag: { value: "$138.40", color: "green" } }]);
   const pane = descendants(first.props.detail as ReactNode);
   expect(pane.filter((e) => name(e) === "Label").map((e) => e.props.text)).toEqual([
@@ -1165,8 +1167,34 @@ ${query}`,
   expect(row.props).toMatchObject({
     title: "A",
     subtitle: "B",
-    accessories: [{ text: "A · B" }, { tag: { value: "Stage" } }, { text: "-12.4" }],
+    accessories: [{ text: "A, B" }, { tag: { value: "Stage" } }, { text: "-12.4" }],
   });
   (descendants(row).find((e) => name(e) === "Action")!.props.onAction as () => void)();
   expect(onIntent).toHaveBeenCalledWith({ type: "copy", text: "A · " });
+});
+
+it("splits legacy titles into native slots and leaves existing subtitles and Copy data intact", async () => {
+  const program = await evaluate(
+    `root = List("JFK → SFO · Jan 15",[Section("Offers",[
+    Item("Alaska · AS 27",null,null,[Tag("$139","Green"),"Nonstop"],Detail("Details","Departure · Arrival")),
+    Item("JetBlue | B6 615",null,null,["Nonstop"]),
+    Item("A · B","Existing",null,["Nonstop"])
+  ],"3")])`,
+    options,
+  );
+  const onIntent = vi.fn();
+  const screen = OpenUIScreen({ program, onIntent });
+  const all = descendants(screen);
+  expect(screen.props.navigationTitle).toBe("JFK → SFO, Jan 15");
+  expect(all.find((e) => name(e) === "Section")?.props.subtitle).toBe("3, Nonstop");
+  const rows = all.filter((e) => name(e) === "Item");
+  expect(rows.map((row) => [row.props.title, row.props.subtitle])).toEqual([
+    ["Alaska", "AS 27"],
+    ["JetBlue", "B6 615"],
+    ["A, B", "Existing"],
+  ]);
+  expect(rows[0].props.accessories).toEqual([{ tag: { value: "$139", color: "green" } }]);
+  expect((rows[0].props.detail as ReactElement<{ markdown: string }>).props.markdown).toBe("Departure, Arrival");
+  (descendants(rows[0]).find((e) => name(e) === "Action")!.props.onAction as () => void)();
+  expect(onIntent).toHaveBeenCalledWith({ type: "copy", text: "Alaska · AS 27" });
 });

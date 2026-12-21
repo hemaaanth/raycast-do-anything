@@ -56,7 +56,7 @@ export function withChartValues(spec: WidgetSpec): WidgetSpec {
   const items = series.map(({ item, drawn, readings }) => {
     const value =
       readings.length < minimumReadings
-        ? readings.map(text).join(" · ")
+        ? readings.map(text).join(", ")
         : text(Math.min(...readings)) + " – " + text(Math.max(...readings));
     return stats ? { ...item, value } : { ...item, value, points: drawn };
   });

@@ -66,13 +66,13 @@ function submit(input: ToolInput, values: Form.Values) {
 function provenance({ dataSources, replay }: EvaluatedProgram) {
   const notes = dataSources.map(({ tool, fetchedAt, fromCache, receipt }) => {
     const source = replay || receipt?.source === "replay" ? "Replay" : fromCache ? "Cached" : "Live";
-    return "## " + tool + "\n\n" + source + " · " + new Date(fetchedAt).toLocaleString();
+    return "## " + tool + "\n\n" + source + " (" + new Date(fetchedAt).toLocaleString() + ")";
   });
   return (
     <Detail
-      navigationTitle={replay ? "Replay · Source and Cost" : "Source and Cost"}
+      navigationTitle={replay ? "[Replay] Source and Cost" : "Source and Cost"}
       markdown={sanitizeMarkdown(
-        notes.join("\n\n---\n\n") || (replay ? "Replay · No tool result" : "No tool result yet"),
+        notes.join("\n\n---\n\n") || (replay ? "[Replay] No tool result" : "No tool result yet"),
       )}
       metadata={
         dataSources.length ? (
@@ -164,7 +164,7 @@ export function panel(
     const key = label + "\n" + hint;
     const number = (titles.get(key) ?? 0) + 1;
     titles.set(key, number);
-    return label + (number > 1 ? " " + number : "") + " · " + hint;
+    return label + (number > 1 ? " " + number : "") + " (" + hint + ")";
   }
   const shortcut = (n: number): Keyboard.Shortcut | undefined =>
     n === 1 ? { modifiers: ["cmd"], key: "return" } : undefined;

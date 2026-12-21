@@ -85,6 +85,8 @@ function narrowTables(markdown: string) {
   return result.join("\n");
 }
 
+const amountNotice = "_These amounts don’t indicate what Monid charged._";
+
 export function sanitizeMarkdown(markdown: string) {
   const body = narrowTables(markdown)
     .split(/\r\n?|\n/)
@@ -93,7 +95,7 @@ export function sanitizeMarkdown(markdown: string) {
     .join("\n")
     .trimEnd();
   const hasAmount = /(?:\p{Sc}|\bUSD\b)[\s\p{Cf}*_~`+.,-]*\p{Nd}/iu.test(body.normalize("NFKC"));
-  return hasAmount ? body + "\n\n---\n\n_Tool text · These amounts don’t indicate what Monid charged._" : body;
+  return hasAmount ? body + "\n\n---\n\n" + amountNotice : body;
 }
 
 // Format contiguous prose together so inline code may span multiple lines.
@@ -218,9 +220,14 @@ export function detailContent(props: Record<string, unknown>) {
     if (typeName !== "Link" || !url || !label || isBillingLine(label)) continue;
     const source = inlineText(article.title);
     const target = new URL(url).href.replaceAll("(", "%28").replaceAll(")", "%29");
-    const suffix = [source !== label ? short(source, 16) : "", newsAge(article.date)].filter(Boolean).join(" · ");
+    const suffix = [source !== label ? short(source, 16) : "", newsAge(article.date)].filter(Boolean).join(", ");
     news.push(
-      "- [" + short(label, Math.max(20, 44 - suffix.length)) + "](" + target + ")" + (suffix ? " · " + suffix : ""),
+      "- [" +
+        short(label, Math.max(20, 44 - suffix.length)) +
+        "](" +
+        target +
+        ")" +
+        (suffix ? " (" + suffix + ")" : ""),
     );
     if (news.length === 5) break;
   }
@@ -231,6 +238,6 @@ export function detailContent(props: Record<string, unknown>) {
 
 // CommonMark collapses blank lines. Use empty paragraphs only for display.
 export function withBottomSpace(body: string, news = false) {
-  if (!news && body.length < 280 && body.split("\n").length < 10 && !body.includes("_Tool text ·")) return body;
+  if (!news && body.length < 280 && body.split("\n").length < 10 && !body.includes(amountNotice)) return body;
   return body + "\n\n\u200b".repeat(3);
 }

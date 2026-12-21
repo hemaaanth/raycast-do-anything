@@ -26,6 +26,12 @@ it("teaches native Raycast design using only the four current examples", () => {
     "Every result needs a tile",
   ])
     expect(prompt).toContain(term);
+  expect(prompt).toContain('Never join values with "·" or "|".');
+  expect(prompt).toContain("Put shared facts once in the list title.");
+  expect(prompt.split("## Raycast design")[1].split("## Examples")[0]).not.toMatch(
+    /flight|airline|route|nonstop|cabin|fare\b/i,
+  );
+  expect(examples.join("\n")).not.toMatch(/ · | \| /);
   expect(prompt.length).toBeLessThan(11000);
 });
 
@@ -66,5 +72,8 @@ it.each(["Detail", "List", "Grid", "Form"])("evaluates the %s design example wit
   });
   expect(program.warnings).toEqual([]);
   expect(program.root?.typeName).toBe(kind);
+  if (kind === "List") {
+    expect(program.root?.props.items).toMatchObject([{ props: { title: "Airline", subtitle: "A1" } }]);
+  }
   expect(program.queries).toHaveLength(kind === "Detail" ? 3 : kind === "Form" ? 0 : 1);
 });

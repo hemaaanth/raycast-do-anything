@@ -4,7 +4,7 @@ import { displayText, element, link, nodes, text } from "./values";
 import { displayMarkdown, paneMarkdown, detailContent, withBottomSpace } from "./markdown";
 import { panel, fieldPath, type ScreenProps } from "./actions";
 import { metadata, metadataRows } from "./metadata";
-import { displayValue, valueText, rowText, scheduleText } from "./format";
+import { displayValue, valueText, rowText, scheduleText, splitTitle } from "./format";
 import { accessory, rowIcon } from "./visual";
 
 function field({ props: p }: ElementNode) {
@@ -37,12 +37,12 @@ export function OpenUIScreen(props: ScreenProps) {
   const { program, error } = props;
   const { root, replay, warnings } = program;
   const p = root?.props ?? {};
-  const title = (replay ? "Replay · " : "") + (displayValue(p.title) || "Do Anything");
+  const title = (replay ? "[Replay] " : "") + (displayValue(p.title) || "Do Anything");
   const isLoading = !error && (props.isLoading ?? program.isLoading);
   const shared = { navigationTitle: title, isLoading };
   const actions = nodes(p.actions);
   const emptyTitle = error ? "Couldn’t load answer" : isLoading ? "Building answer…" : warnings[0] || "No results";
-  const empty = { title: emptyTitle, description: error, actions: panel(props, actions) };
+  const empty = { title: emptyTitle, description: displayText(error) || undefined, actions: panel(props, actions) };
   if (error || !root)
     return (
       <List {...shared}>
@@ -54,7 +54,7 @@ export function OpenUIScreen(props: ScreenProps) {
     return (
       <Detail
         {...shared}
-        navigationTitle={logo ? (replay ? "Replay · Do Anything" : "Do Anything") : title}
+        navigationTitle={logo ? (replay ? "[Replay] Do Anything" : "Do Anything") : title}
         markdown={withBottomSpace(displayMarkdown(markdown), news) || (isLoading ? "" : "No details available")}
         metadata={metadata(
           metadataRows(p.metadata, title),
@@ -105,17 +105,23 @@ export function OpenUIScreen(props: ScreenProps) {
     }
     for (const [label, count] of counts) if (count === rows.length) common.add(label);
   }
-  const headingParts = heading.split(/ (?:·|\||—) /);
+  const headingParts = valueText(p.title)
+    .split(/ (?:·|\||—) /)
+    .map((part) => displayText(part));
   const commonTitle = [...common]
     .filter((label) => !headingParts.includes(label) && !(label.includes("→") && heading.includes(label)))
-    .join(" · ");
+    .join(", ");
   function row({ typeName, props: p }: ElementNode, index: number) {
     const rawTitle = valueText(p.title);
     if (!rawTitle && (typeName === "Item" || typeName === "Picture")) return null;
-    const primary = isGrid ? displayText(rawTitle) : rowText(rawTitle, heading);
-    const secondary = isGrid ? displayValue(p.subtitle) : rowText(p.subtitle, heading);
+    const [name, detailText] = isGrid
+      ? [rawTitle, valueText(p.subtitle)]
+      : splitTitle(scheduleText(rawTitle, heading), valueText(p.subtitle));
+    const primary = isGrid ? displayText(name) : rowText(name, heading);
+    const secondary = isGrid ? displayText(detailText) : rowText(scheduleText(detailText ?? "", heading), heading);
     const title = primary || secondary || displayText(rawTitle);
     const subtitle = primary && secondary && secondary !== primary ? secondary : undefined;
+    const rowSubtitle = showDetail && subtitle && subtitle.length > 12 ? undefined : subtitle;
     const detail = element(p.detail) ? p.detail.props : undefined;
     const local = [...nodes(p.actions), ...nodes(detail?.actions)];
     const meta = metadataRows(detail?.metadata, heading);
@@ -144,7 +150,7 @@ export function OpenUIScreen(props: ScreenProps) {
     let pane;
     if (showDetail) {
       const body = scheduleText(valueText(detail?.markdown), heading) || subtitle || title;
-      const summary = subtitle && subtitle !== body && !facts.includes(subtitle) ? subtitle : "";
+      const summary = !rowSubtitle && subtitle && subtitle !== body && !facts.includes(subtitle) ? subtitle : "";
       const labels = meta.filter((row) => row.kind === "label");
       const markdown = paneMarkdown([body, summary].filter(Boolean).join("\n\n"), labels);
       const overflow = [...new Set(facts)].filter(
@@ -160,8 +166,8 @@ export function OpenUIScreen(props: ScreenProps) {
     return (
       <List.Item
         key={index}
-        title={typeName === "Item" ? title : "Unsupported item · " + title}
-        subtitle={showDetail ? undefined : subtitle}
+        title={typeName === "Item" ? title : "Unsupported item — " + title}
+        subtitle={rowSubtitle}
         icon={rowIcon(p.icon)}
         accessories={visible.map((a) => a.props)}
         actions={panel(props, local, { type: "copy", text: rawTitle })}
@@ -179,7 +185,7 @@ export function OpenUIScreen(props: ScreenProps) {
       <Section
         key={i}
         title={displayValue(node.props.title)}
-        subtitle={[displayValue(node.props.subtitle), commonTitle].filter(Boolean).join(" · ") || undefined}
+        subtitle={[displayValue(node.props.subtitle), commonTitle].filter(Boolean).join(", ") || undefined}
       >
         {children}
       </Section>

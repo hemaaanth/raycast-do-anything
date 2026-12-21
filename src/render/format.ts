@@ -194,14 +194,22 @@ export function scheduleText(raw: string, heading = "") {
       .split(",")[0];
     const clock = wallTime(time);
     if (end || ((start || namedTime) && (heading.includes(day) || calendarDays?.includes(dateLabel)))) return clock;
-    return day.includes(",") ? day + " · " + clock : full;
+    return day.includes(",") ? day + " at " + clock : full;
   });
 }
 
-export function rowText(value: unknown, heading: string) {
-  const displayed = displayText(scheduleText(valueText(value), heading));
-  if (!displayed.includes("→")) return displayed;
-  const parts = displayed.split(/ (?:·|\||—) /);
+// Split legacy composed titles only when there is a free subtitle slot.
+export function splitTitle(title: string, subtitle?: string): [string, string?] {
+  if (!subtitle) {
+    const parts = title.split(/ [·|] /);
+    if (parts.length === 2 && parts.every((part) => displayText(part))) return [parts[0], parts[1]];
+  }
+  return [title, subtitle];
+}
+
+export function rowText(raw: string, heading: string) {
+  if (!raw.includes("→")) return displayText(raw);
+  const parts = raw.split(/ (?:·|\||—) /).map((part) => displayText(part));
   const visible = parts.filter((part) => !part.includes("→") || !heading.includes(part));
-  return visible.length === parts.length ? displayed : visible.join(" · ");
+  return visible.length === parts.length ? displayText(raw) : visible.join(", ");
 }

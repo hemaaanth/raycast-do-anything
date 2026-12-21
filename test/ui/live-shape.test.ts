@@ -34,8 +34,8 @@ it("the live weather program shape gives clean Markdown, a Numbers tile and an e
     kind: "Stats",
     replay: false,
     items: [
-      { title: "High", value: "6.7 · 9.5 · 6.4" },
-      { title: "Low", value: "-1.6 · 0.4 · -0.4" },
+      { title: "High", value: "6.7, 9.5, 6.4" },
+      { title: "Low", value: "-1.6, 0.4, -0.4" },
     ],
   });
   expect(widgetSummary(toWidgetSpec(program))).toBe("Numbers: High, Low");

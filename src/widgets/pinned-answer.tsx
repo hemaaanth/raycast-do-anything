@@ -5,6 +5,7 @@ import { createQueryRunner, MonidClient, type PinApproval } from "../core/monid"
 import { getMonidApiKey, raycastKV } from "../core/storage/raycast";
 import { refreshPin, type PinRefresh } from "../pins/refresh";
 import type { PinSlot } from "../pins/store";
+import { displayText } from "../render/values";
 import { PinnedTile } from "./pinned-tile";
 
 function makeQueryRunner(pin: PinApproval) {
@@ -65,8 +66,12 @@ export function PinnedAnswer({ slot }: { slot: PinSlot }) {
     return (
       <Widget.List isLoading={isLoading} actions={actions}>
         <Widget.EmptyState
-          title={pin?.title ?? "No pinned answer"}
-          subtitle={pin ? (error ?? "Waiting for the first result.") : `Pin an answer to slot ${slot} in Do Anything.`}
+          title={displayText(pin?.title) || "No pinned answer"}
+          subtitle={
+            pin
+              ? displayText(error) || "Waiting for the first result."
+              : `Pin an answer to slot ${slot} in Do Anything.`
+          }
         />
       </Widget.List>
     );

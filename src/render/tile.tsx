@@ -1,6 +1,6 @@
 import { Action, ActionPanel, Widget } from "@raycast/api";
 import type { ReactElement } from "react";
-import { displayValue, scalar, scheduleText } from "./format";
+import { displayValue, scalar, scheduleText, splitTitle } from "./format";
 import { image, tint } from "./visual";
 import { displayText, link } from "./values";
 import { withChartValues, type WidgetSpec } from "./spec";
@@ -15,14 +15,14 @@ interface Props {
 
 export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoading = spec.isLoading }: Props) {
   spec = withChartValues(spec);
-  const label = (title: string) => (spec.replay ? "Replay · " : "") + displayText(scheduleText(title));
+  const label = (title: string) => (spec.replay ? "[Replay] " : "") + displayText(scheduleText(title));
   const shared = { actions, isLoading };
   const entries = error
     ? []
     : spec.items.filter((item) => scalar(item.title) && (spec.kind !== "Stats" || scalar(item.value))).slice(0, 12);
   const first = entries[0];
   const emptyTitle = label(error ? "Couldn’t refresh" : "No results");
-  const empty = <Widget.EmptyState title={emptyTitle} subtitle={emptySubtitle} />;
+  const empty = <Widget.EmptyState title={emptyTitle} subtitle={displayText(emptySubtitle) || undefined} />;
   const props = entries.map(({ title, id, url }) => ({
     id,
     title: label(title),
@@ -67,12 +67,14 @@ export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoad
           {entries.map((i, n) => {
             const value = displayValue(i.value);
             const color = tint(i.color);
+            const [title, subtitle] = splitTitle(i.title, color ? undefined : value);
             return (
               <Widget.List.Item
                 key={i.id}
                 {...props[n]}
                 icon={image(i.icon)}
-                subtitle={color ? undefined : value || undefined}
+                title={label(title)}
+                subtitle={displayText(subtitle) || undefined}
                 accessories={color && value ? [{ text: { value, color } }] : undefined}
               />
             );
@@ -104,7 +106,7 @@ export function OpenUITile({ spec, actions, error, emptySubtitle = error, isLoad
         <Widget.Status
           {...shared}
           title={first ? label(first.title) : emptyTitle}
-          subtitle={displayText(first?.value) || emptySubtitle}
+          subtitle={displayText(first?.value) || displayText(emptySubtitle) || undefined}
         />
       );
   }
